@@ -1,0 +1,19 @@
+{
+  "name": "dspr-docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "check": "npm run build && node scripts/check-example.mjs"
+  },
+  "overrides": {
+    "svgo@4.1.0": { "css-what": "8.1.0" }
+  },
+  "devDependencies": {
+    "@astrojs/starlight": "0.43.3",
+    "astro": "7.5.1",
+    "starlight-links-validator": "0.27.2"
+  }
+}

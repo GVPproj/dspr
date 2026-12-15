@@ -1,0 +1,63 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dspr host_smoke example, version 1",
+  "type": "object",
+  "required": ["version"],
+  "properties": { "version": { "const": 1 } },
+  "oneOf": [
+    {
+      "required": ["bundle", "class_id", "sample_rate_hz", "block_frames", "stimulus", "renders", "passed"],
+      "if": { "properties": { "stimulus": { "const": "step" } } },
+      "then": { "properties": { "renders": { "items": { "required": ["transition_frames"] } } } },
+      "properties": {
+        "bundle": { "type": "string", "minLength": 1 },
+        "class_id": { "type": "string", "minLength": 1 },
+        "sample_rate_hz": { "const": 48000 },
+        "block_frames": { "const": 512 },
+        "stimulus": { "enum": ["reference_tone", "step"] },
+        "renders": {
+          "type": "array", "minItems": 2, "maxItems": 2,
+          "items": { "$ref": "#/definitions/render" }
+        },
+        "passed": { "type": "boolean" }
+      }
+    },
+    {
+      "required": ["error"],
+      "properties": {
+        "error": {
+          "type": "object", "required": ["kind", "message"],
+          "properties": {
+            "kind": { "type": "string", "minLength": 1 },
+            "message": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    { "required": ["help"], "properties": { "help": { "type": "string" } } }
+  ],
+  "definitions": {
+    "frame": { "type": "integer", "minimum": 0 },
+    "render": {
+      "type": "object",
+      "required": ["requested_db", "readback_db", "gain_db", "latency_frames", "removed_frames", "tail_frames", "compensation", "window"],
+      "properties": {
+        "requested_db": { "enum": [0, -6] },
+        "readback_db": { "type": "number" },
+        "gain_db": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } },
+        "latency_frames": { "$ref": "#/definitions/frame" },
+        "removed_frames": { "$ref": "#/definitions/frame" },
+        "tail_frames": { "$ref": "#/definitions/frame" },
+        "compensation": { "const": "host" },
+        "window": {
+          "type": "object", "required": ["start", "end"],
+          "properties": {
+            "start": { "$ref": "#/definitions/frame" },
+            "end": { "$ref": "#/definitions/frame" }
+          }
+        },
+        "transition_frames": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "$ref": "#/definitions/frame" } }
+      }
+    }
+  }
+}
