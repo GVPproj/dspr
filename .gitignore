@@ -1,0 +1,5 @@
+# Local environment secrets
+/.env
+
+# Cargo build products
+/target/
