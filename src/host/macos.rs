@@ -2,6 +2,9 @@
 mod discovery;
 #[path = "macos/inspection.rs"]
 mod inspection;
+#[path = "macos/measure.rs"]
+mod measure;
+pub(super) use measure::render;
 
 use super::{
     BLOCK_FRAMES, Candidate, Diagnostic, Experiment, Format, GAIN_TOLERANCE_DB, Inspection, Render,
@@ -127,18 +130,31 @@ pub(super) fn render_fixture(
     input: &[f32],
 ) -> Result<Experiment, Diagnostic> {
     let bundle = resolve(path, class_id)?;
-    let [plugin] = bundle.effects.as_slice() else {
-        return Err(Diagnostic::invalid(
-            "ambiguous_class",
-            "multiple effects; use dspr inspect and pass --class-id",
-        ));
-    };
+    let plugin = bundle.selected()?;
+    with_deadline(|options| {
+        let render = |db| {
+            with_instance(&bundle.helper, options, plugin, |chain| {
+                process(chain, plugin.id().format(), input, db)
+            })
+        };
+        let renders = [render(0.0)?, render(-6.0)?];
+        Ok(Experiment {
+            bundle: bundle.path.clone(),
+            class_id: plugin.id().class_id().as_str().to_owned(),
+            renders,
+        })
+    })
+}
+
+fn with_deadline<T>(
+    run: impl FnOnce(&SpawnOptions) -> Result<T, Diagnostic>,
+) -> Result<T, Diagnostic> {
     let mut options = options();
     let canceller = ChainCanceller::new();
     options.canceller = Some(canceller.clone());
 
     // A responsive plugin can require millions of blocks to flush its declared
-    // latency. Bound both instances together, including startup and teardown.
+    // latency. Bound the whole job, including startup and teardown.
     let mut timed_out = false;
     let result = std::thread::scope(|scope| {
         let (finished, wait) = mpsc::channel::<()>();
@@ -150,18 +166,9 @@ pub(super) fn render_fixture(
             }
         });
         // Dropping the sender also wakes the watchdog on early return.
-        let render = |db| {
-            with_instance(&bundle.helper, &options, plugin, |chain| {
-                process(chain, plugin.id().format(), input, db)
-            })
-        };
-        let renders = [render(0.0)?, render(-6.0)?];
+        let result = run(&options);
         drop(finished);
-        Ok(Experiment {
-            bundle: bundle.path,
-            class_id: plugin.id().class_id().as_str().to_owned(),
-            renders,
-        })
+        result
     });
     if timed_out {
         return Err(failure(
@@ -177,6 +184,18 @@ struct Bundle {
     path: PathBuf,
     format: Format,
     effects: Vec<PluginRef>,
+}
+
+impl Bundle {
+    fn selected(&self) -> Result<&PluginRef, Diagnostic> {
+        match self.effects.as_slice() {
+            [plugin] => Ok(plugin),
+            _ => Err(Diagnostic::invalid(
+                "ambiguous_class",
+                "multiple effects; use dspr inspect and pass --class-id",
+            )),
+        }
+    }
 }
 
 // One explicit path only: never enumerate plugin directories or consult a cache.
@@ -297,6 +316,13 @@ fn with_instance<T>(
 // Only an optional probe that just received a refusal can consume that record.
 // Plugin-authored messages have no failure kind and are always printed.
 fn drain_diagnostics(chain: &mut Chain, refusal: Option<FailureKind>) -> Result<(), Diagnostic> {
+    for message in diagnostics(chain, refusal)? {
+        eprintln!("{message}");
+    }
+    Ok(())
+}
+
+fn diagnostics(chain: &mut Chain, refusal: Option<FailureKind>) -> Result<Vec<String>, Diagnostic> {
     let mut batch = chain.take_diagnostics()?;
     if let Some(kind) = refusal
         && let Some(index) = batch
@@ -306,13 +332,15 @@ fn drain_diagnostics(chain: &mut Chain, refusal: Option<FailureKind>) -> Result<
     {
         batch.records.remove(index);
     }
-    for record in batch.records {
-        eprintln!("plugin {:?}: {}", record.severity, record.message);
-    }
+    let mut messages: Vec<_> = batch
+        .records
+        .into_iter()
+        .map(|record| format!("plugin {:?}: {}", record.severity, record.message))
+        .collect();
     if batch.dropped > 0 {
-        eprintln!("{} plugin diagnostics dropped", batch.dropped);
+        messages.push(format!("{} plugin diagnostics dropped", batch.dropped));
     }
-    Ok(())
+    Ok(messages)
 }
 
 fn process(

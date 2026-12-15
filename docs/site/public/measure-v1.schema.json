@@ -1,0 +1,149 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "dspr measure v1",
+  "type": "object",
+  "required": ["version"],
+  "properties": {
+    "version": { "const": 1 },
+    "error": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "message"],
+      "properties": { "kind": { "type": "string" }, "message": { "type": "string" } }
+    }
+  },
+  "unevaluatedProperties": false,
+  "oneOf": [
+    { "required": ["error"], "maxProperties": 2 },
+    {
+      "required": ["tool_version", "host_version", "os", "cpu", "plugin", "parameters", "sample_format", "settings", "probe", "settling", "measurement", "latency_frames", "diagnostics"],
+      "anyOf": [{ "required": ["channels"] }, { "required": ["error"] }],
+      "dependentRequired": { "channels": ["first_non_finite"], "first_non_finite": ["channels"] },
+      "if": { "properties": { "parameters": { "contains": { "required": ["first_mismatch"] } } } },
+      "then": { "required": ["error"] },
+      "properties": {
+        "tool_version": { "type": "string" }, "host_version": { "type": "string" },
+        "os": { "type": "string" }, "cpu": { "type": "string" },
+        "plugin": {
+          "type": "object", "additionalProperties": false,
+          "required": ["bundle", "format", "class_id", "name", "plugin_version", "binary_sha256"],
+          "properties": {
+            "bundle": { "type": "string" }, "format": { "enum": ["vst3", "audio-unit"] },
+            "class_id": { "type": "string" }, "name": { "type": "string" },
+            "plugin_version": { "type": ["string", "null"] },
+            "binary_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+          }
+        },
+        "parameters": { "type": "array", "items": { "$ref": "#/$defs/parameter" } },
+        "sample_format": { "const": "float32" },
+        "settings": {
+          "type": "object", "additionalProperties": false,
+          "required": ["sample_rate_hz", "block_frames", "layout", "settle_ms", "measure_ms"],
+          "properties": {
+            "sample_rate_hz": { "type": "integer", "minimum": 8000, "maximum": 384000 },
+            "block_frames": { "type": "integer", "minimum": 1, "maximum": 8192 },
+            "layout": { "enum": ["mono", "stereo"] },
+            "settle_ms": { "type": "number", "minimum": 0 },
+            "measure_ms": { "type": "number", "exclusiveMinimum": 0 }
+          }
+        },
+        "probe": {
+          "type": "object", "additionalProperties": false,
+          "required": ["type"],
+          "if": { "properties": { "type": { "const": "tone" } } },
+          "then": { "required": ["frequency_hz", "level_dbfs_peak"] },
+          "else": { "maxProperties": 1 },
+          "properties": {
+            "type": { "enum": ["tone", "silence"] }, "frequency_hz": { "type": "number", "exclusiveMinimum": 0 },
+            "level_dbfs_peak": { "type": "number", "maximum": 0 }
+          }
+        },
+        "settling": { "$ref": "#/$defs/window" }, "measurement": { "$ref": "#/$defs/window" },
+        "latency_frames": { "type": "integer", "minimum": 0 },
+        "channels": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "#/$defs/channel" } },
+        "first_non_finite": {
+          "type": ["object", "null"], "additionalProperties": false,
+          "required": ["channel", "frame", "raw_frame"],
+          "properties": {
+            "channel": { "enum": ["mono", "left", "right"] },
+            "frame": { "type": "integer" },
+            "raw_frame": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "diagnostics": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  ],
+  "$defs": {
+    "parameter": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "title", "effective_normalized", "display"],
+      "dependentRequired": { "first_mismatch": ["setting"] },
+      "properties": {
+        "id": { "type": "integer", "minimum": 0 }, "title": { "type": "string" },
+        "effective_normalized": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "display": { "type": ["string", "null"] },
+        "first_mismatch": {
+          "type": "object", "additionalProperties": false,
+          "required": ["processed_frames", "effective_normalized", "display"],
+          "properties": {
+            "processed_frames": { "type": "integer", "minimum": 0, "maximum": 2880000 },
+            "effective_normalized": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+            "display": { "type": ["string", "null"] }
+          }
+        },
+        "setting": {
+          "type": "object", "additionalProperties": false,
+          "required": ["mode", "request", "resolved_normalized", "quantized"],
+          "properties": {
+            "mode": { "enum": ["display", "normalized"] },
+            "request": { "type": "string" },
+            "resolved_normalized": { "type": "number", "minimum": 0, "maximum": 1 },
+            "quantized": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "window": {
+      "type": "object", "additionalProperties": false, "required": ["start", "end"],
+      "properties": {
+        "start": { "type": "integer", "minimum": 0, "maximum": 2880000 },
+        "end": { "type": "integer", "minimum": 0, "maximum": 2880000 }
+      }
+    },
+    "channel": {
+      "type": "object", "additionalProperties": false,
+      "required": ["channel", "input", "output", "gain_db", "non_finite_count"],
+      "if": { "properties": { "non_finite_count": { "const": 0 } } },
+      "then": { "properties": { "output": { "$ref": "#/$defs/levels" } } },
+      "else": { "properties": { "output": { "type": "null" }, "gain_db": { "type": "null" } } },
+      "properties": {
+        "channel": { "enum": ["mono", "left", "right"] },
+        "input": { "$ref": "#/$defs/levels" }, "output": true,
+        "non_finite_count": { "type": "integer", "minimum": 0 },
+        "gain_db": { "type": ["number", "null"] }
+      }
+    },
+    "levels": {
+      "type": "object", "additionalProperties": false,
+      "required": ["peak", "rms", "silent", "peak_dbfs", "rms_dbfs", "dc_offset"],
+      "if": { "properties": { "silent": { "const": true } } },
+      "then": {
+        "properties": {
+          "peak": { "const": 0 }, "rms": { "const": 0 }, "dc_offset": { "const": 0 },
+          "peak_dbfs": { "type": "null" }, "rms_dbfs": { "type": "null" }
+        }
+      },
+      "else": {
+        "properties": {
+          "peak": { "exclusiveMinimum": 0 }, "rms": { "exclusiveMinimum": 0 },
+          "peak_dbfs": { "type": "number" }, "rms_dbfs": { "type": "number" }
+        }
+      },
+      "properties": {
+        "peak": { "type": "number", "minimum": 0 }, "rms": { "type": "number", "minimum": 0 },
+        "silent": { "type": "boolean" }, "dc_offset": { "type": "number" },
+        "peak_dbfs": { "type": ["number", "null"] }, "rms_dbfs": { "type": ["number", "null"] }
+      }
+    }
+  }
+}

@@ -1,3 +1,6 @@
+use clap::Parser;
+use dspr::cli::{Cli, Command as DsprCommand};
+use dspr::controls::Mode;
 use std::process::Command;
 
 fn run(args: &[&str], expected: i32) -> String {
@@ -25,9 +28,147 @@ fn help_is_available_without_a_host() {
 
 fn error(args: &[&str], kind: &str) {
     let report: serde_json::Value = serde_json::from_str(&run(args, 2)).unwrap();
+    if args.first() == Some(&"measure") {
+        static SCHEMA: std::sync::LazyLock<jsonschema::Validator> =
+            std::sync::LazyLock::new(|| {
+                let schema = include_str!("../docs/site/public/measure-v1.schema.json");
+                jsonschema::validator_for(&serde_json::from_str(schema).unwrap()).unwrap()
+            });
+        SCHEMA.validate(&report).unwrap();
+    }
     assert_eq!(report["version"], 1);
     assert_eq!(report["error"]["kind"], kind);
     assert!(!report["error"]["message"].as_str().unwrap().is_empty());
+}
+
+#[test]
+fn overrides_keep_command_line_order_across_flags_and_probe_boundaries() {
+    for probe in ["tone", "silence"] {
+        let cli = Cli::try_parse_from([
+            "dspr",
+            "measure",
+            "--set-normalized=Gain=0.2",
+            "local.vst3",
+            "--set",
+            "Mode=On",
+            "--set-normalized",
+            "id:7=0.5",
+            probe,
+            "--set=Range=Low",
+            "--json",
+            "--set-normalized",
+            "Gain=0.4",
+            "--set",
+            "Mode=Off",
+        ])
+        .unwrap();
+        assert!(cli.json);
+        let DsprCommand::Measure { controls, .. } = cli.command else {
+            panic!("expected measure");
+        };
+        let requests = controls.requests().unwrap();
+        assert_eq!(
+            requests
+                .iter()
+                .map(|r| (r.mode, r.request.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (Mode::Normalized, "Gain=0.2"),
+                (Mode::Display, "Mode=On"),
+                (Mode::Normalized, "id:7=0.5"),
+                (Mode::Display, "Range=Low"),
+                (Mode::Normalized, "Gain=0.4"),
+                (Mode::Display, "Mode=Off"),
+            ]
+        );
+    }
+}
+
+#[test]
+fn first_invalid_override_wins_even_before_the_probe() {
+    let report: serde_json::Value = serde_json::from_str(&run(
+        &[
+            "--json",
+            "measure",
+            "local.vst3",
+            "--set-normalized",
+            "First=NaN",
+            "tone",
+            "--set",
+            "Second",
+            "--set-normalized",
+            "Third=0.4",
+        ],
+        2,
+    ))
+    .unwrap();
+    assert_eq!(report["error"]["kind"], "invalid_parameter");
+    assert!(
+        report["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("First=NaN")
+    );
+}
+
+#[test]
+fn tone_help_and_request_validation_do_not_need_a_host() {
+    let help = run(&["measure", "local.vst3", "tone", "--help"], 0);
+    for flag in [
+        "--frequency-hz",
+        "--level-dbfs-peak",
+        "--sample-rate-hz",
+        "--block-frames",
+        "--layout",
+        "--set-normalized",
+        "--set",
+        "--settle-ms",
+        "--measure-ms",
+        "--class-id",
+        "--json",
+    ] {
+        assert!(help.contains(flag), "{help}");
+    }
+    let silence = run(&["measure", "local.vst3", "silence", "--help"], 0);
+    assert!(silence.contains("--settle-ms") && !silence.contains("--frequency-hz"));
+    for usage in [run(&["measure", "--help"], 0), help, silence] {
+        for fragment in ["--set ", "--set-normalized", "title:", "id:", "--json"] {
+            assert!(usage.contains(fragment), "{usage}");
+        }
+    }
+    error(
+        &[
+            "measure",
+            "local.vst3",
+            "silence",
+            "--frequency-hz",
+            "1000",
+            "--json",
+        ],
+        "usage",
+    );
+    for (flag, value, kind) in [
+        ("--set", "Gain", "invalid_parameter"),
+        ("--set", "=name", "invalid_parameter"),
+        ("--set-normalized", "Gain=NaN", "invalid_parameter"),
+        ("--frequency-hz", "24000", "invalid_frequency"),
+        ("--frequency-hz", "0", "invalid_frequency"),
+        ("--frequency-hz", "NaN", "invalid_frequency"),
+        ("--level-dbfs-peak", "-inf", "invalid_level"),
+        ("--level-dbfs-peak", "-10000", "invalid_level"),
+        ("--settle-ms", "NaN", "invalid_duration"),
+        ("--measure-ms", "0", "invalid_duration"),
+        ("--measure-ms", "1e300", "frame_budget"),
+        ("--frequency-hz", "0.001", "frame_budget"),
+        ("--block-frames", "0", "usage"),
+        ("--layout", "surround", "usage"),
+        ("--sample-rate-hz", "0", "usage"),
+    ] {
+        error(
+            &["measure", "local.vst3", "tone", flag, value, "--json"],
+            kind,
+        );
+    }
 }
 
 #[test]
@@ -42,4 +183,7 @@ fn rejects_bad_requests_as_one_json_document() {
 fn disabled_host_does_not_pretend_to_find_no_plugins() {
     error(&["scan", "--json"], "no_host");
     error(&["inspect", "local.component", "--json"], "no_host");
+    for probe in ["tone", "silence"] {
+        error(&["measure", "local.vst3", probe, "--json"], "no_host");
+    }
 }

@@ -90,7 +90,7 @@ fn nonempty(value: String) -> Option<String> {
     (!value.is_empty()).then_some(value)
 }
 
-fn display(
+pub(super) fn display(
     chain: &mut Chain,
     id: u64,
     value: f64,
@@ -132,29 +132,24 @@ fn parameter(
             Err(e) => return Err(e.into()),
         },
     };
+    let mut p = metadata(info);
+    p.normalized = normalized;
+    p.display = text;
+    p.format_value = format_value;
+    p.parse_display = parse_display;
+    enumerate_choices(chain, &mut p)?;
+    Ok(p)
+}
+
+// Normalized edits need the grid and flags, not the plugin's text parser.
+pub(super) fn metadata(info: ParameterInfo) -> Parameter {
     let flags = info.flags;
-    let total = if flags.discrete {
-        u64::from(info.step_count) + 1
-    } else {
-        0
-    };
-    let mut choices = Vec::new();
-    for index in 0..total.min(MAX_CHOICES) {
-        // A discrete constant has zero intervals and one position. A missing
-        // label must not erase the position or other labels in the same list.
-        let position = index as f64 / f64::from(info.step_count.max(1));
-        let (label, _) = display(chain, info.id, position)?;
-        choices.push(Choice {
-            normalized: position,
-            label,
-        });
-    }
-    Ok(Parameter {
+    Parameter {
         id: info.id,
         title: info.title,
         units: nonempty(info.units),
-        normalized,
-        display: text,
+        normalized: None,
+        display: None,
         default_normalized: info.default_value,
         discrete: flags.discrete,
         intervals: info.step_count,
@@ -164,9 +159,28 @@ fn parameter(
         hidden: flags.hidden,
         list: flags.list,
         program_change: flags.program_change,
-        format_value,
-        parse_display,
-        choices,
-        choices_complete: total <= MAX_CHOICES,
-    })
+        format_value: Support::Unknown,
+        parse_display: Support::Unknown,
+        choices: Vec::new(),
+        choices_complete: !flags.discrete,
+    }
+}
+
+pub(super) fn enumerate_choices(chain: &mut Chain, p: &mut Parameter) -> Result<(), Diagnostic> {
+    if !p.discrete {
+        return Ok(());
+    }
+    let total = u64::from(p.intervals) + 1;
+    for index in 0..total.min(MAX_CHOICES) {
+        // A discrete constant has zero intervals and one position. A missing
+        // label must not erase the position or other labels in the same list.
+        let position = index as f64 / f64::from(p.intervals.max(1));
+        let (label, _) = display(chain, p.id, position)?;
+        p.choices.push(Choice {
+            normalized: position,
+            label,
+        });
+    }
+    p.choices_complete = total <= MAX_CHOICES;
+    Ok(())
 }

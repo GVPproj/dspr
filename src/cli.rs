@@ -1,12 +1,13 @@
 //! The same clap definitions are available with and without native hosting.
 
+use crate::controls::{Mode, Overrides};
 use crate::host::Diagnostic;
-use clap::{Parser, Subcommand};
+use clap::{Arg, ArgAction, ArgMatches, Args, FromArgMatches, Parser, Subcommand};
 use serde_json::json;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-/// Discover and inspect audio effects without a DAW.
+/// Discover, inspect and measure audio effects without a DAW.
 #[derive(Parser)]
 #[command(name = "dspr", version)]
 pub struct Cli {
@@ -19,6 +20,30 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// Measure a trusted effect in a fresh helper instance, without writing files.
+    ///
+    /// Use a matching mono or stereo layout, offline float32. Settling, measurement
+    /// and latency flush together must fit in 2,880,000 frames.
+    // Register local options at both levels: clap replaces a global argument's
+    // earlier occurrences when the same flag follows a subcommand.
+    #[command(
+        mut_subcommands = Overrides::augment_args,
+        after_help = "Example: dspr measure ./Filter.vst3 tone --frequency-hz 1000 --level-dbfs-peak -18 --json"
+    )]
+    Measure {
+        /// Path to a .vst3 or .component bundle.
+        plugin: PathBuf,
+        /// Effect to load (required for multiple effects; see dspr inspect).
+        #[arg(long, global = true)]
+        class_id: Option<String>,
+        #[command(flatten)]
+        settings: crate::probe::Settings,
+        // Read both sets of matches before clap extracts the probe subcommand.
+        #[command(flatten)]
+        controls: Overrides,
+        #[command(subcommand)]
+        probe: crate::probe::Probe,
+    },
     /// Find VST3 and Audio Unit candidates without loading plugins.
     ///
     /// Searches the system and user VST3 and Components directories on macOS.
@@ -40,6 +65,64 @@ pub enum Command {
         #[arg(long)]
         class_id: Option<String>,
     },
+}
+
+impl Args for Overrides {
+    fn augment_args(cmd: clap::Command) -> clap::Command {
+        cmd.arg(
+            Arg::new("set")
+                .long("set")
+                .action(ArgAction::Append)
+                .value_name("CONTROL=TEXT")
+                .help("Set verified display text by exact title or host ID (repeatable). Use title:NAME or id:ID to disambiguate."),
+        )
+        .arg(
+            Arg::new("set-normalized")
+                .long("set-normalized")
+                .action(ArgAction::Append)
+                .value_name("CONTROL=VALUE")
+                .help("Set a normalized position in [0,1], rounded to declared steps (repeatable)."),
+        )
+    }
+
+    fn augment_args_for_update(cmd: clap::Command) -> clap::Command {
+        Self::augment_args(cmd)
+    }
+}
+
+impl FromArgMatches for Overrides {
+    fn from_arg_matches(matches: &ArgMatches) -> Result<Self, clap::Error> {
+        let mut controls = Self::default();
+        controls.update_from_arg_matches(matches)?;
+        Ok(controls)
+    }
+
+    fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> Result<(), clap::Error> {
+        // Indices restart at the probe. Merge the two flags within each level,
+        // then append the probe's occurrences after measure's.
+        let probe = matches.subcommand().map(|(_, args)| args);
+        for args in std::iter::once(matches).chain(probe) {
+            let mut ordered = Vec::new();
+            for (flag, mode) in [("set", Mode::Display), ("set-normalized", Mode::Normalized)] {
+                if let (Some(indices), Some(values)) =
+                    (args.indices_of(flag), args.get_many::<String>(flag))
+                {
+                    ordered.extend(
+                        indices
+                            .zip(values)
+                            .map(|(index, value)| (index, mode, value)),
+                    );
+                }
+            }
+            ordered.sort_unstable_by_key(|&(index, _, _)| index);
+            self.0.extend(
+                ordered
+                    .into_iter()
+                    .map(|(_, mode, value)| (mode, value.clone())),
+            );
+        }
+        Ok(())
+    }
 }
 
 /// Handle help and usage failures consistently, including when parsing fails

@@ -10,6 +10,7 @@ use std::process::ExitCode;
 enum Report {
     Scan { candidates: Vec<Candidate> },
     Inspect(Inspection),
+    Measure(Box<dspr::probe::Report>),
 }
 
 #[derive(Serialize)]
@@ -28,13 +29,26 @@ fn main() -> ExitCode {
         Err(exit) => return exit,
     };
     match run(args.command, args.json) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(exit) => exit,
         Err(error) => cli::report_error(error, args.json),
     }
 }
 
-fn run(command: Command, json: bool) -> Result<(), Diagnostic> {
+fn run(command: Command, json: bool) -> Result<ExitCode, Diagnostic> {
     let report = match command {
+        Command::Measure {
+            plugin,
+            class_id,
+            settings,
+            controls,
+            probe,
+        } => Report::Measure(Box::new(dspr::probe::run(
+            &plugin,
+            class_id.as_deref(),
+            settings,
+            probe,
+            controls,
+        )?)),
         Command::Scan { dir } => Report::Scan {
             candidates: host::scan(dir.as_deref())?,
         },
@@ -42,17 +56,123 @@ fn run(command: Command, json: bool) -> Result<(), Diagnostic> {
             Report::Inspect(host::inspect(&plugin, class_id.as_deref())?)
         }
     };
+    let exit = match &report {
+        Report::Measure(r) => match (&r.rejection, &r.analysis) {
+            (Some(error), _) => ExitCode::from(error.exit),
+            (None, Some(a)) if a.first_non_finite.is_some() => ExitCode::FAILURE,
+            (None, Some(_)) => ExitCode::SUCCESS,
+            (None, None) => {
+                return Err(Diagnostic::invalid(
+                    "unavailable_window",
+                    "no audio returned",
+                ));
+            }
+        },
+        _ => ExitCode::SUCCESS,
+    };
     if json {
         let text = serde_json::to_string(&Document { version: 1, report })
             .map_err(|e| Diagnostic::invalid("invalid_report", e.to_string()))?;
         println!("{text}");
     } else {
         match report {
+            Report::Measure(measurement) => print_measurement(&measurement),
             Report::Scan { candidates } => print_candidates(&candidates),
             Report::Inspect(inspection) => print_effects(&inspection),
         }
     }
-    Ok(())
+    Ok(exit)
+}
+
+fn print_measurement(report: &dspr::probe::Report) {
+    let window = &report.plan.measurement;
+    let settings = &report.plan.settings;
+    println!(
+        "{}  {}  {}",
+        report.plugin.name,
+        report.plugin.class_id,
+        report.plugin.bundle.display()
+    );
+    match report.plan.probe {
+        dspr::probe::Probe::Tone {
+            frequency_hz,
+            level_dbfs_peak,
+        } => println!("tone {frequency_hz} Hz at {level_dbfs_peak} dBFS peak"),
+        dspr::probe::Probe::Silence => println!("silence"),
+    }
+    if let Some(error) = &report.rejection {
+        eprintln!("{}: {}", error.kind, error.message);
+    }
+    if report.analysis.is_some() {
+        if report.rejection.is_some() {
+            println!("Rejected settings: readings are diagnostic only");
+        }
+        println!(
+            "{} Hz  blocks of {}  float32  frames [{}, {})  latency {} frames removed",
+            settings.sample_rate_hz,
+            settings.block_frames,
+            window.start,
+            window.end,
+            report.latency_frames
+        );
+    } else {
+        println!("Not rendered: rejected settings");
+    }
+    for p in &report.parameters {
+        if let Some(setting) = &p.setting {
+            let rounded = if setting.quantized {
+                " (quantized)"
+            } else {
+                ""
+            };
+            println!(
+                "#{} {}: {} → {}{rounded}, effective {} ({})",
+                p.id,
+                p.title,
+                setting.original.request,
+                setting.resolved_normalized,
+                p.effective_normalized
+                    .map_or_else(|| "unknown".into(), |v| v.to_string()),
+                p.display.as_deref().unwrap_or("unknown")
+            );
+        }
+    }
+    for diagnostic in &report.diagnostics {
+        eprintln!("{diagnostic}");
+    }
+    let Some(analysis) = &report.analysis else {
+        return;
+    };
+    if let Some(fault) = &analysis.first_non_finite {
+        eprintln!(
+            "non_finite_output: first invalid sample on {} at frame {} (raw frame {})",
+            fault.channel, fault.frame, fault.raw_frame
+        );
+    }
+    for row in &analysis.channels {
+        print!("{}: ", row.channel);
+        if !row.input.silent {
+            print!(
+                "input peak {:.3} RMS {:.3} dBFS DC {:+.3e} → ",
+                row.input.peak_dbfs, row.input.rms_dbfs, row.input.dc_offset
+            );
+        }
+        match row.output {
+            None => print!(
+                "invalid output ({} non-finite samples)",
+                row.non_finite_count
+            ),
+            Some(levels) if levels.silent => print!("silent (peak 0, RMS 0, DC 0)"),
+            Some(levels) => print!(
+                "peak {:.3} RMS {:.3} dBFS DC {:+.3e}",
+                levels.peak_dbfs, levels.rms_dbfs, levels.dc_offset
+            ),
+        }
+        if let Some(gain) = row.gain_db {
+            print!("  gain {gain:+.3} dB");
+        }
+        println!();
+    }
 }
 
 fn format_name(format: Format) -> &'static str {
@@ -176,5 +296,116 @@ fn print_parameter(p: &Parameter) {
         }
     } else {
         println!("    continuous");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Document, Format, Report};
+    use dspr::probe::{self, EffectiveParameter, Layout, Plan, Plugin, Probe, Settings};
+    use serde_json::{Value, json};
+    use std::sync::LazyLock;
+
+    static MEASURE: LazyLock<jsonschema::Validator> = LazyLock::new(|| {
+        let schema = include_str!("../docs/site/public/measure-v1.schema.json");
+        jsonschema::validator_for(&serde_json::from_str(schema).unwrap()).unwrap()
+    });
+
+    fn settings() -> Settings {
+        Settings {
+            sample_rate_hz: 48_000,
+            block_frames: 64,
+            layout: Layout::Stereo,
+            settle_ms: 0.0,
+            measure_ms: 10.0,
+        }
+    }
+
+    fn measurement(probe: Probe, fault_frame: Option<usize>) -> Value {
+        let plan = Plan::new(settings(), probe).unwrap();
+        let input = plan.stimulus(0).unwrap();
+        let mut output = [input.clone(), input.clone()];
+        if let Some(frame) = fault_frame {
+            output[1][frame] = f32::NAN;
+        }
+        let analysis = probe::analyze(&plan, &input, &output, 0, 0).unwrap();
+        let report = probe::Report {
+            tool_version: env!("CARGO_PKG_VERSION"),
+            host_version: "synthetic",
+            os: std::env::consts::OS,
+            cpu: std::env::consts::ARCH,
+            plugin: Plugin {
+                bundle: "PassThrough.vst3".into(),
+                format: Format::Vst3,
+                class_id: "01".repeat(16),
+                name: "PassThrough".into(),
+                plugin_version: None,
+                binary_sha256: "a".repeat(64),
+            },
+            parameters: vec![EffectiveParameter {
+                id: 0,
+                title: "Gain".into(),
+                effective_normalized: Some(1.0),
+                display: Some("0 dB".into()),
+                setting: None,
+                first_mismatch: None,
+            }],
+            sample_format: "float32",
+            plan,
+            latency_frames: 0,
+            analysis: Some(analysis),
+            diagnostics: vec![],
+            rejection: None,
+        };
+        let text = serde_json::to_string(&Document {
+            version: 1,
+            report: Report::Measure(Box::new(report)),
+        })
+        .unwrap();
+        let doc: Value = serde_json::from_str(&text).unwrap();
+        MEASURE.validate(&doc).unwrap();
+        doc
+    }
+
+    #[test]
+    fn tone_document_matches_v1_schema() {
+        let tone = Probe::Tone {
+            frequency_hz: 1000.0,
+            level_dbfs_peak: -18.0,
+        };
+        let mut doc = measurement(tone, None);
+        assert_eq!(doc["channels"][0]["gain_db"], 0.0);
+        doc["version"] = json!(2);
+        assert!(!MEASURE.is_valid(&doc));
+    }
+
+    #[test]
+    fn silence_document_matches_v1_schema() {
+        let mut doc = measurement(Probe::Silence, None);
+        assert_eq!(doc["channels"][0]["output"]["silent"], true);
+        doc["channels"][0]["output"]["rms_dbfs"] = json!(0);
+        assert!(!MEASURE.is_valid(&doc));
+    }
+
+    #[test]
+    fn non_finite_document_matches_v1_schema() {
+        let mut doc = measurement(Probe::Silence, Some(7));
+        assert_eq!(doc["first_non_finite"]["channel"], "right");
+        assert_eq!(doc["first_non_finite"]["raw_frame"], 7);
+        doc["channels"][1]["output"] = doc["channels"][0]["output"].clone();
+        assert!(!MEASURE.is_valid(&doc));
+    }
+
+    #[test]
+    fn rejected_report_can_keep_completed_audio_or_omit_unrendered_channels() {
+        let mut doc = measurement(Probe::Silence, Some(7));
+        doc["error"] = json!({"kind":"readback_mismatch", "message":"unexpected position"});
+        MEASURE.validate(&doc).unwrap();
+        doc.as_object_mut().unwrap().remove("channels");
+        assert!(!MEASURE.is_valid(&doc));
+        doc.as_object_mut().unwrap().remove("first_non_finite");
+        MEASURE.validate(&doc).unwrap();
+        doc.as_object_mut().unwrap().remove("error");
+        assert!(!MEASURE.is_valid(&doc));
     }
 }

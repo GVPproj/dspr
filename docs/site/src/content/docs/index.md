@@ -12,5 +12,5 @@ The example works entirely in memory. It checks tone generation, level measureme
 and constant gain without a plugin or audio device. It doesn't tell you how a
 particular plugin processes audio.
 
-On Apple Silicon macOS 15+, [find and inspect a VST3 or Audio Unit](/guides/scan-inspect/)
-or [verify the same measurement through a local fixture](/guides/native-fixtures/).
+On Apple Silicon macOS 15+, [find and inspect a VST3 or Audio Unit](/guides/scan-inspect/),
+[measure a plugin](/guides/measure/) or [verify the same measurement through a local fixture](/guides/native-fixtures/).

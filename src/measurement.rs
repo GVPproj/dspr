@@ -1,5 +1,8 @@
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, serde::Serialize)]
 pub struct Levels {
+    pub peak: f64,
+    pub rms: f64,
+    pub silent: bool,
     pub peak_dbfs: f64,
     pub rms_dbfs: f64,
     /// Signed mean in linear sample units.
@@ -39,6 +42,9 @@ pub fn measure(samples: &[f32]) -> Option<Levels> {
     let count = samples.len() as f64;
     let rms = (sum_squares / count).sqrt();
     Some(Levels {
+        peak,
+        rms,
+        silent: peak == 0.0,
         peak_dbfs: 20.0 * peak.log10(),
         rms_dbfs: 20.0 * rms.log10(),
         dc_offset: sum / count,

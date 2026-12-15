@@ -97,6 +97,15 @@ mod native {
         Err(unavailable())
     }
 
+    pub(super) fn render(
+        _: &Path,
+        _: Option<&str>,
+        _: &crate::probe::Plan,
+        _: &[crate::controls::Request],
+    ) -> Result<crate::probe::Rendered, Diagnostic> {
+        Err(unavailable())
+    }
+
     pub(super) fn render_fixture(
         _: &Path,
         _: Option<&str>,
@@ -117,6 +126,15 @@ pub fn scan(directory: Option<&Path>) -> Result<Vec<Candidate>, Diagnostic> {
 /// Inspect one exact build in the helper. Without a class ID, report unsupported siblings separately.
 pub fn inspect(path: &Path, class_id: Option<&str>) -> Result<Inspection, Diagnostic> {
     with_bundle(path, || native::inspect(path, class_id))
+}
+
+pub(crate) fn render(
+    path: &Path,
+    class_id: Option<&str>,
+    plan: &crate::probe::Plan,
+    controls: &[crate::controls::Request],
+) -> Result<crate::probe::Rendered, Diagnostic> {
+    with_bundle(path, || native::render(path, class_id, plan, controls))
 }
 
 /// Render the sole effect at unity and −6 dB in fresh instances.

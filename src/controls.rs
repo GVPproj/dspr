@@ -1,0 +1,276 @@
+//! Resolve fixed controls on the selected class. A plugin accepting a string
+//! isn't evidence that it understood the requested setting.
+
+use crate::host::{Diagnostic, Parameter};
+use serde::Serialize;
+
+/// Raw overrides in command-line order, before validation.
+#[derive(Debug, Default)]
+pub struct Overrides(pub Vec<(Mode, String)>);
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    Display,
+    Normalized,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Request {
+    pub mode: Mode,
+    pub request: String,
+    #[serde(skip)]
+    selector: Selector,
+    #[serde(skip)]
+    value: Value,
+}
+
+#[derive(Debug, Clone)]
+enum Selector {
+    Id(u64),
+    Title(String),
+    Numeric { title: String, id: u64 },
+}
+
+#[derive(Debug, Clone)]
+enum Value {
+    Display(DisplayText),
+    Normalized(f64),
+}
+
+#[derive(Debug, Clone)]
+struct DisplayText {
+    text: String,
+    quantity: Option<(f64, String)>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Setting {
+    #[serde(flatten)]
+    pub original: Request,
+    pub resolved_normalized: f64,
+    pub quantized: bool,
+}
+
+impl Overrides {
+    pub fn requests(self) -> Result<Vec<Request>, Diagnostic> {
+        self.0
+            .into_iter()
+            .map(|(mode, request)| Request::parse(mode, request))
+            .collect()
+    }
+}
+
+impl Request {
+    fn parse(mode: Mode, request: String) -> Result<Self, Diagnostic> {
+        let error =
+            |reason: &str| Diagnostic::invalid("invalid_parameter", format!("{request}: {reason}"));
+        let (key, text) = request
+            .split_once('=')
+            .map(|(key, text)| (key.trim(), text.trim()))
+            .filter(|(key, text)| !key.is_empty() && !text.is_empty())
+            .ok_or_else(|| error("expected CONTROL=VALUE"))?;
+        let selector = if let Some(id) = key.strip_prefix("id:") {
+            Selector::Id(
+                id.trim()
+                    .parse()
+                    .map_err(|_| error("expected id:ID with a numeric host ID"))?,
+            )
+        } else if let Some(title) = key.strip_prefix("title:") {
+            let title = title.trim();
+            if title.is_empty() {
+                return Err(error("expected title:NAME with a nonempty title"));
+            }
+            Selector::Title(title.to_owned())
+        } else if let Ok(id) = key.parse() {
+            Selector::Numeric {
+                title: key.to_owned(),
+                id,
+            }
+        } else {
+            Selector::Title(key.to_owned())
+        };
+        let value = match mode {
+            Mode::Display => Value::Display(DisplayText {
+                text: text.to_owned(),
+                quantity: quantity(text).map(|(value, unit)| (value, unit.to_owned())),
+            }),
+            Mode::Normalized => Value::Normalized(
+                text.parse::<f64>()
+                    .ok()
+                    .filter(|v| (0.0..=1.0).contains(v))
+                    .ok_or_else(|| error("expected a finite normalized value in [0,1]"))?,
+            ),
+        };
+        Ok(Self {
+            mode,
+            request,
+            selector,
+            value,
+        })
+    }
+
+    fn error(&self, reason: &str) -> Diagnostic {
+        Diagnostic::invalid("invalid_parameter", format!("{}: {reason}", self.request))
+    }
+
+    pub fn select<'a>(
+        &self,
+        controls: impl Iterator<Item = (u64, &'a str)>,
+    ) -> Result<u64, Diagnostic> {
+        let mut matches = controls.filter(|&(id, title)| match &self.selector {
+            Selector::Id(n) => id == *n,
+            Selector::Title(name) => title == name,
+            Selector::Numeric { title: name, id: n } => title == name || id == *n,
+        });
+        let (id, _) = matches
+            .next()
+            .ok_or_else(|| self.error("unknown control; check dspr inspect"))?;
+        if matches.next().is_some() {
+            return Err(self.error("ambiguous control; use id:ID or title:NAME from dspr inspect"));
+        }
+        Ok(id)
+    }
+
+    /// The fallback converts and formats on the same instance without editing it.
+    pub fn resolve(
+        &self,
+        p: &Parameter,
+        convert: impl FnOnce(&str) -> Result<(f64, Option<String>), Diagnostic>,
+    ) -> Result<Setting, Diagnostic> {
+        if !p.editable {
+            return Err(self.error(&format!("#{} {} is read-only", p.id, p.title)));
+        }
+        let grid = |value: f64| {
+            if !p.discrete {
+                value
+            } else if p.intervals == 0 {
+                0.0
+            } else {
+                let n = f64::from(p.intervals);
+                (value * n).round() / n
+            }
+        };
+        let (resolved_normalized, quantized) = match &self.value {
+            Value::Normalized(value) => {
+                let position = grid(*value);
+                (position, *value != position)
+            }
+            Value::Display(request) => {
+                let matches = |label: &str| request.equivalent(label, p.units.as_deref());
+                let mut choices = p
+                    .choices
+                    .iter()
+                    .filter(|c| c.label.as_deref().is_some_and(matches));
+                let choice = choices.next();
+                let rejected = |reason: &str| {
+                    self.error(&format!(
+                        "#{} {}: {reason}; use --set-normalized id:{}=VALUE",
+                        p.id, p.title, p.id
+                    ))
+                };
+                if choices.next().is_some() {
+                    return Err(rejected("ambiguous choice"));
+                }
+                if let Some(choice) = choice.filter(|_| p.choices_complete) {
+                    (choice.normalized, false)
+                } else {
+                    let (value, label) = convert(&request.text).map_err(|error| {
+                        if error.exit == 2 {
+                            rejected(&error.message)
+                        } else {
+                            error
+                        }
+                    })?;
+                    if !(0.0..=1.0).contains(&value)
+                        || grid(value) != value
+                        || !label.as_deref().is_some_and(matches)
+                    {
+                        return Err(rejected(&format!(
+                            "cannot verify conversion to {value} ({})",
+                            label.as_deref().unwrap_or("unknown")
+                        )));
+                    }
+                    (value, false)
+                }
+            }
+        };
+        Ok(Setting {
+            original: self.clone(),
+            resolved_normalized,
+            quantized,
+        })
+    }
+}
+
+impl Setting {
+    /// Allow float32 roundoff, but never accept a neighboring discrete position.
+    pub(crate) fn matches_position(&self, p: &Parameter, value: f64) -> bool {
+        let delta = (value - self.resolved_normalized).abs();
+        (0.0..=1.0).contains(&value)
+            && delta <= 1e-6
+            && (!p.discrete || delta * f64::from(p.intervals) < 0.5)
+    }
+
+    /// Check the resolved position and any requested label at a readback boundary.
+    pub fn verify(
+        &self,
+        p: &Parameter,
+        value: Option<f64>,
+        display: Option<&str>,
+    ) -> Result<(), Diagnostic> {
+        let expected = self.resolved_normalized;
+        let correct = value.is_some_and(|v| self.matches_position(p, v));
+        let display_matches = match &self.original.value {
+            Value::Normalized(_) => true,
+            Value::Display(request) => {
+                display.is_some_and(|label| request.equivalent(label, p.units.as_deref()))
+            }
+        };
+        if correct && display_matches {
+            return Ok(());
+        }
+        Err(Diagnostic::invalid(
+            "readback_mismatch",
+            format!(
+                "{}: #{} {} resolved {expected}, effective {} ({})",
+                self.original.request,
+                p.id,
+                p.title,
+                value.map_or_else(|| "unknown".into(), |v| v.to_string()),
+                display.unwrap_or("unknown")
+            ),
+        ))
+    }
+}
+
+fn quantity(text: &str) -> Option<(f64, &str)> {
+    let boundary = text
+        .find(|c: char| !c.is_ascii_digit() && !matches!(c, '-' | '+' | '.'))
+        .unwrap_or(text.len());
+    let value = text[..boundary].parse::<f64>().ok()?;
+    value.is_finite().then(|| (value, text[boundary..].trim()))
+}
+
+impl DisplayText {
+    // A separately declared unit qualifies the plugin's bare number, never the user's request.
+    fn equivalent(&self, label: &str, units: Option<&str>) -> bool {
+        let label = label.trim();
+        let (Some((a, ua)), Some((b, ub))) = (&self.quantity, quantity(label)) else {
+            return self.text == label;
+        };
+        let ub = if ub.is_empty() {
+            units.unwrap_or("").trim()
+        } else {
+            ub
+        };
+        // Only a unit conversion introduces extra roundoff (e.g. 1.001 kHz vs 1001 Hz).
+        let same_frequency =
+            |hz: f64, khz: f64| (hz - khz * 1000.0).abs() <= 2.0 * f64::EPSILON * hz.abs();
+        match (ua.as_str(), ub) {
+            ("Hz", "kHz") => same_frequency(*a, b),
+            ("kHz", "Hz") => same_frequency(b, *a),
+            _ => ua == ub && *a == b,
+        }
+    }
+}

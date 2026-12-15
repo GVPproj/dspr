@@ -9,6 +9,8 @@ use std::process::Output;
 use std::sync::LazyLock;
 use std::time::Duration;
 
+#[path = "native_cli/measure.rs"]
+mod measure;
 #[path = "native_cli/smoke.rs"]
 mod smoke;
 
