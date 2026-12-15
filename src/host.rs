@@ -1,0 +1,106 @@
+//! Direct-path smoke check for the reference gain fixtures, not a general parameter mapping.
+
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+
+pub const SAMPLE_RATE_HZ: u32 = 48_000;
+pub const BLOCK_FRAMES: usize = 512;
+pub const GAIN_TOLERANCE_DB: f64 = 0.01;
+
+#[derive(Debug)]
+pub struct Render {
+    pub requested_db: f64,
+    pub readback_db: f64,
+    pub channels: [Vec<f32>; 2],
+    pub latency_frames: u32,
+    pub removed_frames: u32,
+    pub tail_frames: usize,
+}
+
+impl Render {
+    /// Half-open input-time frames. The host already removed latency; tail samples
+    /// must not make a truncated measurement look complete.
+    pub fn window(&self, frames: Range<usize>) -> Result<[&[f32]; 2], Diagnostic> {
+        if self.latency_frames != self.removed_frames {
+            return Err(Diagnostic::invalid(
+                "unavailable_window",
+                "host compensation differs from declared latency",
+            ));
+        }
+        let [left, right] = self.channels.each_ref().map(|channel| {
+            let end = channel.len().checked_sub(self.tail_frames)?;
+            channel[..end].get(frames.clone())
+        });
+        match (left, right) {
+            (Some(left), Some(right)) if !frames.is_empty() => Ok([left, right]),
+            _ => Err(Diagnostic::invalid(
+                "unavailable_window",
+                format!("incomplete stereo window {frames:?}"),
+            )),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Experiment {
+    pub bundle: PathBuf,
+    pub class_id: String,
+    pub renders: [Render; 2],
+}
+
+#[derive(Debug)]
+pub struct Diagnostic {
+    pub kind: &'static str,
+    pub message: String,
+    pub exit: u8,
+}
+
+impl Diagnostic {
+    pub fn invalid(kind: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+            exit: 2,
+        }
+    }
+}
+
+#[cfg(all(feature = "hosting", target_os = "macos", target_arch = "aarch64"))]
+#[path = "host/macos.rs"]
+mod native;
+
+#[cfg(not(all(feature = "hosting", target_os = "macos", target_arch = "aarch64")))]
+mod native {
+    use super::{Diagnostic, Experiment, Path};
+    use std::process::ExitCode;
+
+    pub fn run_as_helper() -> Option<ExitCode> {
+        None
+    }
+
+    pub(super) fn render_fixture(_: &Path, _: &[f32]) -> Result<Experiment, Diagnostic> {
+        Err(Diagnostic::invalid(
+            "no_host",
+            "requires --features hosting on Apple Silicon macOS 15+",
+        ))
+    }
+}
+
+/// Call at program startup. The same executable serves as its isolated plugin helper.
+pub use native::run_as_helper;
+
+/// Inspect one local bundle, then render the input at unity and −6 dB in fresh instances.
+pub fn render_fixture(path: &Path, input: &[f32]) -> Result<Experiment, Diagnostic> {
+    if !path.extension().is_some_and(|ext| {
+        ext.eq_ignore_ascii_case("vst3") || ext.eq_ignore_ascii_case("component")
+    }) {
+        return Err(Diagnostic::invalid(
+            "unsupported_format",
+            "expected a .vst3 or .component bundle",
+        ));
+    }
+    native::render_fixture(path, input).map_err(|mut error| {
+        error.message = format!("{}: {}", path.display(), error.message);
+        error
+    })
+}

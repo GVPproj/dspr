@@ -3,3 +3,8 @@
 
 # Cargo build products
 /target/
+
+# Documentation site
+/docs/site/node_modules/
+/docs/site/.astro/
+/docs/site/dist/

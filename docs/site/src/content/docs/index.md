@@ -1,0 +1,16 @@
+---
+title: Introduction
+---
+
+dspr (DSP Runner) helps you check audio processing without a DAW. Start with a
+signal whose levels you can predict: a sine wave at a known amplitude.
+
+1. [Build locally](/build/) with Rust and Cargo.
+2. [Check peak, RMS, and gain](/guides/peak-rms-gain/) before and after turning the sine down by 6 dB.
+
+The example works entirely in memory. It checks tone generation, level measurement,
+and constant gain without a plugin or audio device. It doesn't tell you how a
+particular plugin processes audio.
+
+On Apple Silicon macOS 15+, [check a local VST3 or Audio Unit](/guides/native-fixtures/)
+to verify the same measurement through a real effect.
