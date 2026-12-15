@@ -58,10 +58,10 @@ PLIST
 # Cargo tracks env! changes. Each variant is a separate binary, not a runtime switch.
 export DSPR_DELAY=default
 build delay
-for variant in delay crash-in-process hang-in-process hang-on-scan; do
+for variant in delay crash-in-process crash-on-destroy hang-in-process hang-on-scan latency-overflow start-failure; do
     bundle "$variant" .
 done
-for DSPR_DELAY in zero delay37 hidden37; do
+for DSPR_DELAY in zero delay37 hidden37 nonfinite; do
     build delay
     bundle delay "$DSPR_DELAY"
 done

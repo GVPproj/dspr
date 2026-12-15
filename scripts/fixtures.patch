@@ -25,10 +25,20 @@
 -            latency: Mutex::new((LATENCY, 0)),
 +            latency: Mutex::new((delay, 0)),
              unflushed: AtomicU32::new(0),
-@@ -704,2 +711,3 @@
+@@ -476,2 +483,3 @@
+                 *out = from_f64(line.pop_front().unwrap_or_default() * gains[index]);
++                if env!("DSPR_DELAY") == "nonfinite" { *out = from_f64(f64::NAN); }
+             }
+@@ -704,2 +712,3 @@
      unsafe fn getLatencySamples(&self) -> u32 {
 +        if env!("DSPR_DELAY") == "hidden37" { return 0; }
          match variant() {
+@@ -712,2 +721,5 @@
+     unsafe fn setupProcessing(&self, _setup: *mut ProcessSetup) -> tresult {
++        if matches!(variant(), Variant::CrashOnDestroy | Variant::LatencyOverflow) {
++            eprintln!("fixture fault pid={}", std::process::id());
++        }
+         if *lock(&self.gain) == 42.0 {
 --- a/test-plugins/au/src/unit.rs
 +++ b/test-plugins/au/src/unit.rs
 @@ -825,1 +825,2 @@

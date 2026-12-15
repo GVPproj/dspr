@@ -1,6 +1,8 @@
 //! Run `cargo run --example reference_tone` to measure one second of a 1 kHz
 //! sine at 48 kHz. Each reading uses the full 48,000-sample buffer.
 //!
+//! Reference readings rounded to two decimal places:
+//!
 //! ```text
 //! Input:  -18.00 dBFS peak, -21.01 dBFS RMS
 //! Output: -18.00 dBFS peak, -21.01 dBFS RMS, 0.00 dB RMS gain
@@ -17,7 +19,7 @@ fn main() {
     let samples = reference_tone();
     let input = measure(&samples).expect("valid reference tone");
     println!(
-        "Input:  {:.2} dBFS peak, {:.2} dBFS RMS",
+        "Input:  {} dBFS peak, {} dBFS RMS",
         input.peak_dbfs, input.rms_dbfs
     );
 
@@ -26,7 +28,7 @@ fn main() {
         let output = measure(&rendered).expect("valid output");
         let gain = output.rms_gain_db_from(&input).expect("non-silent input");
         println!(
-            "Output: {:.2} dBFS peak, {:.2} dBFS RMS, {gain:.2} dB RMS gain",
+            "Output: {} dBFS peak, {} dBFS RMS, {gain} dB RMS gain",
             output.peak_dbfs, output.rms_dbfs
         );
     }

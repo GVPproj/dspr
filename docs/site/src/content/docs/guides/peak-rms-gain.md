@@ -14,13 +14,18 @@ The example generates one second of a 1 kHz sine at 48 kHz, starting at zero
 phase. It measures all 48,000 samples of the input and each output. No plugin
 is loaded.
 
-Compare each reading with these values, allowing **±0.01 dB**:
+The reference values below are rounded to two decimal places. Compare each
+full-precision reading from the example directly with its reference value,
+allowing **±0.01 dB**:
 
 ```text
 Input:  -18.00 dBFS peak, -21.01 dBFS RMS
 Output: -18.00 dBFS peak, -21.01 dBFS RMS, 0.00 dB RMS gain
 Output: -24.00 dBFS peak, -27.01 dBFS RMS, -6.00 dB RMS gain
 ```
+
+Don't round the readings before comparing them. For example, −6.014 dB is
+outside the tolerance for −6.00 dB, even though it rounds to −6.01 dB.
 
 ## Why is RMS lower than peak?
 

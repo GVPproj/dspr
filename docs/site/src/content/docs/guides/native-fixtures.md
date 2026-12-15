@@ -72,8 +72,8 @@ and tail. All intervals are zero-based, start inclusive and end exclusive.
 ## Read the result
 
 `--json` emits one [version 1 smoke document](/host-smoke-v1.schema.json) on
-stdout. A completed check includes `passed` and two `renders` in requested
-order. `gain_db` and step-only `transition_frames` are `[left, right]`.
+stdout. A completed check includes `passed` and two `renders`, first 0 dB
+then −6 dB. `gain_db` and step-only `transition_frames` are `[left, right]`.
 `latency_frames` is declared; `removed_frames` is the host’s compensation.
 `window` is the measured range in the input timebase. For example, requesting
 an unsupported format returns:
@@ -83,12 +83,21 @@ an unsupported format returns:
 ```
 
 - **0**: both checks pass.
-- **1**: gain or transition mismatch, or non-finite output.
+- **1**: gain or transition mismatch (`passed: false`), or non-finite output
+  (`error.kind: non_finite_output` instead of a completed report).
 - **2**: invalid or unsupported request, unavailable readback or incomplete window. This includes running without the native host.
-- **3**: execution failure. `helper_crashed` and `helper_timeout` are distinct. Inspection, load, control and each processing call have a two-second stall budget, independent of the audio duration. No automatic retry.
+- **3**: execution failure. `helper_crashed` and `helper_timeout` are distinct.
+  A crash during shutdown fails the check even if the audio was correct.
+
+Inspection, load, control and each processing call have a two-second stall
+budget. After inspection, both renders together have five seconds of wall time,
+including loading and shutdown. This also stops a responsive effect that reports
+so much latency that flushing it would take millions of blocks. Neither limit
+depends on the audio duration. There is no automatic retry.
 
 Plugin stdout is discarded. Plugin stderr and available diagnostics stay on
-stderr, separate from the JSON.
+stderr, separate from the JSON. If a call fails, the host collects diagnostics
+from the helper if it is still responsive.
 
 ## Run all native checks
 
@@ -102,7 +111,8 @@ target/host-check/bin/python -m pip install fastjsonschema==2.22.3
 target/host-check/bin/python scripts/check-host.py
 ```
 
-These tests also reject a thin Intel-only binary and exercise a deliberate
-helper crash, a stalled process call and a simulated blocking prompt during
-inspection. They check termination and a healthy subsequent run. The portable
-Rust checks never load a plugin.
+These tests also reject a thin Intel-only binary, malformed reports and
+non-finite audio. They exercise crashes during processing and shutdown, a
+rejected process call, a stall, excessive latency and a simulated blocking
+prompt during inspection. They check termination and a healthy subsequent
+run. The portable Rust checks never load a plugin.

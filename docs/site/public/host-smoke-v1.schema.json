@@ -9,6 +9,7 @@
       "required": ["bundle", "class_id", "sample_rate_hz", "block_frames", "stimulus", "renders", "passed"],
       "if": { "properties": { "stimulus": { "const": "step" } } },
       "then": { "properties": { "renders": { "items": { "required": ["transition_frames"] } } } },
+      "else": { "properties": { "renders": { "items": { "not": { "required": ["transition_frames"] } } } } },
       "properties": {
         "bundle": { "type": "string", "minLength": 1 },
         "class_id": { "type": "string", "minLength": 1 },
@@ -17,7 +18,10 @@
         "stimulus": { "enum": ["reference_tone", "step"] },
         "renders": {
           "type": "array", "minItems": 2, "maxItems": 2,
-          "items": { "$ref": "#/definitions/render" }
+          "items": [
+            { "allOf": [{ "$ref": "#/definitions/render" }, { "properties": { "requested_db": { "const": 0 } } }] },
+            { "allOf": [{ "$ref": "#/definitions/render" }, { "properties": { "requested_db": { "const": -6 } } }] }
+          ]
         },
         "passed": { "type": "boolean" }
       }
@@ -42,7 +46,6 @@
       "type": "object",
       "required": ["requested_db", "readback_db", "gain_db", "latency_frames", "removed_frames", "tail_frames", "compensation", "window"],
       "properties": {
-        "requested_db": { "enum": [0, -6] },
         "readback_db": { "type": "number" },
         "gain_db": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } },
         "latency_frames": { "$ref": "#/definitions/frame" },

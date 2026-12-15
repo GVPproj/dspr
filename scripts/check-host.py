@@ -29,12 +29,18 @@ class NativeSmoke(unittest.TestCase):
         self.assertEqual(result.returncode, expected, result)
         report = json.loads(result.stdout)  # extra log lines or a second document fail
         validate(report)
-        if expected in (0, 1):
+        if "error" in report:
+            self.assertIn(expected, (1, 2, 3))
+        else:
+            self.assertIn(expected, (0, 1))
             self.assertEqual(report["passed"], expected == 0)
         return report, result.stderr
 
-    def check_gain(self, bundle, latency, *, offset=0):
-        report, _ = self.run_smoke(bundle, expected=1 if offset else 0)
+    def check_gain(self, bundle, latency, *, offset=0, onset=None):
+        args = ["--transition"] if onset is not None else []
+        mismatch = offset != 0 or onset not in (None, 511)
+        report, _ = self.run_smoke(bundle, *args, expected=int(mismatch))
+        self.assertEqual(report["stimulus"], "step" if args else "reference_tone")
         self.assertEqual(report["bundle"], str(bundle.resolve()))
         self.assertEqual(report["sample_rate_hz"], 48000)
         self.assertEqual(report["block_frames"], 512)
@@ -44,7 +50,10 @@ class NativeSmoke(unittest.TestCase):
             self.assertEqual(point["latency_frames"], latency)
             self.assertEqual(point["removed_frames"], latency)
             self.assertEqual(point["tail_frames"], 0)
-            self.assertEqual(point["window"], {"start": 0, "end": 48000})
+            self.assertEqual(point["compensation"], "host")
+            self.assertEqual(point["window"], {"start": 1024 if args else 0, "end": 48000})
+            if onset is not None:
+                self.assertEqual(point["transition_frames"], [onset, onset])
             self.assertEqual(len(point["gain_db"]), 2)
             for gain in point["gain_db"]:
                 self.assertAlmostEqual(gain, target + offset, delta=0.01)
@@ -54,8 +63,8 @@ class NativeSmoke(unittest.TestCase):
         vst = self.check_gain(VST3, 480)
         au = self.check_gain(AU, 0)
         for v, a in zip(vst["renders"], au["renders"], strict=True):
-            for left, right in zip(v["gain_db"], a["gain_db"], strict=True):
-                self.assertAlmostEqual(left, right, delta=0.01)
+            for vst_gain, au_gain in zip(v["gain_db"], a["gain_db"], strict=True):
+                self.assertAlmostEqual(vst_gain, au_gain, delta=0.01)
         # Same identity and control readback, different DSP. A registry lookup or
         # substituting the first binary would miss this exact factor of one half.
         half = self.check_gain(FIXTURES / "half" / AU.name, 0, offset=20 * math.log10(0.5))
@@ -64,21 +73,36 @@ class NativeSmoke(unittest.TestCase):
     def test_latency(self):
         for name, declared, onset in [("zero", 0, 511), ("delay37", 37, 511), ("hidden37", 0, 548)]:
             with self.subTest(name=name):
-                report, _ = self.run_smoke(
-                    FIXTURES / name / VST3.name, "--transition", expected=int(onset != 511)
-                )
-                for point, target in zip(report["renders"], [0, -6], strict=True):
-                    self.assertEqual(point["latency_frames"], declared)
-                    self.assertEqual(point["removed_frames"], declared)
-                    self.assertEqual(point["compensation"], "host")
-                    self.assertEqual(point["window"], {"start": 1024, "end": 48000})
-                    self.assertEqual(point["transition_frames"], [onset, onset])
-                    for gain in point["gain_db"]:
-                        self.assertAlmostEqual(gain, target, delta=0.01)
+                self.check_gain(FIXTURES / name / VST3.name, declared, onset=onset)
+
+    def test_schema_rejects_invalid_renders(self):
+        report = self.check_gain(VST3, 480)
+        first, second = report["renders"]
+        for points in (
+            [first, first], [second, second], [second, first],
+            [dict(first, transition_frames=[511, 511]), second],
+        ):
+            with self.assertRaises(fastjsonschema.JsonSchemaException):
+                validate(dict(report, renders=points))
+        with self.assertRaises(fastjsonschema.JsonSchemaException):
+            validate(dict(report, stimulus="step"))
+
+    def test_non_finite_output(self):
+        report, _ = self.run_smoke(FIXTURES / "nonfinite" / VST3.name, expected=1)
+        self.assertEqual(report["error"]["kind"], "non_finite_output")
+
+    def test_processing_failure_diagnostics(self):
+        report, log = self.run_smoke(FIXTURES / "plughost-test-start-failure.vst3", expected=3)
+        self.assertEqual(report["error"]["kind"], "host_failure")
+        self.assertIn("process call failed", report["error"]["message"])
+        self.assertIn("process call failed", log)
 
     def test_helper_failures(self):
         for variant, kind in [
             ("crash-in-process", "helper_crashed"),
+            ("crash-on-destroy", "helper_crashed"),
+            # Responds to every call but needs millions of blocks to flush latency.
+            ("latency-overflow", "helper_timeout"),
             ("hang-in-process", "helper_timeout"),
             # Block inside the factory like a modal license prompt, without a GUI.
             ("hang-on-scan", "helper_timeout"),
@@ -87,7 +111,12 @@ class NativeSmoke(unittest.TestCase):
                 bundle = FIXTURES / f"plughost-test-{variant}.vst3"
                 report, log = self.run_smoke(bundle, expected=3)
                 self.assertEqual(report["error"]["kind"], kind)
-                self.assertTrue(report["error"]["message"])
+                message = report["error"]["message"]
+                self.assertTrue(message)
+                if variant == "latency-overflow":
+                    self.assertIn("render deadline", message)
+                if variant == "crash-on-destroy":
+                    self.assertIn("shutdown", message)
                 pids = re.findall(r"fixture fault pid=(\d+)", log)
                 self.assertEqual(len(pids), 1, log)  # exactly one attempt
                 with self.assertRaises(ProcessLookupError):

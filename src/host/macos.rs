@@ -1,17 +1,19 @@
 use super::{BLOCK_FRAMES, Diagnostic, Experiment, GAIN_TOLERANCE_DB, Render, SAMPLE_RATE_HZ};
 use plughost::{
-    Chain, Events, FailureKind, HostIdentity, Layout, ParameterInfo, PluginFormat, PluginKind,
-    PluginRef, RenderError, RenderOptions, ScanOutcome, Scanner, SpawnOptions, TailPolicy,
-    Timeouts,
+    Chain, ChainCanceller, Events, FailureKind, HostIdentity, Layout, ParameterInfo, PluginFormat,
+    PluginKind, PluginRef, RenderError, RenderOptions, ScanOutcome, Scanner, SpawnOptions,
+    TailPolicy, Timeouts,
 };
 use std::error::Error;
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
 // A wall-clock stall budget, independent of the number of audio frames. plughost
 // terminates the helper on timeout; it discards plugin stdout and inherits stderr.
 const STALL: Duration = Duration::from_secs(2);
+const RENDER_BUDGET: Duration = Duration::from_secs(5);
 
 pub fn run_as_helper() -> Option<ExitCode> {
     plughost_helper::started_as_helper().then(plughost_helper::run)
@@ -80,15 +82,41 @@ pub(super) fn render_fixture(path: &Path, input: &[f32]) -> Result<Experiment, D
     timeouts.load = STALL;
     timeouts.control = STALL;
     timeouts.process = STALL;
-    let options = SpawnOptions::new(identity, timeouts);
-    Ok(Experiment {
-        bundle,
-        class_id: plugin.id().class_id().as_str().to_owned(),
-        renders: [
+    let mut options = SpawnOptions::new(identity, timeouts);
+    let canceller = ChainCanceller::new();
+    options.canceller = Some(canceller.clone());
+
+    // A responsive plugin can require millions of blocks to flush its declared
+    // latency. Bound both instances together, including startup and teardown.
+    let mut timed_out = false;
+    let result = std::thread::scope(|scope| {
+        let (finished, wait) = mpsc::channel::<()>();
+        let expired = &mut timed_out;
+        scope.spawn(move || {
+            if wait.recv_timeout(RENDER_BUDGET) == Err(RecvTimeoutError::Timeout) {
+                *expired = true;
+                canceller.cancel();
+            }
+        });
+        // Dropping the sender also wakes the watchdog on early return.
+        let renders = [
             render(&helper, &options, &plugin, input, 0.0)?,
             render(&helper, &options, &plugin, input, -6.0)?,
-        ],
-    })
+        ];
+        drop(finished);
+        Ok(Experiment {
+            bundle,
+            class_id: plugin.id().class_id().as_str().to_owned(),
+            renders,
+        })
+    });
+    if timed_out {
+        return Err(failure(
+            FailureKind::TimedOut,
+            "render deadline exceeded".into(),
+        ));
+    }
+    result
 }
 
 // One explicit path only: never enumerate plugin directories or consult a cache.
@@ -155,6 +183,38 @@ fn render(
     requested_db: f64,
 ) -> Result<Render, Diagnostic> {
     let mut chain = Chain::spawn(helper, &[plugin.clone().into()], options)?;
+    let monitor = chain.helper_monitor();
+    let result = process(&mut chain, plugin.id().format(), input, requested_db);
+    // A rejected call can leave diagnostics in a live helper. Drain them before
+    // shutdown without replacing the original failure if the helper already died.
+    let diagnostics = chain.take_diagnostics().map(|batch| {
+        for record in batch.records {
+            eprintln!("plugin {:?}: {}", record.severity, record.message);
+        }
+        if batch.dropped > 0 {
+            eprintln!("{} plugin diagnostics dropped", batch.dropped);
+        }
+    });
+    drop(chain);
+    let render = result?;
+    diagnostics?;
+    // Plugin termination runs during drop, after the last successful IPC call.
+    match monitor.exit_status() {
+        Some(status) if status.success() => Ok(render),
+        Some(status) => Err(failure(
+            FailureKind::Crashed,
+            format!("helper failed during shutdown: {status}"),
+        )),
+        None => Err(failure(FailureKind::TimedOut, "helper did not exit".into())),
+    }
+}
+
+fn process(
+    chain: &mut Chain,
+    format: PluginFormat,
+    input: &[f32],
+    requested_db: f64,
+) -> Result<Render, Diagnostic> {
     let config = chain.main_bus_config(
         f64::from(SAMPLE_RATE_HZ),
         BLOCK_FRAMES,
@@ -162,22 +222,15 @@ fn render(
         &[Layout::Stereo],
     )?;
     chain.prepare_audio(&config)?;
-    let readback_db = set_gain(&mut chain, plugin.id().format(), requested_db)?;
+    let readback_db = set_gain(chain, format, requested_db)?;
     let latency_frames = chain.latency();
     let output = plughost::render(
-        &mut chain,
+        chain,
         &[input, input],
         input.len(),
         &Events::new(),
         &RenderOptions::new(TailPolicy::Reported, 0.0),
     )?;
-    let diagnostics = chain.take_diagnostics()?;
-    for record in diagnostics.records {
-        eprintln!("plugin {:?}: {}", record.severity, record.message);
-    }
-    if diagnostics.dropped > 0 {
-        eprintln!("{} plugin diagnostics dropped", diagnostics.dropped);
-    }
     let channels = output
         .channels
         .try_into()
