@@ -1,5 +1,7 @@
 use dspr::cli::{self, Cli, Command};
-use dspr::host::{self, Candidate, Diagnostic, Format, Inspection, Parameter, Support};
+use dspr::host::{
+    self, Candidate, CandidateStatus, Diagnostic, Format, Inspection, Parameter, Support,
+};
 use serde::Serialize;
 use std::process::ExitCode;
 
@@ -69,7 +71,10 @@ fn print_candidates(candidates: &[Candidate]) {
             "{}  {}  {}",
             item.bundle.display(),
             format_name(item.format),
-            item.status
+            match item.status {
+                CandidateStatus::Discovered => "discovered",
+                CandidateStatus::MissingMetadata => "missing_metadata",
+            }
         );
         for (key, field) in [
             ("name", &item.name),
@@ -103,11 +108,22 @@ fn print_effects(inspection: &Inspection) {
             effect.main_input_layout.unwrap_or("unknown"),
             effect.main_output_layout.unwrap_or("unknown")
         );
+        let probes = &effect.layout_probes;
+        println!(
+            "  Offline preparation ({} Hz, {} frames): mono={} stereo={}",
+            probes.sample_rate_hz,
+            probes.block_frames,
+            support(&probes.mono),
+            support(&probes.stereo)
+        );
         for parameter in &effect.parameters {
             print_parameter(parameter);
         }
     }
-    if inspection.effects.len() > 1 {
+    for class in &inspection.unsupported_classes {
+        println!("{}  unsupported: {}", class.class_id, class.reason);
+    }
+    if inspection.effects.len() > 1 || !inspection.unsupported_classes.is_empty() {
         println!("Select an effect with --class-id <ID>.");
     }
 }

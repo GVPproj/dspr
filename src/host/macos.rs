@@ -5,7 +5,7 @@ mod inspection;
 
 use super::{
     BLOCK_FRAMES, Candidate, Diagnostic, Experiment, Format, GAIN_TOLERANCE_DB, Inspection, Render,
-    SAMPLE_RATE_HZ,
+    SAMPLE_RATE_HZ, UnsupportedClass,
 };
 use plughost::{
     Chain, ChainCanceller, Events, FailureKind, HostIdentity, Layout, ParameterInfo, PluginFormat,
@@ -94,18 +94,30 @@ pub(super) fn inspect(path: &Path, class_id: Option<&str>) -> Result<Inspection,
     let bundle = resolve(path, class_id)?;
     let options = options();
     let mut effects = Vec::new();
+    let mut unsupported_classes = Vec::new();
     for plugin in &bundle.effects {
-        effects.push(with_instance(
-            &bundle.helper,
-            &options,
-            plugin,
-            inspection::effect,
-        )?);
+        match inspection::effect(&bundle.helper, &options, plugin) {
+            Ok(effect) => effects.push(effect),
+            Err(error) if error.kind == "unsupported_effect" && bundle.effects.len() > 1 => {
+                unsupported_classes.push(UnsupportedClass {
+                    class_id: plugin.id().class_id().as_str().to_owned(),
+                    reason: error.message,
+                });
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    if effects.is_empty() {
+        return Err(Diagnostic::invalid(
+            "unsupported_effect",
+            "no supported audio effect",
+        ));
     }
     Ok(Inspection {
         bundle: bundle.path,
         format: bundle.format,
         effects,
+        unsupported_classes,
     })
 }
 
@@ -174,16 +186,15 @@ fn resolve(path: &Path, class_id: Option<&str>) -> Result<Bundle, Diagnostic> {
     let bundle = path
         .canonicalize()
         .map_err(|e| Diagnostic::invalid("invalid_bundle", e.to_string()))?;
-    if !path
-        .extension()
-        .zip(bundle.extension())
-        .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
-    {
-        return Err(Diagnostic::invalid(
-            "invalid_bundle",
-            "symlink changes the requested format",
-        ));
-    }
+    let format = Format::from_path(&bundle)
+        .filter(|format| Some(*format) == Format::from_path(path))
+        .ok_or_else(|| {
+            Diagnostic::invalid("invalid_bundle", "symlink changes the requested format")
+        })?;
+    let expected = match format {
+        Format::Vst3 => PluginFormat::Vst3,
+        Format::AudioUnit => PluginFormat::AudioUnit,
+    };
     let inspected = Scanner::without_cache(&helper)
         .host(identity())
         .stall_timeout(STALL)
@@ -211,14 +222,6 @@ fn resolve(path: &Path, class_id: Option<&str>) -> Result<Bundle, Diagnostic> {
             ));
         }
     }
-    let (format, expected) = if bundle
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("component"))
-    {
-        (Format::AudioUnit, PluginFormat::AudioUnit)
-    } else {
-        (Format::Vst3, PluginFormat::Vst3)
-    };
     let mut effects = Vec::new();
     for (plugin, class) in inspected.plugins() {
         if class.id.format() != expected || plugin.bundle() != Some(&bundle) {
@@ -261,41 +264,55 @@ fn with_instance<T>(
     plugin: &PluginRef,
     run: impl FnOnce(&mut Chain) -> Result<T, Diagnostic>,
 ) -> Result<T, Diagnostic> {
-    let mut chain = Chain::spawn(helper, &[plugin.clone().into()], options)?;
+    let mut chain = Chain::spawn(helper, &[plugin.clone().into()], options).map_err(|error| {
+        // A class advertised as an effect can lack an audio processor.
+        let unsupported = error.kind() == FailureKind::Unsupported;
+        let mut diagnostic = Diagnostic::from(error);
+        if unsupported {
+            diagnostic.kind = "unsupported_effect";
+        }
+        diagnostic
+    })?;
     let monitor = chain.helper_monitor();
     let result = run(&mut chain);
     // A rejected call can leave diagnostics in a live helper. Drain them before
     // shutdown without replacing the original failure if the helper already died.
-    let diagnostics = chain.take_diagnostics().map(|batch| {
-        for record in batch.records {
-            // Optional conversion probes already report refusals as capabilities.
-            // Keep plugin-authored messages (no failure_kind) and actual failures.
-            if result.is_ok()
-                && matches!(
-                    record.failure_kind,
-                    Some(FailureKind::Unsupported | FailureKind::InvalidInput)
-                )
-            {
-                continue;
-            }
-            eprintln!("plugin {:?}: {}", record.severity, record.message);
-        }
-        if batch.dropped > 0 {
-            eprintln!("{} plugin diagnostics dropped", batch.dropped);
-        }
-    });
+    let diagnostics = drain_diagnostics(&mut chain, None);
     drop(chain);
-    let value = result?;
+    if result.as_ref().is_err_and(|error| error.exit == 3) {
+        return result;
+    }
     diagnostics?;
     // Plugin termination runs during drop, after the last successful IPC call.
     match monitor.exit_status() {
-        Some(status) if status.success() => Ok(value),
+        Some(status) if status.success() => result,
         Some(status) => Err(failure(
             FailureKind::Crashed,
             format!("helper failed during shutdown: {status}"),
         )),
         None => Err(failure(FailureKind::TimedOut, "helper did not exit".into())),
     }
+}
+
+// Only an optional probe that just received a refusal can consume that record.
+// Plugin-authored messages have no failure kind and are always printed.
+fn drain_diagnostics(chain: &mut Chain, refusal: Option<FailureKind>) -> Result<(), Diagnostic> {
+    let mut batch = chain.take_diagnostics()?;
+    if let Some(kind) = refusal
+        && let Some(index) = batch
+            .records
+            .iter()
+            .rposition(|r| r.failure_kind == Some(kind))
+    {
+        batch.records.remove(index);
+    }
+    for record in batch.records {
+        eprintln!("plugin {:?}: {}", record.severity, record.message);
+    }
+    if batch.dropped > 0 {
+        eprintln!("{} plugin diagnostics dropped", batch.dropped);
+    }
+    Ok(())
 }
 
 fn process(

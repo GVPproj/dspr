@@ -31,7 +31,8 @@ pub enum Command {
     /// List effects, main bus layouts and host parameters for one bundle.
     ///
     /// Loads plugin code in a helper, not a sandbox. Only inspect trusted builds.
-    /// No prior scan is required.
+    /// Reports current buses and tests mono and stereo preparation separately.
+    /// Unsupported classes are listed alongside usable effects. No prior scan is required.
     Inspect {
         /// Path to a .vst3 or .component bundle.
         plugin: PathBuf,
