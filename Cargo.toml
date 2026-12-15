@@ -21,4 +21,7 @@ plughost = { version = "=0.4.2", optional = true }
 plughost-helper = { version = "=0.4.2", optional = true }
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dev-dependencies]
+assert_cmd = "2"
+jsonschema = { version = "0.66", default-features = false }
+rustix = { version = "1", features = ["process"] }
 tempfile = "3"
