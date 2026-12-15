@@ -1,7 +1,7 @@
 //! Host-independent records for metadata discovery and live inspection.
 
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -10,12 +10,32 @@ pub enum Format {
     AudioUnit,
 }
 
+impl Format {
+    pub(crate) fn from_path(path: &Path) -> Option<Self> {
+        let ext = path.extension()?;
+        if ext.eq_ignore_ascii_case("vst3") {
+            Some(Self::Vst3)
+        } else if ext.eq_ignore_ascii_case("component") {
+            Some(Self::AudioUnit)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CandidateStatus {
+    Discovered,
+    MissingMetadata,
+}
+
 /// A path found without loading code. It need not contain a usable effect.
 #[derive(Debug, Serialize)]
 pub struct Candidate {
     pub bundle: PathBuf,
     pub format: Format,
-    pub status: &'static str,
+    pub status: CandidateStatus,
     pub name: Option<String>,
     pub vendor: Option<String>,
     pub version: Option<String>,
@@ -26,9 +46,25 @@ pub struct Inspection {
     pub bundle: PathBuf,
     pub format: Format,
     pub effects: Vec<Effect>,
+    pub unsupported_classes: Vec<UnsupportedClass>,
 }
 
-/// Layouts describe the current main buses, not every negotiable configuration.
+#[derive(Debug, Serialize)]
+pub struct UnsupportedClass {
+    pub class_id: String,
+    pub reason: String,
+}
+
+/// Offline preparation of matching input/output layouts in separate instances.
+#[derive(Debug, Serialize)]
+pub struct LayoutProbes {
+    pub sample_rate_hz: u32,
+    pub block_frames: usize,
+    pub mono: Support,
+    pub stereo: Support,
+}
+
+/// Current main buses are captured before any layout probes.
 #[derive(Debug, Serialize)]
 pub struct Effect {
     pub class_id: String,
@@ -37,6 +73,7 @@ pub struct Effect {
     pub plugin_version: Option<String>,
     pub main_input_layout: Option<&'static str>,
     pub main_output_layout: Option<&'static str>,
+    pub layout_probes: LayoutProbes,
     pub parameters: Vec<Parameter>,
 }
 
@@ -69,7 +106,7 @@ pub struct Choice {
     pub label: Option<String>,
 }
 
-/// Evidence from the current value, not a guarantee about arbitrary input text.
+/// Evidence for the particular configuration or value probed.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Support {

@@ -16,7 +16,17 @@
       "properties": {
         "bundle": { "$ref": "#/definitions/path" },
         "format": { "$ref": "#/definitions/format" },
-        "effects": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/effect" } }
+        "effects": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/effect" } },
+        "unsupported_classes": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["class_id", "reason"],
+            "properties": {
+              "class_id": { "type": "string", "minLength": 1 },
+              "reason": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
       }
     },
     {
@@ -61,6 +71,16 @@
         "plugin_version": { "$ref": "#/definitions/text" },
         "main_input_layout": { "$ref": "#/definitions/text" },
         "main_output_layout": { "$ref": "#/definitions/text" },
+        "layout_probes": {
+          "type": "object",
+          "required": ["sample_rate_hz", "block_frames", "mono", "stereo"],
+          "properties": {
+            "sample_rate_hz": { "type": "integer", "minimum": 1 },
+            "block_frames": { "type": "integer", "minimum": 1 },
+            "mono": { "$ref": "#/definitions/support" },
+            "stereo": { "$ref": "#/definitions/support" }
+          }
+        },
         "parameters": { "type": "array", "items": { "$ref": "#/definitions/parameter" } }
       }
     },

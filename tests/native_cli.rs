@@ -9,6 +9,7 @@ const DSPR: &str = env!("CARGO_BIN_EXE_dspr");
 const VST: &str = "target/fixtures/plughost-test-delay.vst3";
 const AU: &str = "target/fixtures/plughost-test-au.component";
 const MULTI: &str = "target/fixtures/multi/plughost-test-delay.vst3";
+const MIXED: &str = "target/fixtures/mixed/plughost-test-delay.vst3";
 const INSTRUMENT: &str = "target/fixtures/instrument/plughost-test-delay.vst3";
 
 fn smoke() -> Command {
@@ -99,6 +100,11 @@ fn inspect_reports_native_values_without_guessing_units_or_support() {
         assert_eq!(effect["plugin_version"], version);
         assert_eq!(effect["main_input_layout"], "stereo");
         assert_eq!(effect["main_output_layout"], "stereo");
+        let probes = &effect["layout_probes"];
+        assert_eq!(probes["sample_rate_hz"], 48000);
+        assert_eq!(probes["block_frames"], 512);
+        assert_eq!(probes["stereo"], "supported");
+        assert_eq!(probes["mono"], "unsupported");
         let gain = &effect["parameters"][0];
         assert_eq!(gain["id"], 0);
         assert_eq!(gain["title"], "Gain");
@@ -136,6 +142,7 @@ fn choose_each_effect_by_id_and_read_bounded_discrete_labels() {
     for fragment in [
         "unsupported",
         "unknown",
+        "mono=unsupported stereo=supported",
         "0=Alpha",
         "1=Foxtrot",
         "incomplete",
@@ -171,6 +178,36 @@ fn choose_each_effect_by_id_and_read_bounded_discrete_labels() {
     assert_eq!(large["intervals"], 512);
     assert_eq!(large["choices"].as_array().unwrap().len(), 64);
     assert_eq!(large["choices_complete"], false);
+}
+
+#[test]
+#[ignore = "requires native fixtures and host_smoke"]
+fn missing_main_input_does_not_hide_a_usable_sibling() {
+    let doc = report(Command::new(DSPR).args(["inspect", MIXED]), 0);
+    assert_eq!(doc["effects"].as_array().unwrap().len(), 1);
+    assert_eq!(doc["unsupported_classes"].as_array().unwrap().len(), 1);
+    let id = doc["effects"][0]["class_id"].as_str().unwrap();
+    assert_eq!(id, "706C7567686F737444656C6179000102");
+    let skipped = &doc["unsupported_classes"][0];
+    let other = skipped["class_id"].as_str().unwrap();
+    assert_ne!(id, other);
+    assert!(skipped["reason"].as_str().unwrap().contains("main audio"));
+    let human = run(Command::new(DSPR).args(["inspect", MIXED]), 0);
+    for fragment in [id, other, "--class-id", "main audio"] {
+        assert!(human.contains(fragment), "{human}");
+    }
+    let rejected = report(
+        Command::new(DSPR).args(["inspect", MIXED, "--class-id", other]),
+        2,
+    );
+    assert_eq!(rejected["error"]["kind"], "unsupported_effect");
+    report(smoke().args([MIXED, "--class-id", other]), 2);
+    assert_eq!(
+        report(smoke().arg(MIXED), 2)["error"]["kind"],
+        "ambiguous_class"
+    );
+    let render = report(smoke().args([MIXED, "--class-id", id]), 0);
+    assert_eq!(render["renders"][0]["latency_frames"], 37);
 }
 
 #[test]

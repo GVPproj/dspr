@@ -114,7 +114,7 @@ pub fn scan(directory: Option<&Path>) -> Result<Vec<Candidate>, Diagnostic> {
     native::scan(directory)
 }
 
-/// Inspect one exact build in the helper. Without a class ID, list all effects.
+/// Inspect one exact build in the helper. Without a class ID, report unsupported siblings separately.
 pub fn inspect(path: &Path, class_id: Option<&str>) -> Result<Inspection, Diagnostic> {
     with_bundle(path, || native::inspect(path, class_id))
 }
@@ -137,9 +137,7 @@ fn with_bundle<T>(
     path: &Path,
     run: impl FnOnce() -> Result<T, Diagnostic>,
 ) -> Result<T, Diagnostic> {
-    if !path.extension().is_some_and(|ext| {
-        ext.eq_ignore_ascii_case("vst3") || ext.eq_ignore_ascii_case("component")
-    }) {
+    if Format::from_path(path).is_none() {
         return Err(Diagnostic::invalid(
             "unsupported_format",
             "expected a .vst3 or .component bundle",

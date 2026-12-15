@@ -79,6 +79,8 @@ class NativeSmoke(unittest.TestCase):
             (["inspect", VST3], 0),
             (["inspect", AU], 0),
             (["inspect", FIXTURES / "multi" / VST3.name], 0),
+            (["inspect", FIXTURES / "mixed" / VST3.name], 0),
+            (["inspect", FIXTURES / "plughost-test-hang-on-scan.vst3"], 3),
             (["inspect", "test.clap"], 2),
         ]:
             result = subprocess.run(
@@ -87,6 +89,16 @@ class NativeSmoke(unittest.TestCase):
             self.assertEqual(result.returncode, status, result)
             report = json.loads(result.stdout)
             validate_cli(report)
+            if status == 0 and args[0] == "inspect":
+                self.assertNotIn(b"plugin Error:", result.stderr)
+                effect = report["effects"][0]
+                with self.assertRaises(fastjsonschema.JsonSchemaException):
+                    validate_cli(dict(report, effects=[dict(effect, layout_probes={})]))
+                with self.assertRaises(fastjsonschema.JsonSchemaException):
+                    validate_cli(dict(report, unsupported_classes=[{}]))
+            if status == 3:
+                self.assertEqual(report["error"]["kind"], "helper_timeout")
+                self.assertIn(b"fixture fault pid=", result.stderr)
             with self.assertRaises(fastjsonschema.JsonSchemaException):
                 validate_cli(dict(report, version=2))
 

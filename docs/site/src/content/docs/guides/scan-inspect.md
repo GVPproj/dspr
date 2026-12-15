@@ -29,8 +29,9 @@ target/debug/dspr scan target/fixtures/half
 The first command searches `VST3` and `Components` under both
 `/Library/Audio/Plug-Ins` and `~/Library/Audio/Plug-Ins`. A directory argument
 **replaces** those roots. The scan descends into vendor folders but not into
-bundles, backups such as `Effect.vst3.old`, or directory symlinks underneath
-the root. It writes no cache.
+bundles (including frameworks), backups such as `Effect.vst3.old`, or directory
+symlinks underneath the root. A vendor directory like `Acme.Audio.VST3.Tools`
+is still searched. The scan writes no cache.
 
 `candidates` is sorted by absolute `bundle` path. Two builds with the same name
 remain separate. Each has a `format` (`vst3` or `audio-unit`), a `status`, and
@@ -39,7 +40,9 @@ The `multi` VST3 has `missing_metadata`: it doesn’t supply a module name, even
 though its `Info.plist` gives a bundle version of `1.0.0`. The `half` Audio
 Unit has `discovered` with the name `test AU`, vendor `plughost` and version
 `1.0.0`. The scan reads `moduleinfo.json` and `Info.plist`, skipping metadata
-files over 8 MiB. These are static hints, not a class inventory or a load test.
+files over 8 MiB. If both bundle version strings are absent, an Audio Unit’s
+packed component version is used (for example, 65536 means `1.0.0`).
+These are static hints, not a class inventory or a load test.
 Even an empty bundle directory can be a candidate.
 
 ## Read the host controls
@@ -56,9 +59,13 @@ one format and class, not to a control name across different builds.
 
 - Each entry in `effects` has a `class_id`, `plugin_version`, current
   `main_input_layout` and `main_output_layout`, and `parameters`. Both fixtures
-  report stereo in and out. This is a snapshot, not a list of every layout
-  the plugin could negotiate. The VST3 class reports version `0.0.0`, which
+  report stereo in and out. The VST3 class reports version `0.0.0`, which
   differs from the static bundle version.
+- `layout_probes` tests offline preparation in fresh instances, separate from
+  that snapshot. Both fixtures report `mono: unsupported` and `stereo: supported`
+  for matching input and output at 48,000 Hz with a 512-frame maximum block.
+  No audio is rendered. These results apply only to the tested settings;
+  other channel combinations and rates are untested.
 - The VST3 Gain (ID 0) has `normalized` and `default_normalized` values of 1
   but displays `100.000 units`. That’s **not** 100 dB. The AU Gain starts at
   0.5 normalized and reports no default. `null` means unknown, not zero.
@@ -107,6 +114,20 @@ latency. The [fixture check](/guides/native-fixtures/) still measures 0 and
 −6 dB on both channels. Omitting `--class-id` from this render returns
 `ambiguous_class`, even after inspecting one class. Nothing is selected between
 commands.
+
+### When a class has no main input or output
+
+```sh
+mixed=target/fixtures/mixed/plughost-test-delay.vst3
+target/debug/dspr inspect "$mixed" --json
+target/debug/examples/host_smoke --class-id "$id" "$mixed"
+```
+
+The generator lacks a main input. Its ID and reason appear in
+`unsupported_classes` instead of hiding the 37-frame effect in `effects`.
+The effect uses the same ID as above. The renderer still requires an explicit
+choice. Inspecting just the generator or a bundle with no usable effects
+exits 2. A helper crash or timeout still fails the entire inspection.
 
 ## Use the result in a script
 
