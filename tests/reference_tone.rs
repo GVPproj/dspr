@@ -13,7 +13,7 @@ fn one_second_of_phase_zero_1_khz_at_48_khz() {
     let samples = reference_tone();
     assert_eq!(samples.len(), 48_000);
     // Each of the 1,000 cycles starts at zero and reaches both extrema.
-    for cycle in samples.chunks_exact(48) {
+    for cycle in samples.as_chunks::<48>().0 {
         assert!(cycle[0].abs() < 1e-6);
         assert!((cycle[12] - 0.12589254).abs() < 1e-6);
         assert!(cycle[24].abs() < 1e-6);
