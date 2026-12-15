@@ -33,7 +33,8 @@ frames of latency, already removed by the host. Over frames `[0, 48000)`, the
 parameter readback and each channel’s measured RMS gain should all be **0.00 dB**
 then **−6.00 dB** (±0.01 dB). The second pass rules out a silent bypass of the
 control. Don’t use the displayed parameter number as a dB value: this VST3 uses
-its normalized value as a linear multiplier.
+its normalized value as a linear multiplier. For a bundle with multiple effects,
+[inspect its classes and pass `--class-id`](/guides/scan-inspect/#select-an-effect).
 
 ## Verify the Audio Unit build
 
@@ -105,14 +106,18 @@ After building the fixtures, use Python 3.10+ for the integration tests. The
 schema validator is only needed by these tests, not by Cargo or the site.
 
 ```sh
-cargo build --locked --features hosting --example host_smoke
+cargo build --locked --features hosting --bin dspr --example host_smoke
+cargo test --locked --features hosting --test native_cli -- --ignored
 python3 -m venv target/host-check
 target/host-check/bin/python -m pip install fastjsonschema==2.22.3
 target/host-check/bin/python scripts/check-host.py
 ```
 
-These tests also reject a thin Intel-only binary, malformed reports and
-non-finite audio. They exercise crashes during processing and shutdown, a
+The Rust CLI tests require the built fixtures, so they’re ignored in ordinary
+`cargo test` runs. They check that scanning does not load either of two builds,
+that inspection does, and that class selection changes the rendered latency.
+The Python checks validate the JSON schemas and reject a thin Intel-only
+binary, malformed reports and non-finite audio. They exercise crashes during processing and shutdown, a
 rejected process call, a stall, excessive latency and a simulated blocking
 prompt during inspection. They check termination and a healthy subsequent
 run. The portable Rust checks never load a plugin.

@@ -1,11 +1,19 @@
-use super::{BLOCK_FRAMES, Diagnostic, Experiment, GAIN_TOLERANCE_DB, Render, SAMPLE_RATE_HZ};
+#[path = "macos/discovery.rs"]
+mod discovery;
+#[path = "macos/inspection.rs"]
+mod inspection;
+
+use super::{
+    BLOCK_FRAMES, Candidate, Diagnostic, Experiment, Format, GAIN_TOLERANCE_DB, Inspection, Render,
+    SAMPLE_RATE_HZ,
+};
 use plughost::{
     Chain, ChainCanceller, Events, FailureKind, HostIdentity, Layout, ParameterInfo, PluginFormat,
     PluginKind, PluginRef, RenderError, RenderOptions, ScanOutcome, Scanner, SpawnOptions,
     TailPolicy, Timeouts,
 };
 use std::error::Error;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
@@ -58,31 +66,62 @@ impl From<plughost::Error> for Diagnostic {
     }
 }
 
-pub(super) fn render_fixture(path: &Path, input: &[f32]) -> Result<Experiment, Diagnostic> {
+fn require_host() -> Result<(), Diagnostic> {
     if !objc2::available!(macos = 15.0) {
         return Err(Diagnostic::invalid("no_host", "requires macOS 15+"));
     }
-    let helper = std::env::current_exe().map_err(|e| failure(FailureKind::Host, e.to_string()))?;
-    let bundle = path
-        .canonicalize()
-        .map_err(|e| Diagnostic::invalid("invalid_bundle", e.to_string()))?;
-    if !path
-        .extension()
-        .zip(bundle.extension())
-        .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
-    {
-        return Err(Diagnostic::invalid(
-            "invalid_bundle",
-            "symlink changes the requested format",
-        ));
-    }
-    let identity = HostIdentity::new("dspr", "dspr", env!("CARGO_PKG_VERSION"));
-    let plugin = inspect(&helper, &bundle, identity.clone())?;
+    Ok(())
+}
+
+pub(super) fn scan(directory: Option<&Path>) -> Result<Vec<Candidate>, Diagnostic> {
+    require_host()?;
+    discovery::scan(directory)
+}
+
+fn identity() -> HostIdentity {
+    HostIdentity::new("dspr", "dspr", env!("CARGO_PKG_VERSION"))
+}
+
+fn options() -> SpawnOptions {
     let mut timeouts = Timeouts::default();
     timeouts.load = STALL;
     timeouts.control = STALL;
     timeouts.process = STALL;
-    let mut options = SpawnOptions::new(identity, timeouts);
+    SpawnOptions::new(identity(), timeouts)
+}
+
+pub(super) fn inspect(path: &Path, class_id: Option<&str>) -> Result<Inspection, Diagnostic> {
+    let bundle = resolve(path, class_id)?;
+    let options = options();
+    let mut effects = Vec::new();
+    for plugin in &bundle.effects {
+        effects.push(with_instance(
+            &bundle.helper,
+            &options,
+            plugin,
+            inspection::effect,
+        )?);
+    }
+    Ok(Inspection {
+        bundle: bundle.path,
+        format: bundle.format,
+        effects,
+    })
+}
+
+pub(super) fn render_fixture(
+    path: &Path,
+    class_id: Option<&str>,
+    input: &[f32],
+) -> Result<Experiment, Diagnostic> {
+    let bundle = resolve(path, class_id)?;
+    let [plugin] = bundle.effects.as_slice() else {
+        return Err(Diagnostic::invalid(
+            "ambiguous_class",
+            "multiple effects; use dspr inspect and pass --class-id",
+        ));
+    };
+    let mut options = options();
     let canceller = ChainCanceller::new();
     options.canceller = Some(canceller.clone());
 
@@ -99,13 +138,15 @@ pub(super) fn render_fixture(path: &Path, input: &[f32]) -> Result<Experiment, D
             }
         });
         // Dropping the sender also wakes the watchdog on early return.
-        let renders = [
-            render(&helper, &options, &plugin, input, 0.0)?,
-            render(&helper, &options, &plugin, input, -6.0)?,
-        ];
+        let render = |db| {
+            with_instance(&bundle.helper, &options, plugin, |chain| {
+                process(chain, plugin.id().format(), input, db)
+            })
+        };
+        let renders = [render(0.0)?, render(-6.0)?];
         drop(finished);
         Ok(Experiment {
-            bundle,
+            bundle: bundle.path,
             class_id: plugin.id().class_id().as_str().to_owned(),
             renders,
         })
@@ -119,12 +160,34 @@ pub(super) fn render_fixture(path: &Path, input: &[f32]) -> Result<Experiment, D
     result
 }
 
+struct Bundle {
+    helper: PathBuf,
+    path: PathBuf,
+    format: Format,
+    effects: Vec<PluginRef>,
+}
+
 // One explicit path only: never enumerate plugin directories or consult a cache.
-fn inspect(helper: &Path, bundle: &Path, identity: HostIdentity) -> Result<PluginRef, Diagnostic> {
-    let inspected = Scanner::without_cache(helper)
-        .host(identity)
+fn resolve(path: &Path, class_id: Option<&str>) -> Result<Bundle, Diagnostic> {
+    require_host()?;
+    let helper = std::env::current_exe().map_err(|e| failure(FailureKind::Host, e.to_string()))?;
+    let bundle = path
+        .canonicalize()
+        .map_err(|e| Diagnostic::invalid("invalid_bundle", e.to_string()))?;
+    if !path
+        .extension()
+        .zip(bundle.extension())
+        .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+    {
+        return Err(Diagnostic::invalid(
+            "invalid_bundle",
+            "symlink changes the requested format",
+        ));
+    }
+    let inspected = Scanner::without_cache(&helper)
+        .host(identity())
         .stall_timeout(STALL)
-        .inspect(bundle)?;
+        .inspect(&bundle)?;
     match &inspected.outcome {
         ScanOutcome::Found(_) => (),
         ScanOutcome::UnsupportedArchitecture => {
@@ -148,47 +211,73 @@ fn inspect(helper: &Path, bundle: &Path, identity: HostIdentity) -> Result<Plugi
             ));
         }
     }
-    let plugins = inspected.plugins();
-    let [(plugin, class)] = plugins.as_slice() else {
-        return Err(Diagnostic::invalid(
-            "invalid_bundle",
-            "expected one fixture class",
-        ));
-    };
-    let format = if bundle
+    let (format, expected) = if bundle
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("component"))
     {
-        PluginFormat::AudioUnit
+        (Format::AudioUnit, PluginFormat::AudioUnit)
     } else {
-        PluginFormat::Vst3
+        (Format::Vst3, PluginFormat::Vst3)
     };
-    if class.kind != PluginKind::Effect
-        || class.id.format() != format
-        || plugin.bundle() != Some(bundle)
-    {
-        return Err(Diagnostic::invalid(
-            "invalid_bundle",
-            "expected an effect from the requested path",
-        ));
+    let mut effects = Vec::new();
+    for (plugin, class) in inspected.plugins() {
+        if class.id.format() != expected || plugin.bundle() != Some(&bundle) {
+            return Err(Diagnostic::invalid(
+                "invalid_bundle",
+                "class does not match the requested bundle",
+            ));
+        }
+        if class_id.is_some_and(|id| !class.id.class_id().as_str().eq_ignore_ascii_case(id)) {
+            continue;
+        }
+        if class.kind == PluginKind::Effect {
+            effects.push(plugin);
+        } else if class_id.is_some() {
+            return Err(Diagnostic::invalid(
+                "unsupported_effect",
+                "not an audio effect",
+            ));
+        }
     }
-    Ok(plugin.clone())
+    if effects.is_empty() {
+        return Err(match class_id {
+            Some(id) => {
+                Diagnostic::invalid("unknown_class", format!("no class {id} in this bundle"))
+            }
+            None => Diagnostic::invalid("unsupported_effect", "no supported audio effect"),
+        });
+    }
+    Ok(Bundle {
+        helper,
+        path: bundle,
+        format,
+        effects,
+    })
 }
 
-fn render(
+fn with_instance<T>(
     helper: &Path,
     options: &SpawnOptions,
     plugin: &PluginRef,
-    input: &[f32],
-    requested_db: f64,
-) -> Result<Render, Diagnostic> {
+    run: impl FnOnce(&mut Chain) -> Result<T, Diagnostic>,
+) -> Result<T, Diagnostic> {
     let mut chain = Chain::spawn(helper, &[plugin.clone().into()], options)?;
     let monitor = chain.helper_monitor();
-    let result = process(&mut chain, plugin.id().format(), input, requested_db);
+    let result = run(&mut chain);
     // A rejected call can leave diagnostics in a live helper. Drain them before
     // shutdown without replacing the original failure if the helper already died.
     let diagnostics = chain.take_diagnostics().map(|batch| {
         for record in batch.records {
+            // Optional conversion probes already report refusals as capabilities.
+            // Keep plugin-authored messages (no failure_kind) and actual failures.
+            if result.is_ok()
+                && matches!(
+                    record.failure_kind,
+                    Some(FailureKind::Unsupported | FailureKind::InvalidInput)
+                )
+            {
+                continue;
+            }
             eprintln!("plugin {:?}: {}", record.severity, record.message);
         }
         if batch.dropped > 0 {
@@ -196,11 +285,11 @@ fn render(
         }
     });
     drop(chain);
-    let render = result?;
+    let value = result?;
     diagnostics?;
     // Plugin termination runs during drop, after the last successful IPC call.
     match monitor.exit_status() {
-        Some(status) if status.success() => Ok(render),
+        Some(status) if status.success() => Ok(value),
         Some(status) => Err(failure(
             FailureKind::Crashed,
             format!("helper failed during shutdown: {status}"),

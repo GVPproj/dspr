@@ -1,17 +1,67 @@
 --- a/test-plugins/delay/src/lib.rs
 +++ b/test-plugins/delay/src/lib.rs
-@@ -200,2 +200,4 @@
+@@ -174,3 +174,14 @@
+ const RESTART_PROBE: ParamID = 8;
+-const PARAMETERS: [(&str, i32, ParamValue, i32); 11] = [
++const SELECTOR: ParamID = 11;
++const LARGE_LIST: ParamID = 12;
++const LABELS: [&str; 6] = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"];
++const MULTI: bool = matches!(env!("DSPR_DELAY").as_bytes(), b"multi");
++
++type Parameter = (&'static str, i32, ParamValue, i32);
++const PARAMETERS: &[Parameter] = if MULTI {
++    ALL_PARAMETERS
++} else {
++    ALL_PARAMETERS.split_at(SELECTOR as usize).0
++};
++const ALL_PARAMETERS: &[Parameter] = &[
+     ("Gain", 0, 1.0, ParameterFlags_::kCanAutomate),
+@@ -191,2 +202,4 @@
+     ("Concurrent mapping", 1, 0.0, ParameterFlags_::kIsReadOnly),
++    ("Selector", 5, 0.0, ParameterFlags_::kIsList),
++    ("Large List", 512, 0.0, ParameterFlags_::kIsList),
+ ];
+@@ -194,3 +207,30 @@
+-fn class_id() -> TUID {
+-    uid(0x706C7567, 0x686F7374, 0x44656C61, variant().id())
++struct DelayClass {
++    cid: TUID,
++    name: &'static str,
++    delay: usize,
++    categories: &'static str,
++}
++
++fn classes() -> Vec<DelayClass> {
++    let class = |id, name, delay, categories| DelayClass {
++        cid: uid(0x706C7567, 0x686F7374, 0x44656C61, id),
++        name,
++        delay,
++        categories,
++    };
++    match env!("DSPR_DELAY") {
++        "multi" => vec![
++            class(0x79000101, "plughost test delay 480", LATENCY, "Fx|Delay"),
++            class(0x79000102, "plughost test delay 37", 37, "Fx|Delay"),
++        ],
++        "instrument" => vec![class(0x79000103, "plughost test instrument", LATENCY, "Instrument")],
++        variant_name => {
++            let delay = match variant_name {
++                "zero" => 0,
++                "delay37" | "hidden37" => 37,
++                _ => LATENCY,
++            };
++            vec![class(variant().id(), variant().name(), delay, "Fx|Delay")]
++        }
++    }
+ }
+@@ -200,2 +240,4 @@
  fn fail() {
 +    println!("plugin log on stdout");
 +    eprintln!("fixture fault pid={}", std::process::id());
      if matches!(
-@@ -303,12 +305,17 @@
-     fn new() -> Delay<L> {
-+        let delay = match env!("DSPR_DELAY") {
-+            "zero" => 0,
-+            "delay37" | "hidden37" => 37,
-+            _ => LATENCY,
-+        };
+@@ -303,12 +345,12 @@
+-    fn new() -> Delay<L> {
++    fn new(delay: usize) -> Delay<L> {
          Delay {
              mapping_probe: mapping_probe::Probe::default(),
              host_name: Mutex::new(String::new()),
@@ -19,26 +69,122 @@
 +            lines: Mutex::new(vec![VecDeque::from(vec![0.0; delay]); 2]),
              gain: Mutex::new(1.0),
              tail: Mutex::new(0),
-             values: Mutex::new(PARAMETERS.map(|(_, _, default, _)| default)),
+-            values: Mutex::new(PARAMETERS.map(|(_, _, default, _)| default)),
++            values: Mutex::new(std::array::from_fn(|i| PARAMETERS[i].2)),
              handler: Mutex::new(None),
              arrangement: Mutex::new(SpeakerArr::kStereo),
 -            latency: Mutex::new((LATENCY, 0)),
 +            latency: Mutex::new((delay, 0)),
              unflushed: AtomicU32::new(0),
-@@ -476,2 +483,3 @@
+@@ -476,2 +518,3 @@
                  *out = from_f64(line.pop_front().unwrap_or_default() * gains[index]);
 +                if env!("DSPR_DELAY") == "nonfinite" { *out = from_f64(f64::NAN); }
              }
-@@ -704,2 +712,3 @@
+@@ -704,2 +747,3 @@
      unsafe fn getLatencySamples(&self) -> u32 {
 +        if env!("DSPR_DELAY") == "hidden37" { return 0; }
          match variant() {
-@@ -712,2 +721,5 @@
+@@ -712,2 +756,5 @@
      unsafe fn setupProcessing(&self, _setup: *mut ProcessSetup) -> tresult {
 +        if matches!(variant(), Variant::CrashOnDestroy | Variant::LatencyOverflow) {
 +            eprintln!("fixture fault pid={}", std::process::id());
 +        }
          if *lock(&self.gain) == 42.0 {
+@@ -828,10 +875,13 @@
+-        if id == PROGRAM {
++        if id == PROGRAM || (MULTI && matches!(id, SELECTOR | LARGE_LIST)) {
+             // SAFETY: the host passes a String128 to fill, or null, which gives `None`.
+             let Some(string) = (unsafe { string.as_mut() }) else {
+                 return kInvalidArgument;
+             };
+-            copy_wide(
+-                ["Unity", "Quarter", "Half"][(value * 2.0).round() as usize],
+-                string,
+-            );
++            let steps = f64::from(PARAMETERS[id as usize].1);
++            let index = (value.clamp(0.0, 1.0) * steps).round() as usize;
++            match id {
++                SELECTOR => copy_wide(LABELS[index], string),
++                LARGE_LIST => copy_wide(&format!("Item {index}"), string),
++                _ => copy_wide(["Unity", "Quarter", "Half"][index], string),
++            }
+             return kResultOk;
+@@ -1023,3 +1073,5 @@
+-struct Factory;
+-
++struct Factory {
++    classes: Vec<DelayClass>,
++}
++
+ impl Class for Factory {
+@@ -1040,3 +1092,3 @@
+     unsafe fn countClasses(&self) -> int32 {
+-        1
++        self.classes.len() as int32
+     }
+@@ -1044,11 +1096,11 @@
+     unsafe fn getClassInfo(&self, index: int32, info: *mut PClassInfo) -> tresult {
+-        if index != 0 {
++        let Some(class) = self.classes.get(index as usize) else {
+             return kInvalidArgument;
+-        }
++        };
+         // SAFETY: the host passes a valid PClassInfo to fill.
+         let info = unsafe { &mut *info };
+-        info.cid = class_id();
++        info.cid = class.cid;
+         info.cardinality = PClassInfo_::ClassCardinality_::kManyInstances as int32;
+         copy_c("Audio Module Class", &mut info.category);
+-        copy_c(variant().name(), &mut info.name);
++        copy_c(class.name, &mut info.name);
+         kResultOk
+@@ -1063,12 +1115,13 @@
+         // SAFETY: the host passes a 16-byte class ID.
+-        if unsafe { *(cid as *const TUID) } != class_id() {
++        let cid = unsafe { *(cid as *const TUID) };
++        let Some(class) = self.classes.iter().find(|class| class.cid == cid) else {
+             return kInvalidArgument;
+-        }
++        };
+         if variant() == Variant::SlowLoad {
+             std::thread::sleep(LOAD);
+         }
+         let instance = if variant() == Variant::MidiLearn {
+-            ComWrapper::new(Delay::<midi_learn::Learned>::new()).to_com_ptr::<FUnknown>()
++            ComWrapper::new(Delay::<midi_learn::Learned>::new(class.delay)).to_com_ptr::<FUnknown>()
+         } else {
+-            ComWrapper::new(Delay::<NoLearn>::new()).to_com_ptr::<FUnknown>()
++            ComWrapper::new(Delay::<NoLearn>::new(class.delay)).to_com_ptr::<FUnknown>()
+         };
+@@ -1086,13 +1139,13 @@
+     unsafe fn getClassInfo2(&self, index: int32, info: *mut PClassInfo2) -> tresult {
+-        if index != 0 {
++        let Some(class) = self.classes.get(index as usize) else {
+             return kInvalidArgument;
+-        }
++        };
+         // SAFETY: the host passes a valid PClassInfo2 to fill.
+         let info = unsafe { &mut *info };
+-        info.cid = class_id();
++        info.cid = class.cid;
+         info.cardinality = PClassInfo_::ClassCardinality_::kManyInstances as int32;
+         copy_c("Audio Module Class", &mut info.category);
+-        copy_c(variant().name(), &mut info.name);
++        copy_c(class.name, &mut info.name);
+         info.classFlags = 0;
+-        copy_c("Fx|Delay", &mut info.subCategories);
++        copy_c(class.categories, &mut info.subCategories);
+         copy_c("plughost", &mut info.vendor);
+@@ -1107,2 +1160,5 @@
+ extern "C" fn bundleEntry(_bundle: *mut c_void) -> bool {
++    if let Some(path) = std::env::var_os("DSPR_LOAD_SENTINEL") {
++        return std::fs::write(path, b"loaded\n").is_ok();
++    }
+     true
+@@ -1186,2 +1242,2 @@
+-    ComWrapper::new(Factory)
++    ComWrapper::new(Factory { classes: classes() })
+         .to_com_ptr::<IPluginFactory>()
 --- a/test-plugins/au/src/unit.rs
 +++ b/test-plugins/au/src/unit.rs
 @@ -825,1 +825,2 @@
