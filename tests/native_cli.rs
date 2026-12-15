@@ -1,9 +1,16 @@
 //! Run after scripts/build-fixtures.sh and building the hosted host_smoke example.
 #![cfg(all(feature = "hosting", target_os = "macos", target_arch = "aarch64"))]
 
+use assert_cmd::Command;
+use jsonschema::Validator;
 use serde_json::{Value, json};
 use std::path::Path;
-use std::process::Command;
+use std::process::Output;
+use std::sync::LazyLock;
+use std::time::Duration;
+
+#[path = "native_cli/smoke.rs"]
+mod smoke;
 
 const DSPR: &str = env!("CARGO_BIN_EXE_dspr");
 const VST: &str = "target/fixtures/plughost-test-delay.vst3";
@@ -12,21 +19,91 @@ const MULTI: &str = "target/fixtures/multi/plughost-test-delay.vst3";
 const MIXED: &str = "target/fixtures/mixed/plughost-test-delay.vst3";
 const INSTRUMENT: &str = "target/fixtures/instrument/plughost-test-delay.vst3";
 
+static CATALOG: LazyLock<Validator> =
+    LazyLock::new(|| schema(include_str!("../docs/site/public/catalog-v1.schema.json")));
+static SMOKE: LazyLock<Validator> = LazyLock::new(|| {
+    schema(include_str!(
+        "../docs/site/public/host-smoke-v1.schema.json"
+    ))
+});
+
+fn schema(source: &str) -> Validator {
+    jsonschema::validator_for(&serde_json::from_str(source).unwrap()).unwrap()
+}
+
 fn smoke() -> Command {
     Command::new(Path::new(DSPR).with_file_name("examples/host_smoke"))
 }
 
-fn run(cmd: &mut Command, exit: i32) -> String {
-    let output = cmd.output().unwrap();
+fn output(cmd: &mut Command, exit: i32) -> Output {
+    let seconds = if cmd.get_program() == DSPR { 15 } else { 10 };
+    let output = cmd.timeout(Duration::from_secs(seconds)).output().unwrap();
     assert_eq!(output.status.code(), Some(exit), "{cmd:?}: {output:?}");
-    String::from_utf8(output.stdout).unwrap()
+    output
+}
+
+fn run(cmd: &mut Command, exit: i32) -> String {
+    String::from_utf8(output(cmd, exit).stdout).unwrap()
 }
 
 fn report(cmd: &mut Command, exit: i32) -> Value {
-    let doc: Value = serde_json::from_str(&run(cmd.arg("--json"), exit)).unwrap();
+    report_with_log(cmd, exit).0
+}
+
+fn report_with_log(cmd: &mut Command, exit: i32) -> (Value, String) {
+    let result = output(cmd.arg("--json"), exit);
+    let doc: Value = serde_json::from_slice(&result.stdout).unwrap();
+    let log = String::from_utf8_lossy(&result.stderr).into_owned();
     assert_eq!(doc["version"], 1);
-    assert_eq!(doc.get("error").is_some(), exit != 0);
-    doc
+    if cmd.get_program() == DSPR {
+        CATALOG.validate(&doc).unwrap();
+        assert_eq!(doc.get("error").is_some(), exit != 0);
+        if doc.get("effects").is_some() {
+            assert!(!log.contains("plugin Error:"), "{log}");
+        }
+    } else {
+        SMOKE.validate(&doc).unwrap();
+        if doc.get("error").is_some() {
+            assert!(matches!(exit, 1..=3));
+        } else {
+            assert!(matches!(exit, 0 | 1));
+            assert_eq!(doc["passed"], exit == 0);
+        }
+    }
+    (doc, log)
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn catalog_schema_rejects_invalid_versions_and_incomplete_inspection_data() {
+    for (args, exit) in [
+        (["scan", "target/fixtures/half"], 0),
+        (["inspect", VST], 0),
+        (["inspect", AU], 0),
+        (["inspect", MULTI], 0),
+        (["inspect", MIXED], 0),
+        (["inspect", "test.clap"], 2),
+        (
+            ["inspect", "target/fixtures/plughost-test-hang-on-scan.vst3"],
+            3,
+        ),
+    ] {
+        let (mut doc, log) = report_with_log(Command::new(DSPR).args(args), exit);
+        if args[0] == "inspect" && exit == 0 {
+            let mut invalid = doc.clone();
+            invalid["effects"][0]["layout_probes"] = json!({});
+            assert!(!CATALOG.is_valid(&invalid));
+            let mut invalid = doc.clone();
+            invalid["unsupported_classes"] = json!([{}]);
+            assert!(!CATALOG.is_valid(&invalid));
+        }
+        if exit == 3 {
+            assert_eq!(doc["error"]["kind"], "helper_timeout");
+            assert!(log.contains("fixture fault pid="), "{log}");
+        }
+        doc["version"] = json!(2);
+        assert!(!CATALOG.is_valid(&doc));
+    }
 }
 
 #[test]

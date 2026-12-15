@@ -102,22 +102,22 @@ from the helper if it is still responsive.
 
 ## Run all native checks
 
-After building the fixtures, use Python 3.10+ for the integration tests. The
-schema validator is only needed by these tests, not by Cargo or the site.
+After building the fixtures, build the hosted example and run the Rust
+integration tests. Cargo provides the JSON Schema validator as a test dependency.
 
 ```sh
 cargo build --locked --features hosting --bin dspr --example host_smoke
 cargo test --locked --features hosting --test native_cli -- --ignored
-python3 -m venv target/host-check
-target/host-check/bin/python -m pip install fastjsonschema==2.22.3
-target/host-check/bin/python scripts/check-host.py
 ```
 
-The Rust CLI tests require the built fixtures, so they’re ignored in ordinary
-`cargo test` runs. They check that scanning does not load either of two builds,
-that inspection does, and that class selection changes the rendered latency.
-The Python checks validate the JSON schemas and reject a thin Intel-only
-binary, malformed reports and non-finite audio. They exercise crashes during processing and shutdown, a
-rejected process call, a stall, excessive latency and a simulated blocking
-prompt during inspection. They check termination and a healthy subsequent
-run. The portable Rust checks never load a plugin.
+These tests are ignored in ordinary `cargo test` runs because they need the
+built fixtures. They check that scanning loads neither build, that inspection
+does load the selected build and that class selection changes the rendered
+latency. They validate scan, inspection and render reports against the published
+schemas and check that malformed reports, Intel-only binaries and non-finite
+audio are rejected.
+
+The tests also exercise crashes during processing and shutdown, a rejected
+process call, a stall, excessive latency and a simulated blocking prompt during
+inspection. They verify that failed helpers exit and a fresh render succeeds.
+The portable Rust checks never load a plugin.
