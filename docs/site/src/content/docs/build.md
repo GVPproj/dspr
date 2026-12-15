@@ -9,11 +9,14 @@ Install [stable Rust and Cargo](https://rustup.rs/). From the repository root:
 ```sh
 cargo build
 cargo test
+cargo run -- --help
 cargo run --example reference_tone
 ```
 
 The example prints the input levels and two sets of output levels. You don't
-need Node.js, a plugin, or an audio device for these commands.
+need Node.js, a plugin, or an audio device for these commands. Help works on
+all build targets. To [scan and inspect effects](/guides/scan-inspect/), build
+with `cargo build --features hosting` on Apple Silicon macOS 15+.
 
 ## Preview and verify the docs
 

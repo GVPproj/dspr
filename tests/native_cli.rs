@@ -1,0 +1,190 @@
+//! Run after scripts/build-fixtures.sh and building the hosted host_smoke example.
+#![cfg(all(feature = "hosting", target_os = "macos", target_arch = "aarch64"))]
+
+use serde_json::{Value, json};
+use std::path::Path;
+use std::process::Command;
+
+const DSPR: &str = env!("CARGO_BIN_EXE_dspr");
+const VST: &str = "target/fixtures/plughost-test-delay.vst3";
+const AU: &str = "target/fixtures/plughost-test-au.component";
+const MULTI: &str = "target/fixtures/multi/plughost-test-delay.vst3";
+const INSTRUMENT: &str = "target/fixtures/instrument/plughost-test-delay.vst3";
+
+fn smoke() -> Command {
+    Command::new(Path::new(DSPR).with_file_name("examples/host_smoke"))
+}
+
+fn run(cmd: &mut Command, exit: i32) -> String {
+    let output = cmd.output().unwrap();
+    assert_eq!(output.status.code(), Some(exit), "{cmd:?}: {output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn report(cmd: &mut Command, exit: i32) -> Value {
+    let doc: Value = serde_json::from_str(&run(cmd.arg("--json"), exit)).unwrap();
+    assert_eq!(doc["version"], 1);
+    assert_eq!(doc.get("error").is_some(), exit != 0);
+    doc
+}
+
+#[test]
+#[ignore = "requires native fixtures and host_smoke"]
+fn scan_keeps_distinct_builds_without_executing_either() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let vendor = root.join("Vendor with spaces/Nested");
+    std::fs::create_dir_all(&vendor).unwrap();
+    let mut expected = Vec::new();
+    for (dir, latency) in [(vendor, 480), (root.clone(), 37)] {
+        let source = if latency == 480 {
+            VST
+        } else {
+            "target/fixtures/delay37/plughost-test-delay.vst3"
+        };
+        let bundle = dir.join("plughost-test-delay.vst3");
+        run(Command::new("cp").args(["-R", source]).arg(&bundle), 0);
+        // Both paths render independently before any scan, despite identical class IDs.
+        let result = report(smoke().arg(&bundle), 0);
+        assert_eq!(result["bundle"], json!(bundle));
+        assert_eq!(result["renders"][0]["latency_frames"], latency);
+        expected.push(bundle);
+    }
+    std::fs::create_dir_all(root.join("backup.vst3.old/nested.component")).unwrap();
+    let sentinel = root.join("loaded");
+    let mut scan = Command::new(DSPR);
+    scan.env("DSPR_LOAD_SENTINEL", &sentinel)
+        .arg("scan")
+        .arg(&root);
+    let human = run(&mut scan, 0);
+    let result = report(&mut scan, 0);
+    let candidates = result["candidates"].as_array().unwrap();
+    assert_eq!(candidates.len(), 2);
+    for (item, bundle) in candidates.iter().zip(&expected) {
+        assert_eq!(item["bundle"], json!(bundle));
+        assert_eq!(item["format"], "vst3");
+        assert_eq!(item["status"], "missing_metadata");
+        assert_eq!(item["version"], "1.0.0"); // Info.plist is available without moduleinfo.json
+        assert!(human.contains(&bundle.display().to_string()));
+    }
+    assert!(human.contains("vst3  missing_metadata"));
+    assert!(!sentinel.exists());
+    // A broken sentinel must not give us a false pass.
+    report(
+        Command::new(DSPR)
+            .env("DSPR_LOAD_SENTINEL", &sentinel)
+            .arg("inspect")
+            .arg(&expected[0]),
+        0,
+    );
+    assert!(sentinel.exists());
+    let bad = report(Command::new(DSPR).arg("scan").arg(root.join("missing")), 2);
+    assert_eq!(bad["error"]["kind"], "invalid_directory");
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn inspect_reports_native_values_without_guessing_units_or_support() {
+    for (bundle, format, version, value) in [
+        (VST, "vst3", "0.0.0", 1.0),
+        (AU, "audio-unit", "1.0.0", 0.5),
+    ] {
+        let doc = report(Command::new(DSPR).args(["inspect", bundle]), 0);
+        assert_eq!(doc["format"], format);
+        assert_eq!(
+            doc["bundle"],
+            json!(Path::new(bundle).canonicalize().unwrap())
+        );
+        let effect = &doc["effects"][0];
+        assert_eq!(effect["plugin_version"], version);
+        assert_eq!(effect["main_input_layout"], "stereo");
+        assert_eq!(effect["main_output_layout"], "stereo");
+        let gain = &effect["parameters"][0];
+        assert_eq!(gain["id"], 0);
+        assert_eq!(gain["title"], "Gain");
+        assert_eq!(gain["normalized"], value);
+        assert_eq!(gain["editable"], true);
+        assert_eq!(gain["automatable"], true);
+        assert_eq!(gain["bypass"], false);
+        if bundle == AU {
+            assert!(gain["default_normalized"].is_null());
+            assert_eq!(gain["units"], "Gain");
+        } else {
+            assert_eq!(gain["units"], "units");
+            assert_eq!(gain["default_normalized"], 1.0);
+            assert_eq!(gain["display"], "100.000 units");
+            assert_eq!(gain["format_value"], "supported");
+            assert_eq!(gain["parse_display"], "supported");
+            let state = &effect["parameters"][1];
+            assert_eq!(state["editable"], false);
+            assert_eq!(state["discrete"], true);
+            assert!(state["units"].is_null());
+            assert!(state["display"].is_null());
+            assert_eq!(state["format_value"], "unsupported");
+            assert_eq!(state["parse_display"], "unknown");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures and host_smoke"]
+fn choose_each_effect_by_id_and_read_bounded_discrete_labels() {
+    let doc = report(Command::new(DSPR).args(["inspect", MULTI]), 0);
+    let effects = doc["effects"].as_array().unwrap();
+    assert_eq!(effects.len(), 2);
+    let human = run(Command::new(DSPR).args(["inspect", MULTI]), 0);
+    for fragment in [
+        "unsupported",
+        "unknown",
+        "0=Alpha",
+        "1=Foxtrot",
+        "incomplete",
+        "--class-id",
+    ] {
+        assert!(human.contains(fragment));
+    }
+    for (effect, latency) in effects.iter().zip([480, 37]) {
+        let id = effect["class_id"].as_str().unwrap();
+        assert!(human.contains(id));
+        let selected = report(
+            Command::new(DSPR).args(["inspect", MULTI, "--class-id", id]),
+            0,
+        );
+        assert_eq!(selected["effects"], json!([effect]));
+        let result = report(smoke().args(["--class-id", id, MULTI]), 0);
+        assert_eq!(result["class_id"], id);
+        assert_eq!(result["renders"][0]["latency_frames"], latency);
+        assert_eq!(result["passed"], true);
+    }
+    let selector = &effects[0]["parameters"][11];
+    assert_eq!(selector["intervals"], 5);
+    assert_eq!(selector["choices_complete"], true);
+    let guide = include_str!("../docs/site/src/content/docs/guides/scan-inspect.md");
+    let (_, example) = guide.split_once("```json\n").unwrap();
+    let (choices, _) = example.split_once("```").unwrap();
+    assert_eq!(
+        selector["choices"],
+        serde_json::from_str::<Value>(choices).unwrap()
+    );
+    assert!(guide.contains(&format!("id={}", effects[1]["class_id"].as_str().unwrap())));
+    let large = &effects[0]["parameters"][12];
+    assert_eq!(large["intervals"], 512);
+    assert_eq!(large["choices"].as_array().unwrap().len(), 64);
+    assert_eq!(large["choices_complete"], false);
+}
+
+#[test]
+#[ignore = "requires native fixtures and host_smoke"]
+fn never_render_a_fallback_class() {
+    let ambiguous = report(smoke().arg(MULTI), 2);
+    assert_eq!(ambiguous["error"]["kind"], "ambiguous_class");
+    for (args, kind) in [
+        (&[MULTI, "--class-id", "bad"][..], "unknown_class"),
+        (&[INSTRUMENT][..], "unsupported_effect"),
+    ] {
+        let inspect = report(Command::new(DSPR).arg("inspect").args(args), 2);
+        assert_eq!(inspect["error"]["kind"], kind);
+        let render = report(smoke().args(args), 2);
+        assert_eq!(render["error"]["kind"], kind);
+    }
+}

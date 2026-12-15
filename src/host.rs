@@ -1,4 +1,7 @@
-//! Direct-path smoke check for the reference gain fixtures, not a general parameter mapping.
+//! Metadata discovery, direct-path inspection and fixture rendering.
+
+mod catalog;
+pub use catalog::*;
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -48,10 +51,11 @@ pub struct Experiment {
     pub renders: [Render; 2],
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize)]
 pub struct Diagnostic {
     pub kind: &'static str,
     pub message: String,
+    #[serde(skip)]
     pub exit: u8,
 }
 
@@ -71,26 +75,68 @@ mod native;
 
 #[cfg(not(all(feature = "hosting", target_os = "macos", target_arch = "aarch64")))]
 mod native {
-    use super::{Diagnostic, Experiment, Path};
+    use super::{Candidate, Diagnostic, Experiment, Inspection, Path};
     use std::process::ExitCode;
 
     pub fn run_as_helper() -> Option<ExitCode> {
         None
     }
 
-    pub(super) fn render_fixture(_: &Path, _: &[f32]) -> Result<Experiment, Diagnostic> {
-        Err(Diagnostic::invalid(
+    fn unavailable() -> Diagnostic {
+        Diagnostic::invalid(
             "no_host",
             "requires --features hosting on Apple Silicon macOS 15+",
-        ))
+        )
+    }
+
+    pub(super) fn scan(_: Option<&Path>) -> Result<Vec<Candidate>, Diagnostic> {
+        Err(unavailable())
+    }
+
+    pub(super) fn inspect(_: &Path, _: Option<&str>) -> Result<Inspection, Diagnostic> {
+        Err(unavailable())
+    }
+
+    pub(super) fn render_fixture(
+        _: &Path,
+        _: Option<&str>,
+        _: &[f32],
+    ) -> Result<Experiment, Diagnostic> {
+        Err(unavailable())
     }
 }
 
 /// Call at program startup. The same executable serves as its isolated plugin helper.
 pub use native::run_as_helper;
 
-/// Inspect one local bundle, then render the input at unity and −6 dB in fresh instances.
+/// Discover candidates without executing them. A directory replaces all default roots.
+pub fn scan(directory: Option<&Path>) -> Result<Vec<Candidate>, Diagnostic> {
+    native::scan(directory)
+}
+
+/// Inspect one exact build in the helper. Without a class ID, list all effects.
+pub fn inspect(path: &Path, class_id: Option<&str>) -> Result<Inspection, Diagnostic> {
+    with_bundle(path, || native::inspect(path, class_id))
+}
+
+/// Render the sole effect at unity and −6 dB in fresh instances.
 pub fn render_fixture(path: &Path, input: &[f32]) -> Result<Experiment, Diagnostic> {
+    render_fixture_class(path, None, input)
+}
+
+/// Multi-effect fixtures require an explicit class ID, even after inspection.
+pub fn render_fixture_class(
+    path: &Path,
+    class_id: Option<&str>,
+    input: &[f32],
+) -> Result<Experiment, Diagnostic> {
+    with_bundle(path, || native::render_fixture(path, class_id, input))
+}
+
+fn with_bundle<T>(
+    path: &Path,
+    run: impl FnOnce() -> Result<T, Diagnostic>,
+) -> Result<T, Diagnostic> {
     if !path.extension().is_some_and(|ext| {
         ext.eq_ignore_ascii_case("vst3") || ext.eq_ignore_ascii_case("component")
     }) {
@@ -99,7 +145,7 @@ pub fn render_fixture(path: &Path, input: &[f32]) -> Result<Experiment, Diagnost
             "expected a .vst3 or .component bundle",
         ));
     }
-    native::render_fixture(path, input).map_err(|mut error| {
+    run().map_err(|mut error| {
         error.message = format!("{}: {}", path.display(), error.message);
         error
     })

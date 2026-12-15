@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build only the test effects from plughost 0.4.2 (MIT OR Apache-2.0).
+# Build only the test plugins from plughost 0.4.2 (MIT OR Apache-2.0).
 set -eu
 cd "$(dirname "$0")/.."
 [ "$(uname -sm)" = 'Darwin arm64' ] || { echo 'Requires Apple Silicon macOS' >&2; exit 2; }
@@ -61,7 +61,7 @@ build delay
 for variant in delay crash-in-process crash-on-destroy hang-in-process hang-on-scan latency-overflow start-failure; do
     bundle "$variant" .
 done
-for DSPR_DELAY in zero delay37 hidden37 nonfinite; do
+for DSPR_DELAY in zero delay37 hidden37 nonfinite multi instrument; do
     build delay
     bundle delay "$DSPR_DELAY"
 done

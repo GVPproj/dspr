@@ -2,19 +2,32 @@
 //! `cargo run --features hosting --example host_smoke -- target/fixtures/plughost-test-delay.vst3`
 //! See `docs/site/src/content/docs/guides/native-fixtures.md` for the checks and exit codes.
 
+use clap::Parser;
+use dspr::cli;
 use dspr::host::{self, BLOCK_FRAMES, Diagnostic, GAIN_TOLERANCE_DB, Render, SAMPLE_RATE_HZ};
 use dspr::measurement::{Levels, measure};
 use dspr::signal::reference_tone;
 use serde::Serialize;
-use serde_json::json;
 use std::ops::Range;
-use std::path::Path;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
-const HELP: &str = "Usage: host_smoke [--json] [--transition] <fixture.vst3|fixture.component>
-Check stereo unity and -6 dB (Apple Silicon macOS 15+, --features hosting).
-  --transition  Step at frame 511 instead of the reference sine; check latency and settled gain
-  --json        Write one versioned document to stdout";
+/// Check stereo unity and -6 dB (Apple Silicon macOS 15+, --features hosting).
+#[derive(Parser)]
+struct Args {
+    /// Path to a .vst3 or .component fixture.
+    fixture: PathBuf,
+    /// Effect ID from dspr inspect (required for multi-effect bundles).
+    #[arg(long)]
+    class_id: Option<String>,
+    /// Step at frame 511 instead of the reference sine; check latency and settled gain.
+    #[arg(long)]
+    transition: bool,
+    /// Write one versioned document to stdout.
+    #[arg(long)]
+    json: bool,
+}
+
 const ONSET: usize = 511;
 
 #[derive(Serialize)]
@@ -94,8 +107,8 @@ struct Report {
     passed: bool,
 }
 
-fn check(path: &Path, transition: bool) -> Result<Report, Diagnostic> {
-    let (samples, start, stimulus) = if transition {
+fn check(args: &Args) -> Result<Report, Diagnostic> {
+    let (samples, start, stimulus) = if args.transition {
         let mut step = vec![0.25; SAMPLE_RATE_HZ as usize];
         step[..ONSET].fill(0.0);
         (step, 1024, "step")
@@ -104,10 +117,15 @@ fn check(path: &Path, transition: bool) -> Result<Report, Diagnostic> {
     };
     let window = start..samples.len();
     let input = measure(&samples[window.clone()]).expect("valid reference input");
-    let experiment = host::render_fixture(path, &samples)?;
+    let experiment = host::render_fixture_class(&args.fixture, args.class_id.as_deref(), &samples)?;
     let mut renders = Vec::new();
     for render in experiment.renders {
-        renders.push(Point::measure(&render, &input, window.clone(), transition)?);
+        renders.push(Point::measure(
+            &render,
+            &input,
+            window.clone(),
+            args.transition,
+        )?);
     }
     Ok(Report {
         version: 1,
@@ -145,25 +163,13 @@ fn main() -> ExitCode {
     if let Some(exit) = host::run_as_helper() {
         return exit;
     }
-    let mut args: Vec<_> = std::env::args_os().skip(1).collect();
-    let json = args.iter().any(|arg| arg == "--json");
-    args.retain(|arg| arg != "--json");
-    let result = match args.as_slice() {
-        [arg] if arg == "--help" || arg == "-h" => {
-            if json {
-                println!("{}", json!({"version": 1, "help": HELP}));
-            } else {
-                println!("{HELP}");
-            }
-            return ExitCode::SUCCESS;
-        }
-        [flag, path] if flag == "--transition" => check(Path::new(path), true),
-        [path] if !path.as_encoded_bytes().starts_with(b"-") => check(Path::new(path), false),
-        _ => Err(Diagnostic::invalid("usage", HELP)),
+    let args = match cli::parse() {
+        Ok(args) => args,
+        Err(exit) => return exit,
     };
-    match result {
+    match check(&args) {
         Ok(report) => {
-            if json {
+            if args.json {
                 println!(
                     "{}",
                     serde_json::to_string(&report).expect("finite measurements")
@@ -180,16 +186,6 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         }
-        Err(error) => {
-            if json {
-                println!(
-                    "{}",
-                    json!({"version": 1, "error": {"kind": error.kind, "message": error.message}})
-                );
-            } else {
-                eprintln!("{}: {}", error.kind, error.message);
-            }
-            ExitCode::from(error.exit)
-        }
+        Err(error) => cli::report_error(error, args.json),
     }
 }

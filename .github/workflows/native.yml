@@ -20,7 +20,8 @@ jobs:
       - run: cargo clippy --locked --features hosting --all-targets -- -D warnings
       - run: cargo test --locked --features hosting
       - run: scripts/build-fixtures.sh
-      - run: cargo build --locked --features hosting --example host_smoke
+      - run: cargo build --locked --features hosting --bin dspr --example host_smoke
+      - run: cargo test --locked --features hosting --test native_cli -- --ignored
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'

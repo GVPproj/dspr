@@ -1,4 +1,4 @@
-"""Native integration tests. Build fixtures and the hosting example first."""
+"""Native integration tests. Build fixtures, dspr and host_smoke first."""
 
 import json
 import math
@@ -15,6 +15,7 @@ import fastjsonschema
 
 SITE = Path("docs/site")
 validate = fastjsonschema.compile(json.loads((SITE / "public/host-smoke-v1.schema.json").read_text()))
+DSPR = Path("target/debug/dspr")
 SMOKE = Path("target/debug/examples/host_smoke")
 FIXTURES = Path("target/fixtures")
 VST3 = FIXTURES / "plughost-test-delay.vst3"
@@ -69,6 +70,25 @@ class NativeSmoke(unittest.TestCase):
         # substituting the first binary would miss this exact factor of one half.
         half = self.check_gain(FIXTURES / "half" / AU.name, 0, offset=20 * math.log10(0.5))
         self.assertEqual(au["class_id"], half["class_id"])
+
+    def test_cli_schema(self):
+        schema = json.loads((SITE / "public/catalog-v1.schema.json").read_text())
+        validate_cli = fastjsonschema.compile(schema)
+        for args, status in [
+            (["scan", FIXTURES / "half"], 0),
+            (["inspect", VST3], 0),
+            (["inspect", AU], 0),
+            (["inspect", FIXTURES / "multi" / VST3.name], 0),
+            (["inspect", "test.clap"], 2),
+        ]:
+            result = subprocess.run(
+                [DSPR, *args, "--json"], capture_output=True, timeout=15
+            )
+            self.assertEqual(result.returncode, status, result)
+            report = json.loads(result.stdout)
+            validate_cli(report)
+            with self.assertRaises(fastjsonschema.JsonSchemaException):
+                validate_cli(dict(report, version=2))
 
     def test_latency(self):
         for name, declared, onset in [("zero", 0, 511), ("delay37", 37, 511), ("hidden37", 0, 548)]:
