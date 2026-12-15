@@ -2,6 +2,7 @@ use dspr::cli::{self, Cli, Command};
 use dspr::host::{
     self, Candidate, CandidateStatus, Diagnostic, Format, Inspection, Parameter, Support,
 };
+use dspr::{curve, suite};
 use serde::Serialize;
 use std::process::ExitCode;
 
@@ -11,6 +12,8 @@ enum Report {
     Scan { candidates: Vec<Candidate> },
     Inspect(Inspection),
     Measure(Box<dspr::probe::Report>),
+    Curve(curve::Report),
+    Test(suite::Report),
 }
 
 #[derive(Serialize)]
@@ -42,13 +45,16 @@ fn run(command: Command, json: bool) -> Result<ExitCode, Diagnostic> {
             settings,
             controls,
             probe,
-        } => Report::Measure(Box::new(dspr::probe::run(
-            &plugin,
-            class_id.as_deref(),
-            settings,
-            probe,
-            controls,
-        )?)),
+        } => {
+            let class_id = class_id.as_deref();
+            match probe {
+                curve::Measurement::Single(probe) => Report::Measure(Box::new(dspr::probe::run(
+                    &plugin, class_id, settings, probe, controls,
+                )?)),
+                other => Report::Curve(curve::run(&plugin, class_id, settings, other, controls)?),
+            }
+        }
+        Command::Test { suite, plugin } => Report::Test(suite::run(&suite, plugin.as_deref())?),
         Command::Scan { dir } => Report::Scan {
             candidates: host::scan(dir.as_deref())?,
         },
@@ -57,6 +63,8 @@ fn run(command: Command, json: bool) -> Result<ExitCode, Diagnostic> {
         }
     };
     let exit = match &report {
+        Report::Curve(r) => ExitCode::from(r.exit_code()),
+        Report::Test(r) => ExitCode::from(r.exit_code),
         Report::Measure(r) => match (&r.rejection, &r.analysis) {
             (Some(error), _) => ExitCode::from(error.exit),
             (None, Some(a)) if a.first_non_finite.is_some() => ExitCode::FAILURE,
@@ -77,6 +85,8 @@ fn run(command: Command, json: bool) -> Result<ExitCode, Diagnostic> {
     } else {
         match report {
             Report::Measure(measurement) => print_measurement(&measurement),
+            Report::Curve(r) => r.print(),
+            Report::Test(r) => r.print(),
             Report::Scan { candidates } => print_candidates(&candidates),
             Report::Inspect(inspection) => print_effects(&inspection),
         }
@@ -345,6 +355,7 @@ mod tests {
             parameters: vec![EffectiveParameter {
                 id: 0,
                 title: "Gain".into(),
+                editable: true,
                 effective_normalized: Some(1.0),
                 display: Some("0 dB".into()),
                 setting: None,

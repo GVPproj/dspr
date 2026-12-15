@@ -14,3 +14,6 @@ particular plugin processes audio.
 
 On Apple Silicon macOS 15+, [find and inspect a VST3 or Audio Unit](/guides/scan-inspect/),
 [measure a plugin](/guides/measure/) or [verify the same measurement through a local fixture](/guides/native-fixtures/).
+
+Next, [measure a response or transfer curve](/guides/curves/), [run a YAML regression suite](/guides/test/)
+or [use the analysis skill in your plugin project](/guides/analyze/).

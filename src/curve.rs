@@ -1,0 +1,446 @@
+//! Stepped-tone measurements. Plan the complete request before loading code,
+//! then keep only the report (not the audio or plugin state) from each point.
+
+mod fit;
+pub use fit::{FLOOR_DBFS_PEAK, Unavailable, fundamental_gain_db};
+
+use crate::controls::Overrides;
+use crate::host::Diagnostic;
+use crate::probe::{self, Plan, Probe, Settings};
+use clap::Subcommand;
+use serde::Serialize;
+use std::collections::BTreeMap;
+use std::path::Path;
+
+const MAX_POINTS: usize = 256;
+const STIMULUS_BUDGET: usize = 28_800_000;
+
+#[derive(Subcommand, Debug)]
+pub enum Measurement {
+    #[command(flatten)]
+    Single(Probe),
+    /// Fit fundamental gain at a fixed peak level, one fresh tone per frequency.
+    ///
+    /// Use --frequencies-hz or all three logarithmic grid options. At most 256
+    /// points and 28,800,000 stimulus frames including settling. Fits below
+    /// −120 dBFS peak are unavailable (exit 2; other points are still measured).
+    #[command(
+        after_help = "Example: dspr measure ./Filter.vst3 response --from-hz 20 --to-hz 20000 --points 61 --json"
+    )]
+    Response {
+        /// Comma-separated frequencies in Hz, in measurement order.
+        #[arg(long, value_delimiter = ',', conflicts_with_all = ["from_hz", "to_hz", "points"])]
+        frequencies_hz: Vec<f64>,
+        /// First frequency in Hz (positive, inclusive).
+        #[arg(long, required_unless_present = "frequencies_hz")]
+        from_hz: Option<f64>,
+        /// Last frequency in Hz (inclusive, above --from-hz and below Nyquist).
+        #[arg(long, required_unless_present = "frequencies_hz")]
+        to_hz: Option<f64>,
+        /// Number of logarithmically spaced frequencies including both endpoints.
+        #[arg(long, required_unless_present = "frequencies_hz")]
+        points: Option<usize>,
+        /// Fixed sine peak relative to full scale, at most 0 dBFS.
+        #[arg(long, allow_hyphen_values = true, default_value_t = probe::DEFAULT_LEVEL_DBFS_PEAK)]
+        level_dbfs_peak: f64,
+    },
+    /// Measure settled RMS gain at a fixed frequency, one fresh tone per level.
+    ///
+    /// Increase --settle-ms for slow controls. At most 256 points and
+    /// 28,800,000 stimulus frames including settling. A silent output has no
+    /// finite RMS gain (exit 2; other points are still measured).
+    #[command(
+        after_help = "Example: dspr measure ./Compressor.vst3 transfer --levels-dbfs-peak=-36,-24,-18,-12,-6 --json"
+    )]
+    Transfer {
+        /// Comma-separated sine peaks in dBFS (at most 0), in measurement order.
+        #[arg(
+            long,
+            required = true,
+            value_delimiter = ',',
+            allow_hyphen_values = true
+        )]
+        levels_dbfs_peak: Vec<f64>,
+        /// Fixed sine frequency, strictly between zero and half the sample rate.
+        #[arg(long, default_value_t = probe::DEFAULT_FREQUENCY_HZ)]
+        frequency_hz: f64,
+    },
+}
+
+impl Measurement {
+    /// Expand and validate every point, including low-frequency window extensions.
+    pub fn plans(&self, settings: Settings) -> Result<Vec<Plan>, Diagnostic> {
+        let invalid = || {
+            Diagnostic::invalid(
+                "invalid_grid",
+                format!(
+                    "expected 1–{MAX_POINTS} listed points or 2–{MAX_POINTS} log points with 0 < from-hz < to-hz"
+                ),
+            )
+        };
+        let tone = |frequency_hz, level_dbfs_peak| {
+            Plan::new(
+                settings,
+                Probe::Tone {
+                    frequency_hz,
+                    level_dbfs_peak,
+                },
+            )
+        };
+        let plans = match self {
+            Self::Single(probe) => vec![Plan::new(settings, *probe)?],
+            Self::Response {
+                frequencies_hz,
+                from_hz,
+                to_hz,
+                points,
+                level_dbfs_peak,
+            } => {
+                let at = |hz| tone(hz, *level_dbfs_peak);
+                match (*from_hz, *to_hz, *points) {
+                    (None, None, None) if (1..=MAX_POINTS).contains(&frequencies_hz.len()) => {
+                        frequencies_hz
+                            .iter()
+                            .copied()
+                            .map(at)
+                            .collect::<Result<Vec<_>, _>>()?
+                    }
+                    (Some(lo), Some(hi), Some(n))
+                        if frequencies_hz.is_empty()
+                            && (2..=MAX_POINTS).contains(&n)
+                            && lo > 0.0
+                            && hi > lo =>
+                    {
+                        let mut grid = Vec::with_capacity(n);
+                        grid.push(at(lo)?);
+                        let last = at(hi)?;
+                        let mut previous = lo;
+                        for i in 1..n - 1 {
+                            let hz = lo * (hi / lo).powf(i as f64 / (n - 1) as f64);
+                            if hz <= previous || hz >= hi {
+                                return Err(invalid());
+                            }
+                            grid.push(at(hz)?);
+                            previous = hz;
+                        }
+                        grid.push(last);
+                        grid
+                    }
+                    _ => return Err(invalid()),
+                }
+            }
+            Self::Transfer {
+                levels_dbfs_peak,
+                frequency_hz,
+            } => {
+                if !(1..=MAX_POINTS).contains(&levels_dbfs_peak.len()) {
+                    return Err(invalid());
+                }
+                levels_dbfs_peak
+                    .iter()
+                    .map(|&level| tone(*frequency_hz, level))
+                    .collect::<Result<Vec<_>, _>>()?
+            }
+        };
+        if plans.iter().map(|p| p.measurement.end).sum::<usize>() > STIMULUS_BUDGET {
+            return Err(Diagnostic::invalid(
+                "frame_budget",
+                format!("total settling + measurement exceeds {STIMULUS_BUDGET} frames"),
+            ));
+        }
+        Ok(plans)
+    }
+}
+
+#[derive(Serialize)]
+struct Fundamental {
+    channel: &'static str,
+    fundamental_gain_db: Option<f64>,
+    unavailable: Option<Unavailable>,
+}
+
+#[derive(Serialize)]
+struct Point {
+    #[serde(flatten)]
+    tone: probe::Report,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fundamental: Option<Vec<Fundamental>>,
+}
+
+fn fit_channels(tone: &probe::Report, audio: &probe::Audio) -> Vec<Fundamental> {
+    let plan = &tone.plan;
+    let Probe::Tone { frequency_hz, .. } = plan.probe else {
+        unreachable!()
+    };
+    let input = &audio.input[plan.measurement.clone()];
+    let window = plan.output_window(tone.latency_frames as usize);
+    let analysis = tone
+        .analysis
+        .as_ref()
+        .expect("rendered audio was validated");
+    analysis
+        .channels
+        .iter()
+        .zip(&audio.output)
+        .map(|(row, samples)| {
+            // A fault anywhere in the raw channel invalidates even a clean fit window.
+            let result = if row.output.is_some() {
+                fundamental_gain_db(
+                    input,
+                    &samples[window.clone()],
+                    plan.settings.sample_rate_hz,
+                    frequency_hz,
+                )
+            } else {
+                Err(Unavailable::InvalidAudio)
+            };
+            Fundamental {
+                channel: row.channel,
+                fundamental_gain_db: result.as_ref().ok().copied(),
+                unavailable: result.err(),
+            }
+        })
+        .collect()
+}
+
+#[derive(Serialize)]
+pub struct Report {
+    curve: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    floor_dbfs_peak: Option<f64>,
+    points: Vec<Point>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<Diagnostic>,
+}
+
+// Compare by ID, not parameter order, display text or read-only meters.
+fn verify_point(tone: &probe::Report, first: Option<&Point>) -> Result<(), Diagnostic> {
+    if tone.analysis.is_none() {
+        return Err(Diagnostic::invalid(
+            "unavailable_window",
+            "no audio returned",
+        ));
+    }
+    let mut positions = BTreeMap::new();
+    for p in tone.parameters.iter().filter(|p| p.editable) {
+        let value = p.effective_normalized.ok_or_else(|| {
+            Diagnostic::invalid(
+                "readback_mismatch",
+                format!("unknown effective position for #{} {}", p.id, p.title),
+            )
+        })?;
+        positions.insert(p.id, value);
+    }
+    let Some(first) = first else { return Ok(()) };
+    let plugin = &first.tone.plugin;
+    if plugin.binary_sha256 != tone.plugin.binary_sha256 || plugin.class_id != tone.plugin.class_id
+    {
+        return Err(Diagnostic::invalid(
+            "plugin_changed",
+            "binary or class differs from point 1",
+        ));
+    }
+    for p in first.tone.parameters.iter().filter(|p| p.editable) {
+        if positions.remove(&p.id) != p.effective_normalized {
+            return Err(Diagnostic::invalid(
+                "readback_mismatch",
+                format!(
+                    "effective position for #{} {} differs from point 1",
+                    p.id, p.title
+                ),
+            ));
+        }
+    }
+    if let Some(id) = positions.keys().next() {
+        return Err(Diagnostic::invalid(
+            "readback_mismatch",
+            format!("control #{id} absent at point 1"),
+        ));
+    }
+    Ok(())
+}
+
+pub fn run(
+    path: &Path,
+    class_id: Option<&str>,
+    settings: Settings,
+    measurement: Measurement,
+    controls: Overrides,
+) -> Result<Report, Diagnostic> {
+    let plans = measurement.plans(settings)?;
+    let requests = controls.requests()?;
+    let (curve, floor_dbfs_peak) = match measurement {
+        Measurement::Response { .. } => ("response", Some(FLOOR_DBFS_PEAK)),
+        Measurement::Transfer { .. } => ("transfer", None),
+        Measurement::Single(_) => return Err(Diagnostic::invalid("usage", "expected a curve")),
+    };
+    let mut report = Report {
+        curve,
+        floor_dbfs_peak,
+        points: Vec::with_capacity(plans.len()),
+        error: None,
+    };
+    for (index, plan) in plans.into_iter().enumerate() {
+        let (mut tone, audio) = match probe::render(path, class_id, plan, &requests) {
+            Ok(rendered) => rendered,
+            Err(mut error) => {
+                error.message = format!("point {}: {}", index + 1, error.message);
+                if index == 0 {
+                    return Err(error);
+                }
+                report.error = Some(error);
+                break;
+            }
+        };
+        if tone.rejection.is_none() {
+            tone.rejection = verify_point(&tone, report.points.first()).err();
+        }
+        let fundamental = match (&measurement, audio) {
+            (Measurement::Response { .. }, Some(audio)) => Some(fit_channels(&tone, &audio)),
+            _ => None,
+        };
+        report.error = tone.rejection.as_ref().map(|error| Diagnostic {
+            kind: error.kind,
+            message: format!("point {}: {}", index + 1, error.message),
+            exit: error.exit,
+        });
+        report.points.push(Point { tone, fundamental });
+        if report.error.is_some() {
+            break;
+        }
+    }
+    // A floor or a silent output doesn't invalidate the other points. Finish
+    // the grid, but never report success for an unavailable primary metric.
+    if report.error.is_none() {
+        for (index, point) in report.points.iter().enumerate() {
+            let missing = match &point.fundamental {
+                Some(fits) => fits
+                    .iter()
+                    .find(|fit| {
+                        matches!(
+                            fit.unavailable,
+                            Some(Unavailable::BelowFloor | Unavailable::IllConditioned)
+                        )
+                    })
+                    .map(|fit| fit.channel),
+                None => point.tone.analysis.as_ref().and_then(|a| {
+                    a.channels
+                        .iter()
+                        .find(|row| row.non_finite_count == 0 && row.gain_db.is_none())
+                        .map(|row| row.channel)
+                }),
+            };
+            if let Some(channel) = missing {
+                report.error = Some(Diagnostic::invalid(
+                    "unavailable_gain",
+                    format!("point {}: {channel} {curve} gain unavailable", index + 1),
+                ));
+                break;
+            }
+        }
+    }
+    Ok(report)
+}
+
+impl Report {
+    pub fn exit_code(&self) -> u8 {
+        if let Some(error) = &self.error {
+            return error.exit;
+        }
+        u8::from(self.points.iter().any(|p| {
+            p.tone
+                .analysis
+                .as_ref()
+                .is_some_and(|a| a.first_non_finite.is_some())
+        }))
+    }
+
+    pub fn print(&self) {
+        let first = &self.points[0].tone;
+        println!(
+            "{}  {}  {}  {}",
+            self.curve,
+            first.plugin.name,
+            first.plugin.class_id,
+            first.plugin.bundle.display()
+        );
+        if let Some(floor) = self.floor_dbfs_peak {
+            println!("Sine/cosine/DC fit, floor {floor} dBFS peak");
+        }
+        if let Some(error) = &self.error {
+            eprintln!("{}: {}", error.kind, error.message);
+        }
+        for point in &self.points {
+            let tone = &point.tone;
+            let Probe::Tone {
+                frequency_hz,
+                level_dbfs_peak,
+            } = tone.plan.probe
+            else {
+                unreachable!()
+            };
+            let window = &tone.plan.measurement;
+            println!(
+                "{frequency_hz} Hz at {level_dbfs_peak} dBFS peak  frames [{}, {}) at {} Hz  latency {} frames",
+                window.start, window.end, tone.plan.settings.sample_rate_hz, tone.latency_frames
+            );
+            for p in &tone.parameters {
+                if let Some(setting) = &p.setting {
+                    println!(
+                        "  {} → {}, effective {} ({})",
+                        setting.original.request,
+                        setting.resolved_normalized,
+                        p.effective_normalized
+                            .map_or_else(|| "unknown".into(), |v| v.to_string()),
+                        p.display.as_deref().unwrap_or("unknown")
+                    );
+                }
+            }
+            for message in &tone.diagnostics {
+                eprintln!("{message}");
+            }
+            let Some(analysis) = &tone.analysis else {
+                println!("  Not rendered: rejected settings");
+                continue;
+            };
+            if let Some(fault) = &analysis.first_non_finite {
+                eprintln!(
+                    "non_finite_output: {} at frame {} (raw frame {})",
+                    fault.channel, fault.frame, fault.raw_frame
+                );
+            }
+            for (i, row) in analysis.channels.iter().enumerate() {
+                print!(
+                    "  {}: input RMS {:.3} dBFS  ",
+                    row.channel, row.input.rms_dbfs
+                );
+                match row.output {
+                    Some(output) => print!("output RMS {:.3} dBFS", output.rms_dbfs),
+                    None => print!(
+                        "invalid output ({} non-finite samples)",
+                        row.non_finite_count
+                    ),
+                }
+                if let Some(gain) = row.gain_db {
+                    print!("  RMS gain {gain:+.3} dB");
+                } else {
+                    print!("  RMS gain unavailable");
+                }
+                if let Some(fits) = &point.fundamental {
+                    let fit = &fits[i];
+                    if let Some(gain) = fit.fundamental_gain_db {
+                        print!("  fundamental gain {gain:+.3} dB");
+                    } else if let Some(reason) = &fit.unavailable {
+                        let message = match reason {
+                            Unavailable::BelowFloor => "below floor",
+                            Unavailable::IllConditioned => "ill-conditioned fit",
+                            Unavailable::InvalidAudio => "invalid audio",
+                        };
+                        print!("  fundamental gain unavailable ({message})");
+                    }
+                }
+                println!();
+            }
+        }
+    }
+}

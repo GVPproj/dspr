@@ -196,6 +196,8 @@ fn verified_parameter_requests_change_the_measured_audio() {
     );
     for (flag, request) in [
         ("--set", "Gain=nonsense"),
+        // The analysis guide's example: the plugin rounds the display to 25.000.
+        ("--set", "Gain=25.0001 units"),
         ("--set", "Gain=1000 units"),
         ("--set", "missing=x"),
         ("--set-normalized", "Gain=1.1"),

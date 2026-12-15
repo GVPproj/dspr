@@ -1,0 +1,19 @@
+version: 1
+plugin: ../target/fixtures/plughost-test-delay.vst3
+sample_rate_hz: 48000
+block_frames: 512
+layout: stereo
+parameters:
+  Gain: { text: "25 units" }
+tests:
+  - id: known-gain
+    probe: tone
+    frequency_hz: 1000
+    level_dbfs_peak: -18
+    expect:
+      gain_db: { target: -6.0206, tolerance: 0.01 }
+  - id: quiet-output
+    probe: silence
+    expect:
+      dc_offset: { min: -0.00001, max: 0.00001 }
+      rms: { max: 0 }

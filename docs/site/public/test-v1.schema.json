@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "dspr test v1 report",
+  "type": "object", "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": { "const": 1 },
+    "error": { "$ref": "measure-v1.schema.json#/properties/error" },
+    "exit_code": { "enum": [0, 1, 2, 3] },
+    "plugin": { "type": "string" },
+    "class_id": { "type": ["string", "null"] },
+    "results": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/result" } }
+  },
+  "oneOf": [
+    { "required": ["error"], "maxProperties": 2 },
+    { "required": ["exit_code", "plugin", "class_id", "results"], "properties": { "error": false } }
+  ],
+  "allOf": [
+    {
+      "if": { "properties": { "exit_code": { "const": 0 } } },
+      "then": { "properties": { "results": { "items": { "properties": { "status": { "const": "pass" } } } } } }
+    },
+    {
+      "if": { "properties": { "exit_code": { "const": 1 } } },
+      "then": { "properties": { "results": {
+        "items": { "properties": { "status": { "enum": ["pass", "fail", "invalid_audio"] } } },
+        "contains": { "properties": { "status": { "enum": ["fail", "invalid_audio"] } } }
+      } } }
+    },
+    {
+      "if": { "properties": { "exit_code": { "const": 2 } } },
+      "then": { "properties": { "results": {
+        "items": { "properties": { "status": { "not": { "const": "execution_error" } } } },
+        "contains": { "properties": { "status": { "enum": ["unavailable", "environment_error"] } } }
+      } } }
+    },
+    {
+      "if": { "properties": { "exit_code": { "const": 3 } } },
+      "then": { "properties": { "results": { "contains": { "properties": { "status": { "const": "execution_error" } } } } } }
+    }
+  ],
+  "$defs": {
+    "result": {
+      "type": "object", "additionalProperties": false,
+      "required": ["test_id", "status", "window_frames", "assertions", "observation"],
+      "properties": {
+        "test_id": { "type": "string", "minLength": 1 },
+        "status": { "enum": ["pass", "fail", "invalid_audio", "unavailable", "environment_error", "execution_error"] },
+        "window_frames": { "type": ["array", "null"], "minItems": 2, "maxItems": 2, "items": { "type": "integer", "minimum": 0 } },
+        "assertions": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/check" } },
+        "observation": { "$ref": "measure-v1.schema.json" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "status": { "enum": ["environment_error", "execution_error"] } } },
+          "then": { "properties": {
+            "observation": { "required": ["error"] },
+            "assertions": { "items": { "properties": { "status": { "const": "not_run" } } } }
+          } },
+          "else": { "properties": {
+            "window_frames": { "type": "array" },
+            "observation": { "required": ["channels"], "properties": { "error": false } }
+          } }
+        },
+        {
+          "if": { "properties": { "status": { "const": "pass" } } },
+          "then": { "properties": {
+            "observation": { "properties": { "first_non_finite": { "type": "null" } } },
+            "assertions": { "items": { "properties": { "status": { "const": "pass" } } } }
+          } }
+        },
+        {
+          "if": { "properties": { "status": { "const": "fail" } } },
+          "then": { "properties": { "assertions": { "contains": { "properties": { "status": { "const": "fail" } } } } } }
+        }
+      ]
+    },
+    "check": {
+      "type": "object", "additionalProperties": false,
+      "required": ["channel", "metric", "expected", "status", "actual", "signed_error"],
+      "properties": {
+        "channel": { "$ref": "suite-v1.schema.json#/$defs/channel" },
+        "metric": { "$ref": "suite-v1.schema.json#/$defs/metric" },
+        "expected": { "$ref": "suite-v1.schema.json#/$defs/rule", "properties": { "channel": false } },
+        "status": { "enum": ["pass", "fail", "unavailable", "invalid_audio", "not_run"] },
+        "actual": true, "signed_error": true
+      },
+      "if": { "properties": { "status": { "enum": ["pass", "fail"] } } },
+      "then": { "properties": { "actual": { "type": "number" }, "signed_error": { "type": "number" } } },
+      "else": { "properties": { "actual": { "type": "null" }, "signed_error": { "type": "null" } } }
+    }
+  }
+}

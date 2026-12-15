@@ -12,7 +12,7 @@ const FRAME_BUDGET: usize = 2_880_000;
 const SAMPLE_RATES: std::ops::RangeInclusive<i64> = 8000..=384000;
 const BLOCK_SIZES: std::ops::RangeInclusive<i64> = 1..=8192;
 
-#[derive(Clone, Copy, Debug, Serialize, ValueEnum)]
+#[derive(Clone, Copy, Debug, Serialize, serde::Deserialize, ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum Layout {
     Mono,
@@ -28,26 +28,36 @@ impl Layout {
     }
 }
 
-#[derive(Args, Debug, Serialize)]
+pub(crate) const DEFAULT_SETTINGS: Settings = Settings {
+    sample_rate_hz: 48_000,
+    block_frames: 512,
+    layout: Layout::Stereo,
+    settle_ms: 500.0,
+    measure_ms: 500.0,
+};
+pub(crate) const DEFAULT_FREQUENCY_HZ: f64 = 1000.0;
+pub(crate) const DEFAULT_LEVEL_DBFS_PEAK: f64 = -18.0;
+
+#[derive(Args, Clone, Copy, Debug, Serialize)]
 pub struct Settings {
     /// Offline sample rate, 8000–384000 Hz.
-    #[arg(long, global = true, default_value_t = 48000, value_parser = clap::value_parser!(u32).range(SAMPLE_RATES))]
+    #[arg(long, global = true, default_value_t = DEFAULT_SETTINGS.sample_rate_hz, value_parser = clap::value_parser!(u32).range(SAMPLE_RATES))]
     pub sample_rate_hz: u32,
     /// Maximum processing block size, 1–8192 frames.
-    #[arg(long, global = true, default_value_t = 512, value_parser = clap::value_parser!(u32).range(BLOCK_SIZES))]
+    #[arg(long, global = true, default_value_t = DEFAULT_SETTINGS.block_frames, value_parser = clap::value_parser!(u32).range(BLOCK_SIZES))]
     pub block_frames: u32,
     /// Matching input and output layout.
-    #[arg(long, global = true, value_enum, default_value = "stereo")]
+    #[arg(long, global = true, value_enum, default_value_t = DEFAULT_SETTINGS.layout)]
     pub layout: Layout,
     /// Initial time to discard, rounded up to whole frames.
-    #[arg(long, global = true, default_value_t = 500.0)]
+    #[arg(long, global = true, default_value_t = DEFAULT_SETTINGS.settle_ms)]
     pub settle_ms: f64,
     /// Requested window, rounded up to whole frames.
-    #[arg(long, global = true, default_value_t = 500.0)]
+    #[arg(long, global = true, default_value_t = DEFAULT_SETTINGS.measure_ms)]
     pub measure_ms: f64,
 }
 
-#[derive(Subcommand, Debug, Serialize)]
+#[derive(Subcommand, Clone, Copy, Debug, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Probe {
     /// Render zeros and measure output peak, RMS and signed DC without gain.
@@ -55,10 +65,10 @@ pub enum Probe {
     /// Measure peak, RMS, signed DC and RMS gain over at least ten sine cycles.
     Tone {
         /// Sine frequency, strictly between zero and half the sample rate.
-        #[arg(long, default_value_t = 1000.0)]
+        #[arg(long, default_value_t = DEFAULT_FREQUENCY_HZ)]
         frequency_hz: f64,
         /// Sine peak relative to full scale, at most 0 dBFS.
-        #[arg(long, allow_hyphen_values = true, default_value_t = -18.0)]
+        #[arg(long, allow_hyphen_values = true, default_value_t = DEFAULT_LEVEL_DBFS_PEAK)]
         level_dbfs_peak: f64,
     },
 }
@@ -136,6 +146,10 @@ impl Plan {
         })
     }
 
+    pub(crate) fn output_window(&self, latency: usize) -> Range<usize> {
+        self.measurement.start + latency..self.measurement.end + latency
+    }
+
     /// Check the instance's declared latency before allocating audio buffers.
     pub fn stimulus(&self, latency_frames: u32) -> Result<Vec<f32>, Diagnostic> {
         let frames = self.measurement.end;
@@ -170,6 +184,9 @@ pub struct Plugin {
 #[derive(Serialize)]
 pub struct EffectiveParameter {
     pub id: u64,
+    /// Exclude read-only meters from control comparisons across instances.
+    #[serde(skip)]
+    pub editable: bool,
     pub title: String,
     pub effective_normalized: Option<f64>,
     pub display: Option<String>,
@@ -259,7 +276,7 @@ pub fn analyze(
         .get(plan.measurement.clone())
         .and_then(measure)
         .ok_or_else(missing)?;
-    let window = plan.measurement.start + latency..plan.measurement.end + latency;
+    let window = plan.output_window(latency);
     let mut channels = Vec::new();
     let mut first_non_finite: Option<SampleFault> = None;
     for (&channel, samples) in names.iter().zip(output) {
@@ -329,9 +346,21 @@ pub fn run(
     controls: crate::controls::Overrides,
 ) -> Result<Report, Diagnostic> {
     let plan = Plan::new(settings, probe)?;
-    let render = host::render(path, class_id, &plan, &controls.requests()?)?;
+    let (report, _) = render(path, class_id, plan, &controls.requests()?)?;
+    Ok(report)
+}
+
+/// Keep this point's buffers for additional analysis only after raw validation.
+pub(crate) fn render(
+    path: &Path,
+    class_id: Option<&str>,
+    plan: Plan,
+    requests: &[crate::controls::Request],
+) -> Result<(Report, Option<Audio>), Diagnostic> {
+    let render = host::render(path, class_id, &plan, requests)?;
     let analysis = render
         .audio
+        .as_ref()
         .map(|audio| {
             analyze(
                 &plan,
@@ -342,7 +371,7 @@ pub fn run(
             )
         })
         .transpose()?;
-    Ok(Report {
+    let report = Report {
         tool_version: env!("CARGO_PKG_VERSION"),
         host_version: render.host_version,
         os: std::env::consts::OS,
@@ -355,5 +384,6 @@ pub fn run(
         analysis,
         rejection: render.rejection,
         diagnostics: render.diagnostics,
-    })
+    };
+    Ok((report, render.audio))
 }

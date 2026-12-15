@@ -9,10 +9,16 @@ use std::process::Output;
 use std::sync::LazyLock;
 use std::time::Duration;
 
+#[path = "support/contract.rs"]
+mod contract;
+#[path = "native_cli/curves.rs"]
+mod curves;
 #[path = "native_cli/measure.rs"]
 mod measure;
 #[path = "native_cli/smoke.rs"]
 mod smoke;
+#[path = "native_cli/suite.rs"]
+mod suite;
 
 const DSPR: &str = env!("CARGO_BIN_EXE_dspr");
 const VST: &str = "target/fixtures/plughost-test-delay.vst3";

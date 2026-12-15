@@ -7,7 +7,7 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-/// Discover, inspect and measure audio effects without a DAW.
+/// Discover, inspect, measure and test audio effects without a DAW.
 #[derive(Parser)]
 #[command(name = "dspr", version)]
 pub struct Cli {
@@ -20,10 +20,10 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Measure a trusted effect in a fresh helper instance, without writing files.
+    /// Measure a trusted effect in a fresh helper instance per point, without writing files.
     ///
     /// Use a matching mono or stereo layout, offline float32. Settling, measurement
-    /// and latency flush together must fit in 2,880,000 frames.
+    /// and latency flush together must fit in 2,880,000 frames per point.
     // Register local options at both levels: clap replaces a global argument's
     // earlier occurrences when the same flag follows a subcommand.
     #[command(
@@ -42,7 +42,22 @@ pub enum Command {
         #[command(flatten)]
         controls: Overrides,
         #[command(subcommand)]
-        probe: crate::probe::Probe,
+        probe: crate::curve::Measurement,
+    },
+    /// Run a v1 YAML suite against a trusted effect, in a fresh instance per case.
+    ///
+    /// Test tone or silence with absolute tolerances or inclusive bounds.
+    /// Exit 0: pass, 1: assertion or invalid audio, 2: invalid or unavailable,
+    /// 3: execution error. The highest code wins.
+    #[command(
+        after_help = "Example: dspr test examples/gain.yaml --plugin ./build/Gain.vst3 --json"
+    )]
+    Test {
+        /// Suite path. Relative plugin paths in YAML start at the suite directory.
+        suite: PathBuf,
+        /// Replace the suite's plugin path (relative to the working directory).
+        #[arg(long)]
+        plugin: Option<PathBuf>,
     },
     /// Find VST3 and Audio Unit candidates without loading plugins.
     ///

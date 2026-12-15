@@ -1,0 +1,404 @@
+{
+  "version": 1,
+  "exit_code": 1,
+  "plugin": "target/fixtures/plughost-test-delay.vst3",
+  "class_id": null,
+  "results": [
+    {
+      "test_id": "known-gain",
+      "status": "fail",
+      "window_frames": [
+        24000,
+        48000
+      ],
+      "assertions": [
+        {
+          "channel": "left",
+          "metric": "gain_db",
+          "expected": {
+            "target": -7.0206,
+            "tolerance": 0.01
+          },
+          "status": "fail",
+          "actual": -6.0205999132796215,
+          "signed_error": 1.0000000867203784
+        },
+        {
+          "channel": "right",
+          "metric": "gain_db",
+          "expected": {
+            "target": -7.0206,
+            "tolerance": 0.01
+          },
+          "status": "fail",
+          "actual": -6.0205999132796215,
+          "signed_error": 1.0000000867203784
+        }
+      ],
+      "observation": {
+        "version": 1,
+        "tool_version": "0.1.0",
+        "host_version": "plughost 0.4.2",
+        "os": "macos",
+        "cpu": "aarch64",
+        "plugin": {
+          "bundle": "target/fixtures/plughost-test-delay.vst3",
+          "format": "vst3",
+          "class_id": "706C7567686F737444656C6179000001",
+          "name": "plughost test delay",
+          "plugin_version": "0.0.0",
+          "binary_sha256": "6dd80033fab534ed9fa0cc7966ec1880a15ba071cd0a40ce7fcb119b0fc323be"
+        },
+        "parameters": [
+          {
+            "id": 0,
+            "title": "Gain",
+            "effective_normalized": 0.5,
+            "display": "25.000 units",
+            "setting": {
+              "mode": "display",
+              "request": "Gain=25 units",
+              "resolved_normalized": 0.5,
+              "quantized": false
+            }
+          },
+          {
+            "id": 1,
+            "title": "Project State",
+            "effective_normalized": 0.0,
+            "display": null
+          },
+          {
+            "id": 2,
+            "title": "Gain Controller",
+            "effective_normalized": 0.0,
+            "display": "Volume"
+          },
+          {
+            "id": 3,
+            "title": "dspr",
+            "effective_normalized": 0.0,
+            "display": null
+          },
+          {
+            "id": 4,
+            "title": "Transport probe",
+            "effective_normalized": 0.0,
+            "display": null
+          },
+          {
+            "id": 5,
+            "title": "Processed frames",
+            "effective_normalized": 0.04847999999999991,
+            "display": null
+          },
+          {
+            "id": 6,
+            "title": "Program",
+            "effective_normalized": 0.0,
+            "display": "Unity"
+          },
+          {
+            "id": 7,
+            "title": "Event probe",
+            "effective_normalized": 0.0,
+            "display": null
+          },
+          {
+            "id": 8,
+            "title": "Restart probe",
+            "effective_normalized": 0.0,
+            "display": null
+          },
+          {
+            "id": 9,
+            "title": "Tail samples",
+            "effective_normalized": 0.0,
+            "display": null
+          },
+          {
+            "id": 10,
+            "title": "Concurrent mapping",
+            "effective_normalized": 0.0,
+            "display": null
+          }
+        ],
+        "sample_format": "float32",
+        "settings": {
+          "sample_rate_hz": 48000,
+          "block_frames": 512,
+          "layout": "stereo",
+          "settle_ms": 500.0,
+          "measure_ms": 500.0
+        },
+        "probe": {
+          "type": "tone",
+          "frequency_hz": 1000.0,
+          "level_dbfs_peak": -18.0
+        },
+        "settling": {
+          "start": 0,
+          "end": 24000
+        },
+        "measurement": {
+          "start": 24000,
+          "end": 48000
+        },
+        "latency_frames": 480,
+        "channels": [
+          {
+            "channel": "left",
+            "input": {
+              "peak": 0.1258925348520279,
+              "rms": 0.08901946880857829,
+              "silent": false,
+              "peak_dbfs": -18.000000436554874,
+              "rms_dbfs": -21.010300030814157,
+              "dc_offset": 4.903485025427775e-18
+            },
+            "non_finite_count": 0,
+            "output": {
+              "peak": 0.06294626742601395,
+              "rms": 0.044509734404289146,
+              "silent": false,
+              "peak_dbfs": -24.0206003498345,
+              "rms_dbfs": -27.03089994409378,
+              "dc_offset": 2.4517425127138874e-18
+            },
+            "gain_db": -6.0205999132796215
+          },
+          {
+            "channel": "right",
+            "input": {
+              "peak": 0.1258925348520279,
+              "rms": 0.08901946880857829,
+              "silent": false,
+              "peak_dbfs": -18.000000436554874,
+              "rms_dbfs": -21.010300030814157,
+              "dc_offset": 4.903485025427775e-18
+            },
+            "non_finite_count": 0,
+            "output": {
+              "peak": 0.06294626742601395,
+              "rms": 0.044509734404289146,
+              "silent": false,
+              "peak_dbfs": -24.0206003498345,
+              "rms_dbfs": -27.03089994409378,
+              "dc_offset": 2.4517425127138874e-18
+            },
+            "gain_db": -6.0205999132796215
+          }
+        ],
+        "first_non_finite": null,
+        "diagnostics": []
+      }
+    },
+    {
+      "test_id": "quiet-output",
+      "status": "pass",
+      "window_frames": [
+        24000,
+        48000
+      ],
+      "assertions": [
+        {
+          "channel": "left",
+          "metric": "dc_offset",
+          "expected": {
+            "min": -1.0e-05,
+            "max": 1.0e-05
+          },
+          "status": "pass",
+          "actual": 0.0,
+          "signed_error": 0.0
+        },
+        {
+          "channel": "right",
+          "metric": "dc_offset",
+          "expected": {
+            "min": -1.0e-05,
+            "max": 1.0e-05
+          },
+          "status": "pass",
+          "actual": 0.0,
+          "signed_error": 0.0
+        },
+        {
+          "channel": "left",
+          "metric": "rms",
+          "expected": {
+            "max": 0.0
+          },
+          "status": "pass",
+          "actual": 0.0,
+          "signed_error": 0.0
+        },
+        {
+          "channel": "right",
+          "metric": "rms",
+          "expected": {
+            "max": 0.0
+          },
+          "status": "pass",
+          "actual": 0.0,
+          "signed_error": 0.0
+        }
+      ],
+      "observation": {
+        "version": 1,
+        "tool_version": "0.1.0",
+        "host_version": "plughost 0.4.2",
+        "os": "macos",
+        "cpu": "aarch64",
+        "plugin": {
+          "bundle": "target/fixtures/plughost-test-delay.vst3",
+          "format": "vst3",
+          "class_id": "706C7567686F737444656C6179000001",
+          "name": "plughost test delay",
+          "plugin_version": "0.0.0",
+          "binary_sha256": "6dd80033fab534ed9fa0cc7966ec1880a15ba071cd0a40ce7fcb119b0fc323be"
+        },
+        "parameters": [
+          {
+            "id": 0,
+            "title": "Gain",
+            "effective_normalized": 0.5,
+            "display": "25.000 units",
+            "setting": {
+              "mode": "display",
+              "request": "Gain=25 units",
+              "resolved_normalized": 0.5,
+              "quantized": false
+            }
+          },
+          {
+            "id": 1,
+            "title": "Project State",
+            "effective_normalized": 0.0,
+            "display": null
+          },
+          {
+            "id": 2,
+            "title": "Gain Controller",
+            "effective_normalized": 0.0,
+            "display": "Volume"
+          },
+          {
+            "id": 3,
+            "title": "dspr",
+            "effective_normalized": 0.0,
+            "display": null
+          },
+          {
+            "id": 4,
+            "title": "Transport probe",
+            "effective_normalized": 0.0,
+            "display": null
+          },
+          {
+            "id": 5,
+            "title": "Processed frames",
+            "effective_normalized": 0.04847999999999991,
+            "display": null
+          },
+          {
+            "id": 6,
+            "title": "Program",
+            "effective_normalized": 0.0,
+            "display": "Unity"
+          },
+          {
+            "id": 7,
+            "title": "Event probe",
+            "effective_normalized": 0.0,
+            "display": null
+          },
+          {
+            "id": 8,
+            "title": "Restart probe",
+            "effective_normalized": 0.0,
+            "display": null
+          },
+          {
+            "id": 9,
+            "title": "Tail samples",
+            "effective_normalized": 0.0,
+            "display": null
+          },
+          {
+            "id": 10,
+            "title": "Concurrent mapping",
+            "effective_normalized": 0.0,
+            "display": null
+          }
+        ],
+        "sample_format": "float32",
+        "settings": {
+          "sample_rate_hz": 48000,
+          "block_frames": 512,
+          "layout": "stereo",
+          "settle_ms": 500.0,
+          "measure_ms": 500.0
+        },
+        "probe": {
+          "type": "silence"
+        },
+        "settling": {
+          "start": 0,
+          "end": 24000
+        },
+        "measurement": {
+          "start": 24000,
+          "end": 48000
+        },
+        "latency_frames": 480,
+        "channels": [
+          {
+            "channel": "left",
+            "input": {
+              "peak": 0.0,
+              "rms": 0.0,
+              "silent": true,
+              "peak_dbfs": null,
+              "rms_dbfs": null,
+              "dc_offset": 0.0
+            },
+            "non_finite_count": 0,
+            "output": {
+              "peak": 0.0,
+              "rms": 0.0,
+              "silent": true,
+              "peak_dbfs": null,
+              "rms_dbfs": null,
+              "dc_offset": 0.0
+            },
+            "gain_db": null
+          },
+          {
+            "channel": "right",
+            "input": {
+              "peak": 0.0,
+              "rms": 0.0,
+              "silent": true,
+              "peak_dbfs": null,
+              "rms_dbfs": null,
+              "dc_offset": 0.0
+            },
+            "non_finite_count": 0,
+            "output": {
+              "peak": 0.0,
+              "rms": 0.0,
+              "silent": true,
+              "peak_dbfs": null,
+              "rms_dbfs": null,
+              "dc_offset": 0.0
+            },
+            "gain_db": null
+          }
+        ],
+        "first_non_finite": null,
+        "diagnostics": []
+      }
+    }
+  ]
+}

@@ -15,6 +15,7 @@
   "oneOf": [
     { "required": ["error"], "maxProperties": 2 },
     {
+      "$anchor": "observation",
       "required": ["tool_version", "host_version", "os", "cpu", "plugin", "parameters", "sample_format", "settings", "probe", "settling", "measurement", "latency_frames", "diagnostics"],
       "anyOf": [{ "required": ["channels"] }, { "required": ["error"] }],
       "dependentRequired": { "channels": ["first_non_finite"], "first_non_finite": ["channels"] },

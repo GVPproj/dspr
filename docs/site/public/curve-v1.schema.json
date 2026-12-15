@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "dspr measure response and transfer v1",
+  "type": "object", "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": { "const": 1 },
+    "error": { "$ref": "measure-v1.schema.json#/properties/error" },
+    "curve": { "enum": ["response", "transfer"] },
+    "floor_dbfs_peak": { "const": -120 },
+    "points": {
+      "type": "array", "minItems": 1, "maxItems": 256,
+      "items": { "$ref": "#/$defs/point" }
+    }
+  },
+  "oneOf": [
+    { "required": ["error"], "maxProperties": 2 },
+    {
+      "required": ["curve", "points"],
+      "if": { "properties": { "points": { "contains": { "required": ["error"] } } } },
+      "then": { "required": ["error"] },
+      "oneOf": [
+        {
+          "required": ["floor_dbfs_peak"],
+          "properties": {
+            "curve": { "const": "response" },
+            "points": { "items": { "dependentRequired": { "channels": ["fundamental"] } } }
+          }
+        },
+        {
+          "properties": {
+            "curve": { "const": "transfer" }, "floor_dbfs_peak": false,
+            "points": { "items": { "properties": { "fundamental": false } } }
+          }
+        }
+      ]
+    }
+  ],
+  "$defs": {
+    "point": {
+      "type": "object", "unevaluatedProperties": false,
+      "$ref": "measure-v1.schema.json#observation",
+      "dependentRequired": { "fundamental": ["channels"] },
+      "properties": {
+        "error": { "$ref": "measure-v1.schema.json#/properties/error" },
+        "probe": { "properties": { "type": { "const": "tone" } } },
+        "fundamental": {
+          "type": "array", "minItems": 1, "maxItems": 2,
+          "items": { "$ref": "#/$defs/fit" }
+        }
+      }
+    },
+    "fit": {
+      "type": "object", "additionalProperties": false,
+      "required": ["channel", "fundamental_gain_db", "unavailable"],
+      "properties": {
+        "channel": { "enum": ["mono", "left", "right"] },
+        "fundamental_gain_db": { "type": ["number", "null"] },
+        "unavailable": { "enum": [null, "below_floor", "ill_conditioned", "invalid_audio"] }
+      },
+      "if": { "properties": { "unavailable": { "type": "null" } } },
+      "then": { "properties": { "fundamental_gain_db": { "type": "number" } } },
+      "else": { "properties": { "fundamental_gain_db": { "type": "null" } } }
+    }
+  }
+}

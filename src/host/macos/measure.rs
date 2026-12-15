@@ -267,6 +267,7 @@ fn snapshot(chain: &mut Chain, edits: &mut Edits) -> Result<Vec<EffectiveParamet
             first_mismatch,
             id: info.id,
             title: info.title,
+            editable: !info.flags.read_only,
             effective_normalized,
             display,
         });
@@ -279,6 +280,7 @@ fn snapshot(chain: &mut Chain, edits: &mut Edits) -> Result<Vec<EffectiveParamet
             first_mismatch: edit.first_mismatch,
             id,
             title: edit.parameter.title,
+            editable: edit.parameter.editable,
             effective_normalized: None,
             display: None,
         });

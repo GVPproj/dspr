@@ -16,6 +16,11 @@ fn run(args: &[&str], expected: i32) -> String {
 fn help_is_available_without_a_host() {
     let top = run(&["--help"], 0);
     assert!(top.contains("scan") && top.contains("inspect"));
+    assert!(top.contains("test"));
+    let suite = run(&["test", "--help"], 0);
+    for fragment in ["<SUITE>", "--plugin", "--json", "YAML", "working directory"] {
+        assert!(suite.contains(fragment), "{suite}");
+    }
     let scan = run(&["scan", "--help"], 0);
     for fragment in ["[DIR]", "--json", "system", "user", "without loading"] {
         assert!(scan.contains(fragment), "{scan}");
@@ -173,6 +178,8 @@ fn tone_help_and_request_validation_do_not_need_a_host() {
 
 #[test]
 fn rejects_bad_requests_as_one_json_document() {
+    error(&["test", "--json"], "usage");
+    error(&["test", "missing-suite.yaml", "--json"], "invalid_suite");
     error(&["inspect", "--json"], "usage");
     error(&["scan", "a", "b", "--json"], "usage");
     error(&["inspect", "test.clap", "--json"], "unsupported_format");
@@ -181,6 +188,14 @@ fn rejects_bad_requests_as_one_json_document() {
 #[cfg(not(all(feature = "hosting", target_os = "macos", target_arch = "aarch64")))]
 #[test]
 fn disabled_host_does_not_pretend_to_find_no_plugins() {
+    let doc: serde_json::Value =
+        serde_json::from_str(&run(&["test", "examples/gain.yaml", "--json"], 2)).unwrap();
+    assert_eq!(doc["exit_code"], 2);
+    assert_eq!(doc["results"].as_array().unwrap().len(), 2);
+    for result in doc["results"].as_array().unwrap() {
+        assert_eq!(result["status"], "environment_error");
+        assert_eq!(result["observation"]["error"]["kind"], "no_host");
+    }
     error(&["scan", "--json"], "no_host");
     error(&["inspect", "local.component", "--json"], "no_host");
     for probe in ["tone", "silence"] {

@@ -113,7 +113,9 @@ gain reference: `gain_db` is null. Compare the channels independently:
 
 ## Keep the evidence
 
-`--json` writes one [version 1 document](/measure-v1.schema.json) to stdout.
+For `tone` and `silence`, `--json` writes one [version 1 document](/measure-v1.schema.json) to stdout.
+To compare multiple frequencies or levels, [measure a curve](/guides/curves/).
+To set pass/fail limits on these readings, [write a regression suite](/guides/test/).
 Check `plugin.bundle`, `class_id`, `plugin_version` and `binary_sha256`
 (the executable, not the whole bundle) before comparing builds. `parameters`
 records post-render readback; missing values or labels are null. `settings` and
