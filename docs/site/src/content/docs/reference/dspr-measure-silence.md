@@ -22,7 +22,7 @@ Options:
           Set verified display text by exact title or host ID (repeatable). Use title:NAME or id:ID to disambiguate.
 
       --artifacts <DIR>
-          Save the report, settings and any non-finite audio WAVs in a new or empty directory
+          Save the report, settings, curve SVGs and any non-finite audio WAVs in a new or empty directory
 
       --set-normalized <CONTROL=VALUE>
           Set a normalized position in [0,1], rounded to declared steps (repeatable).

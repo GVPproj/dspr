@@ -15,7 +15,7 @@
   "oneOf": [
     {
       "required": ["error"], "additionalProperties": false,
-      "properties": { "version": true, "error": true, "artifacts": true }
+      "properties": { "version": true, "error": true, "artifacts": { "properties": { "plots": false } } }
     },
     { "required": ["exit_code", "plugin", "class_id", "results"], "properties": { "error": false } }
   ],

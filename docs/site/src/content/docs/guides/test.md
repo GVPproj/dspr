@@ -56,6 +56,9 @@ absolute bundle paths were shortened. Your fingerprint can differ. Check the
 resolved `observation.plugin.bundle`, class ID, fingerprint and effective
 settings before attributing a difference to processing.
 
+To keep the suite fixed and change the DSP instead, [catch and fix a gain
+regression](/guides/regression/) on VST3 and Audio Unit builds.
+
 ## Find the failure evidence
 
 Open `$tmp/evidence/report.json`. It matches JSON stdout, even on failure.
@@ -147,6 +150,35 @@ point at most once, using the exact listed value. There's no interpolation or
 nearest match. All points run in grid order, even those without a rule. A
 missing gain, including a fit below the [response floor](/guides/curves/#response-a-digital-low-pass),
 can't pass. A host error or changed settings stops that curve.
+
+## Trace a failed marker
+
+Save [SVGs](/guides/curves/#save-an-svg) from the passing fixtures, then change
+only the ratio in a temporary copy. Keep the original limits:
+
+```sh
+out=$(mktemp -d)
+"$dspr" test examples/response.yaml --artifacts "$out/response"
+"$dspr" test examples/transfer.yaml --artifacts "$out/transfer"
+sed 's/4:1/2:1/' examples/transfer.yaml > "$out/ratio.yaml"
+"$dspr" test "$out/ratio.yaml" --plugin target/fixtures/compressor/plughost-test-delay.vst3 \
+  --artifacts "$out/failed" --json
+echo "$?"  # 1
+```
+
+In `response/case-1-response.svg`, green dots mark passing checks. The
+1 kHz point is measured but **not asserted**. Each gold bar shows the
+allowed range only at that stimulus. A one-sided bound extends to the edge
+of the panel on the allowed side. There is no tolerance between bars.
+
+In `failed/case-1-transfer.svg`, red **#3** and **#4** mark failures on both
+channels. For #4 on the right, open `failed/report.json`, find
+`results[0].points[3]` and select the `right` assertion. At −6 dBFS peak
+the actual RMS gain is about −6 dB against −9 ± 0.2 dB: **+3 dB** signed
+error. Check the point's `observation.parameters` for the effective 2:1
+ratio. The same indices identify `case-1-point-4-output.wav`. Use the JSON
+for exact comparisons, especially when markers overlap or readings are
+unavailable.
 
 ## Use the result in CI
 

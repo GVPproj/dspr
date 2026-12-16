@@ -36,7 +36,7 @@ pub enum Command {
         /// Effect to load (required for multiple effects; see dspr inspect).
         #[arg(long, global = true)]
         class_id: Option<String>,
-        /// Save the report, settings and any non-finite audio WAVs in a new or empty directory.
+        /// Save the report, settings, curve SVGs and any non-finite audio WAVs in a new or empty directory.
         #[arg(long, global = true, value_name = "DIR")]
         artifacts: Option<PathBuf>,
         #[command(flatten)]
@@ -61,7 +61,7 @@ pub enum Command {
         /// Replace the suite's plugin path (relative to the working directory).
         #[arg(long)]
         plugin: Option<PathBuf>,
-        /// Save the JSON report, resolved settings and failure WAVs in a new or empty directory.
+        /// Save the JSON report, resolved settings, curve SVGs and failure WAVs in a new or empty directory.
         #[arg(long, value_name = "DIR")]
         artifacts: Option<PathBuf>,
     },

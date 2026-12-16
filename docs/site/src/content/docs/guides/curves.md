@@ -96,6 +96,33 @@ These commands discard 1500 ms before measuring 500 ms, frames **[72000, 96000)*
 For slow processors, increase `--settle-ms` until the readings stabilize. The
 curve doesn't track changes over time, so it can't measure attack or release.
 
+## Save an SVG
+
+Use a new or empty directory for each run. From the same checkout with the
+fixtures above, generate plots and their numerical reports together:
+
+```sh
+out=$(mktemp -d)
+"$dspr" measure "$filter" response --from-hz 20 --to-hz 20000 --points 61 \
+  --level-dbfs-peak -18 --set-normalized Gain=1 --artifacts "$out/filter"
+"$dspr" measure "$compressor" transfer --levels-dbfs-peak=-36,-24,-18,-12,-6 \
+  --settle-ms 1500 --set 'Ratio=4:1' --artifacts "$out/compressor" --json
+```
+
+Open `$out/filter/case-1-response.svg` or `$out/compressor/case-1-transfer.svg`.
+Each channel has its own panel. Response plots fundamental gain against log
+frequency. Transfer plots **RMS gain**, not output level, against input **peak**.
+For example, the last compressor point is −9 dB, not −18.01 dBFS.
+
+The blue trace connects measured gains in increasing horizontal order. A
+missing or rejected gain breaks the line; don't read a gap as 0 dB. Hover
+over a sample in a browser for its **one-based report index**. Check
+`report.json` for the original order, unrounded readings, actual frame
+windows and any errors. A host failure can stop the run early. The SVG uses
+those same observations, not a second render. No files are saved without
+`--artifacts`. To add limits and pass/fail markers,
+[plot a suite](/guides/test/#trace-a-failed-marker).
+
 ## Check the report
 
 `--json` returns one [curve v1 document](/curve-v1.schema.json). `points` keeps

@@ -1,0 +1,46 @@
+--- a/test-plugins/delay/src/lib.rs
++++ b/test-plugins/delay/src/lib.rs
+@@ -425,2 +425,6 @@
+     ) {
++        let trim = match env!("DSPR_REGRESSION") {
++            "faulty" => 10.0_f64.powf(1.0 / 20.0),
++            _ => 1.0,
++        };
+         let mut lines = lock(&self.lines);
+@@ -475,3 +479,13 @@
+                 line.push_back(value);
+-                *out = from_f64(line.pop_front().unwrap_or_default() * gains[index]);
++                let mut delayed = line.pop_front().unwrap_or_default();
++                // Fault once per helper, only on signal. Silence can still pass.
++                static TRIPPED: AtomicBool = AtomicBool::new(false);
++                if channel == 1 && delayed != 0.0 && !TRIPPED.swap(true, Ordering::Relaxed) {
++                    match env!("DSPR_REGRESSION") {
++                        "invalid" => delayed = f64::INFINITY,
++                        "stall" => std::thread::sleep(std::time::Duration::from_secs(8)),
++                        _ => {}
++                    }
++                }
++                *out = from_f64(delayed * (gains[index] * trim));
+             }
+--- a/test-plugins/au/src/properties.rs
++++ b/test-plugins/au/src/properties.rs
+@@ -135,3 +135,4 @@
+     let (name, unit, max, default) = if id == GAIN {
+-        ("Gain", AudioUnitParameterUnit::LinearGain, 2.0, 1.0)
++        // Match the VST3's linear normalized position without changing unity default.
++        ("Gain", AudioUnitParameterUnit::LinearGain, 1.0, 1.0)
+     } else {
+--- a/test-plugins/au/src/unit.rs
++++ b/test-plugins/au/src/unit.rs
+@@ -803,2 +803,6 @@
+     let gain = state.gain;
++    let trim = match env!("DSPR_REGRESSION") {
++        "faulty" => 10.0_f32.powf(1.0 / 20.0),
++        _ => 1.0,
++    };
+     for (channel, output) in outputs.iter_mut().enumerate() {
+@@ -824,3 +828,3 @@
+             } else {
+-                gain_at(index, gain) * delay[(position + ring - latency) % ring]
++                (gain_at(index, gain) * trim) * delay[(position + ring - latency) % ring]
+             };

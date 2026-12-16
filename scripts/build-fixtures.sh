@@ -6,9 +6,21 @@ cd "$(dirname "$0")/.."
 
 patch_file="$PWD/scripts/fixtures.patch"
 out="$PWD/target/fixtures"
-mkdir -p "$out"
-cd "$out"
 archive=plughost-0.4.2.tar.gz
+if [ "$#" -ne 0 ]; then
+    case "$1:${2-}:$#" in
+        --regression:good:[23]|--regression:faulty:[23]) ;;
+        *) echo 'usage: build-fixtures.sh [--regression good|faulty [ROOT]]' >&2; exit 2 ;;
+    esac
+    patch_file="$PWD/scripts/regression.patch"
+    out="${3:-target}/regression"
+fi
+mkdir -p "$out"
+# Reuse only the source archive, verified below, never the shared builds or bundles.
+if [ ! -f "$out/$archive" ] && [ -f "target/fixtures/$archive" ]; then
+    cp "target/fixtures/$archive" "$out/"
+fi
+cd "$out"
 if [ ! -f "$archive" ]; then
     curl -fLsS https://codeload.github.com/emulette/plughost/tar.gz/refs/tags/v0.4.2 -o "$archive.part"
     mv "$archive.part" "$archive"
@@ -56,6 +68,21 @@ PLIST
 }
 
 # Cargo tracks env! changes. Each variant is a separate binary, not a runtime switch.
+if [ "${1-}" = --regression ]; then
+    export DSPR_REGRESSION="$2"
+    build delay
+    bundle delay .
+    build au
+    bundle au .
+    if [ "$2" = good ]; then
+        for DSPR_REGRESSION in invalid stall; do
+            build delay
+            bundle delay "$DSPR_REGRESSION"
+        done
+    fi
+    exit 0
+fi
+
 export DSPR_DELAY=default
 build delay
 for variant in delay crash-in-process crash-on-destroy hang-in-process hang-on-scan latency-overflow start-failure; do

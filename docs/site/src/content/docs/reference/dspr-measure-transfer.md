@@ -24,7 +24,7 @@ Options:
           Comma-separated sine peaks in dBFS (at most 0), in measurement order
 
       --artifacts <DIR>
-          Save the report, settings and any non-finite audio WAVs in a new or empty directory
+          Save the report, settings, curve SVGs and any non-finite audio WAVs in a new or empty directory
 
       --frequency-hz <FREQUENCY_HZ>
           Fixed sine frequency, strictly between zero and half the sample rate

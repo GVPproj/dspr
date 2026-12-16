@@ -25,7 +25,7 @@ Options:
           Replace the suite's plugin path (relative to the working directory)
 
       --artifacts <DIR>
-          Save the JSON report, resolved settings and failure WAVs in a new or empty directory
+          Save the JSON report, resolved settings, curve SVGs and failure WAVs in a new or empty directory
 
   -h, --help
           Print help (see a summary with '-h')

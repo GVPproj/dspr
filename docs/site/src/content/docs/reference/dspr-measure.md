@@ -32,7 +32,7 @@ Options:
           Write one versioned JSON document to stdout
 
       --artifacts <DIR>
-          Save the report, settings and any non-finite audio WAVs in a new or empty directory
+          Save the report, settings, curve SVGs and any non-finite audio WAVs in a new or empty directory
 
       --sample-rate-hz <SAMPLE_RATE_HZ>
           Offline sample rate, 8000–384000 Hz

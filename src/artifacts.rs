@@ -1,6 +1,9 @@
 //! Optional run evidence. Paths in the manifest are relative to the requested
 //! directory. Only one-based ordinals, never plugin or suite text, form names.
 
+pub(crate) mod plot;
+
+use crate::curve::Curve;
 use crate::host::Diagnostic;
 use crate::probe::{Audio, EffectiveParameter, Plan, Plugin, Report};
 use serde::Serialize;
@@ -10,6 +13,12 @@ use std::path::{Path, PathBuf};
 
 const REPORT: &str = "report.json";
 const SETTINGS: &str = "settings.json";
+
+#[derive(Serialize)]
+struct Plot {
+    case_index: usize,
+    svg: String,
+}
 
 #[derive(Serialize)]
 struct Recording {
@@ -63,6 +72,8 @@ pub struct Artifacts {
     #[serde(skip_serializing_if = "Option::is_none")]
     settings: Option<&'static str>,
     audio: Vec<Recording>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    plots: Vec<Plot>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<Diagnostic>,
 }
@@ -157,6 +168,28 @@ impl Artifacts {
         }
     }
 
+    pub(crate) fn plot<'a>(
+        &mut self,
+        case_index: usize,
+        curve: Curve,
+        points: impl Iterator<Item = plot::Point<'a>>,
+    ) {
+        if self.reserved.is_none() || self.error.is_some() {
+            return;
+        }
+        let points: Vec<_> = points.collect();
+        if points.is_empty() {
+            return;
+        }
+        let svg = format!("case-{case_index}-{curve}.svg");
+        match write_new(&self.dir.join(&svg), |writer| {
+            plot::write(writer, case_index, curve, &points)
+        }) {
+            Ok(()) => self.plots.push(Plot { case_index, svg }),
+            Err(e) => self.record_error(e),
+        }
+    }
+
     pub fn save_settings(&mut self, points: Vec<Resolved<'_>>) {
         if self.reserved.is_none() {
             return;
@@ -191,11 +224,17 @@ impl Artifacts {
     }
 
     pub fn print(&self) {
-        for path in self.report.into_iter().chain(self.settings).chain(
-            self.audio
-                .iter()
-                .flat_map(|a| [a.input.as_str(), a.output.as_str()]),
-        ) {
+        for path in self
+            .report
+            .into_iter()
+            .chain(self.settings)
+            .chain(self.plots.iter().map(|p| p.svg.as_str()))
+            .chain(
+                self.audio
+                    .iter()
+                    .flat_map(|a| [a.input.as_str(), a.output.as_str()]),
+            )
+        {
             println!("  {}", self.dir.join(path).display());
         }
         if let Some(error) = &self.error {

@@ -203,9 +203,25 @@ pub(crate) fn fit_channels(tone: &probe::Report, audio: &probe::Audio) -> Vec<Fu
         .collect()
 }
 
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Curve {
+    Response,
+    Transfer,
+}
+
+impl std::fmt::Display for Curve {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Response => "response",
+            Self::Transfer => "transfer",
+        })
+    }
+}
+
 #[derive(Serialize)]
 pub struct Report {
-    curve: &'static str,
+    curve: Curve,
     #[serde(skip_serializing_if = "Option::is_none")]
     floor_dbfs_peak: Option<f64>,
     points: Vec<Point>,
@@ -316,8 +332,8 @@ pub fn run_with_artifacts(
     let plans = measurement.plans(settings)?;
     let requests = controls.requests()?;
     let (curve, floor_dbfs_peak) = match measurement {
-        Measurement::Response { .. } => ("response", Some(FLOOR_DBFS_PEAK)),
-        Measurement::Transfer { .. } => ("transfer", None),
+        Measurement::Response { .. } => (Curve::Response, Some(FLOOR_DBFS_PEAK)),
+        Measurement::Transfer { .. } => (Curve::Transfer, None),
         Measurement::Single(_) => return Err(Diagnostic::invalid("usage", "expected a curve")),
     };
     let mut report = Report {
@@ -369,6 +385,15 @@ pub fn run_with_artifacts(
             }
         }
     }
+    artifacts.plot(
+        1,
+        curve,
+        report.points.iter().map(|p| crate::artifacts::plot::Point {
+            tone: &p.tone,
+            fundamental: p.fundamental.as_deref(),
+            checks: &[],
+        }),
+    );
     Ok(report)
 }
 

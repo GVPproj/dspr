@@ -59,7 +59,19 @@ fn failed_points_keep_distinct_raw_stereo_pairs_without_using_case_names_as_path
     assert_eq!(points[3]["probe"]["level_dbfs_peak"], -12.0);
     let recordings = report["artifacts"]["audio"].as_array().unwrap();
     assert_eq!(recordings.len(), 3);
-    assert_eq!(fs::read_dir(&dir).unwrap().count(), 8);
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 9);
+    assert_eq!(
+        report["artifacts"]["plots"],
+        json!([{"case_index":3, "svg":"case-3-transfer.svg"}])
+    );
+    let svg = fs::read_to_string(dir.join("case-3-transfer.svg")).unwrap();
+    let plot = roxmltree::Document::parse(&svg).unwrap();
+    assert_eq!(
+        plot.descendants()
+            .filter(|n| n.attribute("data-status") == Some("fail"))
+            .count(),
+        3
+    );
     assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 2);
     for (pair, (case, point)) in recordings.iter().zip([(1, 1), (3, 1), (3, 2)]) {
         assert_eq!(pair["case_index"], case);
@@ -93,7 +105,7 @@ fn failed_points_keep_distinct_raw_stereo_pairs_without_using_case_names_as_path
 
 #[test]
 #[ignore = "requires native fixtures"]
-fn successful_measurements_and_tests_save_only_reports_and_resolved_points() {
+fn successful_measurements_and_tests_save_reports_and_plot_only_curves() {
     for (args, schema, count) in [
         (vec!["measure", VST, "tone"], MEASURE, 1),
         (
@@ -106,13 +118,107 @@ fn successful_measurements_and_tests_save_only_reports_and_resolved_points() {
         let dir = tempfile::tempdir().unwrap();
         let (report, settings) = capture(Command::new(DSPR).args(args), dir.path(), 0, schema);
         assert_eq!(report["artifacts"]["audio"], json!([]));
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+        if schema == CURVE {
+            assert_eq!(
+                report["artifacts"]["plots"],
+                json!([{"case_index":1, "svg":"case-1-response.svg"}])
+            );
+            let svg = fs::read_to_string(dir.path().join("case-1-response.svg")).unwrap();
+            assert!(svg.contains("Frequency (Hz, logarithmic)"));
+            assert!(!svg.contains("data-status="));
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+        } else {
+            assert!(report["artifacts"].get("plots").is_none());
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+        }
         let points = settings["points"].as_array().unwrap();
         assert_eq!(points.len(), count);
         for point in points {
             assert_eq!(point["rendered"], true);
             assert_eq!(point["latency_frames"], 480);
             assert_eq!(point["measurement"], json!({"start":24000, "end":48000}));
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn plotted_fixture_gains_match_the_json_even_for_failed_and_unavailable_points() {
+    for (args, schema, exit) in [
+        (vec!["test", "examples/response.yaml"], TEST, 0),
+        (vec!["test", "examples/transfer.yaml"], TEST, 0),
+        (
+            vec!["test", "examples/response.yaml", "--plugin", VST],
+            TEST,
+            1,
+        ),
+        (
+            vec!["measure", VST, "transfer", "--levels-dbfs-peak=-6,-18"],
+            CURVE,
+            0,
+        ),
+        (
+            vec![
+                "measure",
+                "target/fixtures/lowpass/plughost-test-delay.vst3",
+                "response",
+                "--frequencies-hz=20,20000,200",
+                "--level-dbfs-peak=-110",
+            ],
+            CURVE,
+            2,
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (doc, _) = capture(Command::new(DSPR).args(&args), dir.path(), exit, schema);
+        let plain = run(Command::new(DSPR).args(args).arg("--json"), exit);
+        let mut without_files = doc.clone();
+        without_files.as_object_mut().unwrap().remove("artifacts");
+        assert_eq!(
+            without_files,
+            serde_json::from_str::<Value>(&plain).unwrap()
+        );
+        let case = if schema == TEST {
+            &doc["results"][0]
+        } else {
+            &doc
+        };
+        let link = doc["artifacts"]["plots"][0]["svg"].as_str().unwrap();
+        let svg = fs::read_to_string(dir.path().join(link)).unwrap();
+        let plot = roxmltree::Document::parse(&svg).unwrap();
+        for (ch, name) in ["left", "right"].iter().enumerate() {
+            let panel = plot
+                .descendants()
+                .find(|n| n.attribute("data-channel") == Some(name))
+                .unwrap();
+            for (i, p) in case["points"].as_array().unwrap().iter().enumerate() {
+                let obs = p.get("observation").unwrap_or(p);
+                let (x, gain) = if case["curve"] == "response" {
+                    (
+                        &obs["probe"]["frequency_hz"],
+                        &p["fundamental"][ch]["fundamental_gain_db"],
+                    )
+                } else {
+                    (
+                        &obs["probe"]["level_dbfs_peak"],
+                        &obs["channels"][ch]["gain_db"],
+                    )
+                };
+                let index = (i + 1).to_string();
+                let node = panel
+                    .descendants()
+                    .find(|n| n.attribute("data-point-index") == Some(&index));
+                if gain.is_null() {
+                    assert!(node.is_none());
+                    continue;
+                }
+                let node = node.unwrap();
+                for (attr, expected) in [("data-x", x), ("data-gain-db", gain)] {
+                    let from_svg: Value =
+                        serde_json::from_str(node.attribute(attr).unwrap()).unwrap();
+                    assert_eq!(from_svg.as_f64(), expected.as_f64());
+                }
+            }
         }
     }
 }

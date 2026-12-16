@@ -34,6 +34,9 @@ fails on missing, changed or obsolete pages without writing them. Both use
 `examples/commands/mod.rs` to build the command tree in memory. Neither runs
 dspr, loads a plugin, starts a helper or needs Node.js.
 
+To use that same command tree offline, [generate and install man pages and
+Bash or Zsh completions](/guides/offline-reference/) under a temporary prefix.
+
 ## Preview and verify the docs
 
 For the Astro Starlight site, use Node.js 24 and npm. From the repository root:
