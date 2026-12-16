@@ -1,0 +1,152 @@
+{
+  "version": 1,
+  "points": [
+    {
+      "case_index": 1,
+      "point_index": 1,
+      "plugin": {
+        "bundle": "target/fixtures/lowpass/plughost-test-delay.vst3",
+        "format": "vst3",
+        "class_id": "706C7567686F737444656C6179000105",
+        "name": "plughost test lowpass",
+        "plugin_version": "0.0.0",
+        "binary_sha256": "645a76f5ddf1998e9dfacd4c2b679e2fb1f9d829c5b4f49e1d6621a155207542"
+      },
+      "parameters": [
+        {
+          "id": 0,
+          "title": "Gain",
+          "effective_normalized": 1.0,
+          "display": "100.000 units",
+          "setting": {
+            "mode": "normalized",
+            "request": "Gain=1",
+            "resolved_normalized": 1.0,
+            "quantized": false
+          }
+        }
+      ],
+      "sample_format": "float32",
+      "settings": {
+        "sample_rate_hz": 48000,
+        "block_frames": 512,
+        "layout": "stereo",
+        "settle_ms": 500.0,
+        "measure_ms": 500.0
+      },
+      "probe": {
+        "type": "tone",
+        "frequency_hz": 100.0,
+        "level_dbfs_peak": -24.0
+      },
+      "settling": {
+        "start": 0,
+        "end": 24000
+      },
+      "measurement": {
+        "start": 24000,
+        "end": 48000
+      },
+      "latency_frames": 0,
+      "rendered": true
+    },
+    {
+      "case_index": 1,
+      "point_index": 2,
+      "plugin": {
+        "bundle": "target/fixtures/lowpass/plughost-test-delay.vst3",
+        "format": "vst3",
+        "class_id": "706C7567686F737444656C6179000105",
+        "name": "plughost test lowpass",
+        "plugin_version": "0.0.0",
+        "binary_sha256": "645a76f5ddf1998e9dfacd4c2b679e2fb1f9d829c5b4f49e1d6621a155207542"
+      },
+      "parameters": [
+        {
+          "id": 0,
+          "title": "Gain",
+          "effective_normalized": 1.0,
+          "display": "100.000 units",
+          "setting": {
+            "mode": "normalized",
+            "request": "Gain=1",
+            "resolved_normalized": 1.0,
+            "quantized": false
+          }
+        }
+      ],
+      "sample_format": "float32",
+      "settings": {
+        "sample_rate_hz": 48000,
+        "block_frames": 512,
+        "layout": "stereo",
+        "settle_ms": 500.0,
+        "measure_ms": 500.0
+      },
+      "probe": {
+        "type": "tone",
+        "frequency_hz": 1000.0,
+        "level_dbfs_peak": -24.0
+      },
+      "settling": {
+        "start": 0,
+        "end": 24000
+      },
+      "measurement": {
+        "start": 24000,
+        "end": 48000
+      },
+      "latency_frames": 0,
+      "rendered": true
+    },
+    {
+      "case_index": 1,
+      "point_index": 3,
+      "plugin": {
+        "bundle": "target/fixtures/lowpass/plughost-test-delay.vst3",
+        "format": "vst3",
+        "class_id": "706C7567686F737444656C6179000105",
+        "name": "plughost test lowpass",
+        "plugin_version": "0.0.0",
+        "binary_sha256": "645a76f5ddf1998e9dfacd4c2b679e2fb1f9d829c5b4f49e1d6621a155207542"
+      },
+      "parameters": [
+        {
+          "id": 0,
+          "title": "Gain",
+          "effective_normalized": 1.0,
+          "display": "100.000 units",
+          "setting": {
+            "mode": "normalized",
+            "request": "Gain=1",
+            "resolved_normalized": 1.0,
+            "quantized": false
+          }
+        }
+      ],
+      "sample_format": "float32",
+      "settings": {
+        "sample_rate_hz": 48000,
+        "block_frames": 512,
+        "layout": "stereo",
+        "settle_ms": 500.0,
+        "measure_ms": 500.0
+      },
+      "probe": {
+        "type": "tone",
+        "frequency_hz": 10000.0,
+        "level_dbfs_peak": -24.0
+      },
+      "settling": {
+        "start": 0,
+        "end": 24000
+      },
+      "measurement": {
+        "start": 24000,
+        "end": 48000
+      },
+      "latency_frames": 0,
+      "rendered": true
+    }
+  ]
+}

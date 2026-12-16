@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 642" font-family="system-ui, sans-serif" font-size="14" fill="#19334b">
+<title>Response · case 1 · plughost test lowpass</title>
+<rect width="100%" height="100%" fill="white"/>
+<text x="28" y="32" font-size="20" font-weight="bold">Response · case 1 · plughost test lowpass</text>
+<text x="28" y="58">Sine at -24 dBFS peak · 48000 Hz sample rate · 512 frames/block · 500 ms settle · 500 ms requested window</text>
+<text x="28" y="81">Gain: 100.000 units</text>
+<g transform="translate(0 126)" data-channel="left">
+<text x="28" y="-16" font-weight="bold">left · Fundamental gain (dB)</text>
+<path stroke="#d3dee7" d="M92 0H844"/><text x="80" y="5" text-anchor="end">1.00</text>
+<path stroke="#d3dee7" d="M92 43H844"/><text x="80" y="48" text-anchor="end">-2.43</text>
+<path stroke="#d3dee7" d="M92 86H844"/><text x="80" y="91" text-anchor="end">-5.87</text>
+<path stroke="#d3dee7" d="M92 129H844"/><text x="80" y="134" text-anchor="end">-9.30</text>
+<path stroke="#d3dee7" d="M92 172H844"/><text x="80" y="177" text-anchor="end">-12.74</text>
+<path stroke="#e6edf2" d="M92 0V172"/><text x="92" y="195" text-anchor="middle">100.00</text>
+<path stroke="#e6edf2" d="M468 0V172"/><text x="468" y="195" text-anchor="middle">1000.00</text>
+<path stroke="#e6edf2" d="M844 0V172"/><text x="844" y="195" text-anchor="middle">10000.00</text>
+<path class="segment" stroke="#006994" stroke-width="2.5" d="M92 12.630889312723827L468 22.672737041112313"/>
+<path class="segment" stroke="#006994" stroke-width="2.5" d="M468 22.672737041112313L844 172"/>
+<g data-point-index="1" data-x="100" data-gain-db="-0.00892053534990165" data-status="pass" data-target="0" data-tolerance="0.1"><title>#1 · left · 100 · -0.00892053534990165 dB · expected 0 ± 0.1 dB</title>
+<path stroke="#006994" stroke-linecap="round" stroke-width="2.5" d="M92 12.630889312723827h0"/><rect x="85" y="5.630889312723827" width="14" height="14" fill="transparent"/>
+<path stroke="#876000" stroke-width="3" d="M92 11.267290121623901V13.771132370873659"/>
+<path stroke="#876000" stroke-width="2" d="M83 13.771132370873659h18"/>
+<path stroke="#876000" stroke-width="2" d="M83 11.267290121623901h18"/>
+<circle cx="92" cy="12.630889312723827" r="5" fill="#007258"/>
+</g>
+<g data-point-index="2" data-x="1000" data-gain-db="-0.8110355832445841"><title>#2 · left · 1000 · -0.8110355832445841 dB</title>
+<path stroke="#006994" stroke-linecap="round" stroke-width="2.5" d="M468 22.672737041112313h0"/><rect x="461" y="15.672737041112313" width="14" height="14" fill="transparent"/>
+</g>
+<g data-point-index="3" data-x="10000" data-gain-db="-12.738884712208813" data-status="pass" data-max="-12.6"><title>#3 · left · 10000 · -12.738884712208813 dB · expected max -12.6 dB</title>
+<path stroke="#006994" stroke-linecap="round" stroke-width="2.5" d="M844 172h0"/><rect x="837" y="165" width="14" height="14" fill="transparent"/>
+<path stroke="#876000" stroke-width="3" d="M844 170.2612729489834V172"/>
+<path stroke="#876000" stroke-width="2" d="M835 170.2612729489834h18"/>
+<circle cx="844" cy="172" r="5" fill="#007258"/>
+</g>
+</g>
+<g transform="translate(0 368)" data-channel="right">
+<text x="28" y="-16" font-weight="bold">right · Fundamental gain (dB)</text>
+<path stroke="#d3dee7" d="M92 0H844"/><text x="80" y="5" text-anchor="end">1.00</text>
+<path stroke="#d3dee7" d="M92 43H844"/><text x="80" y="48" text-anchor="end">-2.43</text>
+<path stroke="#d3dee7" d="M92 86H844"/><text x="80" y="91" text-anchor="end">-5.87</text>
+<path stroke="#d3dee7" d="M92 129H844"/><text x="80" y="134" text-anchor="end">-9.30</text>
+<path stroke="#d3dee7" d="M92 172H844"/><text x="80" y="177" text-anchor="end">-12.74</text>
+<path stroke="#e6edf2" d="M92 0V172"/><text x="92" y="195" text-anchor="middle">100.00</text>
+<path stroke="#e6edf2" d="M468 0V172"/><text x="468" y="195" text-anchor="middle">1000.00</text>
+<path stroke="#e6edf2" d="M844 0V172"/><text x="844" y="195" text-anchor="middle">10000.00</text>
+<path class="segment" stroke="#006994" stroke-width="2.5" d="M92 12.630889312723827L468 22.672737041112313"/>
+<path class="segment" stroke="#006994" stroke-width="2.5" d="M468 22.672737041112313L844 172"/>
+<g data-point-index="1" data-x="100" data-gain-db="-0.00892053534990165" data-status="pass" data-target="0" data-tolerance="0.1"><title>#1 · right · 100 · -0.00892053534990165 dB · expected 0 ± 0.1 dB</title>
+<path stroke="#006994" stroke-linecap="round" stroke-width="2.5" d="M92 12.630889312723827h0"/><rect x="85" y="5.630889312723827" width="14" height="14" fill="transparent"/>
+<path stroke="#876000" stroke-width="3" d="M92 11.267290121623901V13.771132370873659"/>
+<path stroke="#876000" stroke-width="2" d="M83 13.771132370873659h18"/>
+<path stroke="#876000" stroke-width="2" d="M83 11.267290121623901h18"/>
+<circle cx="92" cy="12.630889312723827" r="5" fill="#007258"/>
+</g>
+<g data-point-index="2" data-x="1000" data-gain-db="-0.8110355832445841"><title>#2 · right · 1000 · -0.8110355832445841 dB</title>
+<path stroke="#006994" stroke-linecap="round" stroke-width="2.5" d="M468 22.672737041112313h0"/><rect x="461" y="15.672737041112313" width="14" height="14" fill="transparent"/>
+</g>
+<g data-point-index="3" data-x="10000" data-gain-db="-12.738884712208813" data-status="pass" data-max="-12.6"><title>#3 · right · 10000 · -12.738884712208813 dB · expected max -12.6 dB</title>
+<path stroke="#006994" stroke-linecap="round" stroke-width="2.5" d="M844 172h0"/><rect x="837" y="165" width="14" height="14" fill="transparent"/>
+<path stroke="#876000" stroke-width="3" d="M844 170.2612729489834V172"/>
+<path stroke="#876000" stroke-width="2" d="M835 170.2612729489834h18"/>
+<circle cx="844" cy="172" r="5" fill="#007258"/>
+</g>
+</g>
+<text x="468" y="596" text-anchor="middle">Frequency (Hz, logarithmic)</text>
+<text x="28" y="626">Blue: measured · gaps: unavailable · <tspan fill="#876000">bar: allowed</tspan> · <tspan fill="#007258">green: pass</tspan> · <tspan fill="#b42318">red #: failed point in report.json</tspan></text></svg>

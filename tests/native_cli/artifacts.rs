@@ -1,6 +1,9 @@
 use super::*;
 use std::fs;
 
+#[path = "../support/plot.rs"]
+mod plot;
+
 pub(super) fn capture(cmd: &mut Command, dir: &Path, exit: i32, schema: &str) -> (Value, Value) {
     let text = run(cmd.arg("--artifacts").arg(dir).arg("--json"), exit);
     let report: Value = serde_json::from_str(&text).unwrap();
@@ -185,41 +188,7 @@ fn plotted_fixture_gains_match_the_json_even_for_failed_and_unavailable_points()
         };
         let link = doc["artifacts"]["plots"][0]["svg"].as_str().unwrap();
         let svg = fs::read_to_string(dir.path().join(link)).unwrap();
-        let plot = roxmltree::Document::parse(&svg).unwrap();
-        for (ch, name) in ["left", "right"].iter().enumerate() {
-            let panel = plot
-                .descendants()
-                .find(|n| n.attribute("data-channel") == Some(name))
-                .unwrap();
-            for (i, p) in case["points"].as_array().unwrap().iter().enumerate() {
-                let obs = p.get("observation").unwrap_or(p);
-                let (x, gain) = if case["curve"] == "response" {
-                    (
-                        &obs["probe"]["frequency_hz"],
-                        &p["fundamental"][ch]["fundamental_gain_db"],
-                    )
-                } else {
-                    (
-                        &obs["probe"]["level_dbfs_peak"],
-                        &obs["channels"][ch]["gain_db"],
-                    )
-                };
-                let index = (i + 1).to_string();
-                let node = panel
-                    .descendants()
-                    .find(|n| n.attribute("data-point-index") == Some(&index));
-                if gain.is_null() {
-                    assert!(node.is_none());
-                    continue;
-                }
-                let node = node.unwrap();
-                for (attr, expected) in [("data-x", x), ("data-gain-db", gain)] {
-                    let from_svg: Value =
-                        serde_json::from_str(node.attribute(attr).unwrap()).unwrap();
-                    assert_eq!(from_svg.as_f64(), expected.as_f64());
-                }
-            }
-        }
+        plot::check(case, &svg);
     }
 }
 

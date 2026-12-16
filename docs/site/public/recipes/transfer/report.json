@@ -1,0 +1,553 @@
+{
+  "version": 1,
+  "exit_code": 0,
+  "plugin": "examples/../target/fixtures/compressor/plughost-test-delay.vst3",
+  "class_id": null,
+  "results": [
+    {
+      "test_id": "compressor-knee",
+      "status": "pass",
+      "curve": "transfer",
+      "points": [
+        {
+          "frequency_hz": 1000.0,
+          "level_dbfs_peak": -24.0,
+          "status": "pass",
+          "window_frames": [
+            72000,
+            96000
+          ],
+          "assertions": [
+            {
+              "channel": "left",
+              "metric": "gain_db",
+              "expected": {
+                "target": 0.0,
+                "tolerance": 0.2
+              },
+              "status": "pass",
+              "actual": 0.0,
+              "signed_error": 0.0
+            },
+            {
+              "channel": "right",
+              "metric": "gain_db",
+              "expected": {
+                "target": 0.0,
+                "tolerance": 0.2
+              },
+              "status": "pass",
+              "actual": 0.0,
+              "signed_error": 0.0
+            }
+          ],
+          "observation": {
+            "version": 1,
+            "tool_version": "0.1.0",
+            "host_version": "plughost 0.4.2",
+            "os": "macos",
+            "cpu": "aarch64",
+            "plugin": {
+              "bundle": "target/fixtures/compressor/plughost-test-delay.vst3",
+              "format": "vst3",
+              "class_id": "706C7567686F737444656C6179000106",
+              "name": "plughost test compressor",
+              "plugin_version": "0.0.0",
+              "binary_sha256": "c9dbe97a3e6ca8a52d90d48a3032830c1b72cf2a6b8eeb9482e2750faf362e94"
+            },
+            "parameters": [
+              {
+                "id": 0,
+                "title": "Ratio",
+                "effective_normalized": 1.0,
+                "display": "4:1",
+                "setting": {
+                  "mode": "display",
+                  "request": "Ratio=4:1",
+                  "resolved_normalized": 1.0,
+                  "quantized": false
+                }
+              }
+            ],
+            "sample_format": "float32",
+            "settings": {
+              "sample_rate_hz": 48000,
+              "block_frames": 512,
+              "layout": "stereo",
+              "settle_ms": 1500.0,
+              "measure_ms": 500.0
+            },
+            "probe": {
+              "type": "tone",
+              "frequency_hz": 1000.0,
+              "level_dbfs_peak": -24.0
+            },
+            "settling": {
+              "start": 0,
+              "end": 72000
+            },
+            "measurement": {
+              "start": 72000,
+              "end": 96000
+            },
+            "latency_frames": 0,
+            "channels": [
+              {
+                "channel": "left",
+                "input": {
+                  "peak": 0.06309573352336884,
+                  "rms": 0.04461542114991637,
+                  "silent": false,
+                  "peak_dbfs": -24.000000127289304,
+                  "rms_dbfs": -27.010300062201864,
+                  "dc_offset": 1.2906342661267445E-18
+                },
+                "non_finite_count": 0,
+                "output": {
+                  "peak": 0.06309573352336884,
+                  "rms": 0.04461542114991637,
+                  "silent": false,
+                  "peak_dbfs": -24.000000127289304,
+                  "rms_dbfs": -27.010300062201864,
+                  "dc_offset": 1.2906342661267445E-18
+                },
+                "gain_db": 0.0
+              },
+              {
+                "channel": "right",
+                "input": {
+                  "peak": 0.06309573352336884,
+                  "rms": 0.04461542114991637,
+                  "silent": false,
+                  "peak_dbfs": -24.000000127289304,
+                  "rms_dbfs": -27.010300062201864,
+                  "dc_offset": 1.2906342661267445E-18
+                },
+                "non_finite_count": 0,
+                "output": {
+                  "peak": 0.06309573352336884,
+                  "rms": 0.04461542114991637,
+                  "silent": false,
+                  "peak_dbfs": -24.000000127289304,
+                  "rms_dbfs": -27.010300062201864,
+                  "dc_offset": 1.2906342661267445E-18
+                },
+                "gain_db": 0.0
+              }
+            ],
+            "first_non_finite": null,
+            "diagnostics": []
+          }
+        },
+        {
+          "frequency_hz": 1000.0,
+          "level_dbfs_peak": -18.0,
+          "status": "pass",
+          "window_frames": [
+            72000,
+            96000
+          ],
+          "assertions": [
+            {
+              "channel": "left",
+              "metric": "gain_db",
+              "expected": {
+                "target": 0.0,
+                "tolerance": 0.2
+              },
+              "status": "pass",
+              "actual": 0.0,
+              "signed_error": 0.0
+            },
+            {
+              "channel": "right",
+              "metric": "gain_db",
+              "expected": {
+                "target": 0.0,
+                "tolerance": 0.2
+              },
+              "status": "pass",
+              "actual": 0.0,
+              "signed_error": 0.0
+            }
+          ],
+          "observation": {
+            "version": 1,
+            "tool_version": "0.1.0",
+            "host_version": "plughost 0.4.2",
+            "os": "macos",
+            "cpu": "aarch64",
+            "plugin": {
+              "bundle": "target/fixtures/compressor/plughost-test-delay.vst3",
+              "format": "vst3",
+              "class_id": "706C7567686F737444656C6179000106",
+              "name": "plughost test compressor",
+              "plugin_version": "0.0.0",
+              "binary_sha256": "c9dbe97a3e6ca8a52d90d48a3032830c1b72cf2a6b8eeb9482e2750faf362e94"
+            },
+            "parameters": [
+              {
+                "id": 0,
+                "title": "Ratio",
+                "effective_normalized": 1.0,
+                "display": "4:1",
+                "setting": {
+                  "mode": "display",
+                  "request": "Ratio=4:1",
+                  "resolved_normalized": 1.0,
+                  "quantized": false
+                }
+              }
+            ],
+            "sample_format": "float32",
+            "settings": {
+              "sample_rate_hz": 48000,
+              "block_frames": 512,
+              "layout": "stereo",
+              "settle_ms": 1500.0,
+              "measure_ms": 500.0
+            },
+            "probe": {
+              "type": "tone",
+              "frequency_hz": 1000.0,
+              "level_dbfs_peak": -18.0
+            },
+            "settling": {
+              "start": 0,
+              "end": 72000
+            },
+            "measurement": {
+              "start": 72000,
+              "end": 96000
+            },
+            "latency_frames": 0,
+            "channels": [
+              {
+                "channel": "left",
+                "input": {
+                  "peak": 0.1258925348520279,
+                  "rms": 0.08901946880857829,
+                  "silent": false,
+                  "peak_dbfs": -18.000000436554874,
+                  "rms_dbfs": -21.010300030814157,
+                  "dc_offset": 2.0724163126336257E-18
+                },
+                "non_finite_count": 0,
+                "output": {
+                  "peak": 0.1258925348520279,
+                  "rms": 0.08901946880857829,
+                  "silent": false,
+                  "peak_dbfs": -18.000000436554874,
+                  "rms_dbfs": -21.010300030814157,
+                  "dc_offset": 2.0724163126336257E-18
+                },
+                "gain_db": 0.0
+              },
+              {
+                "channel": "right",
+                "input": {
+                  "peak": 0.1258925348520279,
+                  "rms": 0.08901946880857829,
+                  "silent": false,
+                  "peak_dbfs": -18.000000436554874,
+                  "rms_dbfs": -21.010300030814157,
+                  "dc_offset": 2.0724163126336257E-18
+                },
+                "non_finite_count": 0,
+                "output": {
+                  "peak": 0.1258925348520279,
+                  "rms": 0.08901946880857829,
+                  "silent": false,
+                  "peak_dbfs": -18.000000436554874,
+                  "rms_dbfs": -21.010300030814157,
+                  "dc_offset": 2.0724163126336257E-18
+                },
+                "gain_db": 0.0
+              }
+            ],
+            "first_non_finite": null,
+            "diagnostics": []
+          }
+        },
+        {
+          "frequency_hz": 1000.0,
+          "level_dbfs_peak": -12.0,
+          "status": "pass",
+          "window_frames": [
+            72000,
+            96000
+          ],
+          "assertions": [
+            {
+              "channel": "left",
+              "metric": "gain_db",
+              "expected": {
+                "target": -4.5,
+                "tolerance": 0.2
+              },
+              "status": "pass",
+              "actual": -4.499999845049267,
+              "signed_error": 1.5495073313331886E-7
+            },
+            {
+              "channel": "right",
+              "metric": "gain_db",
+              "expected": {
+                "target": -4.5,
+                "tolerance": 0.2
+              },
+              "status": "pass",
+              "actual": -4.499999845049267,
+              "signed_error": 1.5495073313331886E-7
+            }
+          ],
+          "observation": {
+            "version": 1,
+            "tool_version": "0.1.0",
+            "host_version": "plughost 0.4.2",
+            "os": "macos",
+            "cpu": "aarch64",
+            "plugin": {
+              "bundle": "target/fixtures/compressor/plughost-test-delay.vst3",
+              "format": "vst3",
+              "class_id": "706C7567686F737444656C6179000106",
+              "name": "plughost test compressor",
+              "plugin_version": "0.0.0",
+              "binary_sha256": "c9dbe97a3e6ca8a52d90d48a3032830c1b72cf2a6b8eeb9482e2750faf362e94"
+            },
+            "parameters": [
+              {
+                "id": 0,
+                "title": "Ratio",
+                "effective_normalized": 1.0,
+                "display": "4:1",
+                "setting": {
+                  "mode": "display",
+                  "request": "Ratio=4:1",
+                  "resolved_normalized": 1.0,
+                  "quantized": false
+                }
+              }
+            ],
+            "sample_format": "float32",
+            "settings": {
+              "sample_rate_hz": 48000,
+              "block_frames": 512,
+              "layout": "stereo",
+              "settle_ms": 1500.0,
+              "measure_ms": 500.0
+            },
+            "probe": {
+              "type": "tone",
+              "frequency_hz": 1000.0,
+              "level_dbfs_peak": -12.0
+            },
+            "settling": {
+              "start": 0,
+              "end": 72000
+            },
+            "measurement": {
+              "start": 72000,
+              "end": 96000
+            },
+            "latency_frames": 0,
+            "channels": [
+              {
+                "channel": "left",
+                "input": {
+                  "peak": 0.25118863582611084,
+                  "rms": 0.17761719368308346,
+                  "silent": false,
+                  "peak_dbfs": -12.000000253286988,
+                  "rms_dbfs": -15.010299919767807,
+                  "dc_offset": 4.126328908190165E-18
+                },
+                "non_finite_count": 0,
+                "output": {
+                  "peak": 0.1496235579252243,
+                  "rms": 0.10579984020427459,
+                  "silent": false,
+                  "peak_dbfs": -16.500000446081337,
+                  "rms_dbfs": -19.510299764817074,
+                  "dc_offset": 2.238949766327399E-18
+                },
+                "gain_db": -4.499999845049267
+              },
+              {
+                "channel": "right",
+                "input": {
+                  "peak": 0.25118863582611084,
+                  "rms": 0.17761719368308346,
+                  "silent": false,
+                  "peak_dbfs": -12.000000253286988,
+                  "rms_dbfs": -15.010299919767807,
+                  "dc_offset": 4.126328908190165E-18
+                },
+                "non_finite_count": 0,
+                "output": {
+                  "peak": 0.1496235579252243,
+                  "rms": 0.10579984020427459,
+                  "silent": false,
+                  "peak_dbfs": -16.500000446081337,
+                  "rms_dbfs": -19.510299764817074,
+                  "dc_offset": 2.238949766327399E-18
+                },
+                "gain_db": -4.499999845049267
+              }
+            ],
+            "first_non_finite": null,
+            "diagnostics": []
+          }
+        },
+        {
+          "frequency_hz": 1000.0,
+          "level_dbfs_peak": -6.0,
+          "status": "pass",
+          "window_frames": [
+            72000,
+            96000
+          ],
+          "assertions": [
+            {
+              "channel": "left",
+              "metric": "gain_db",
+              "expected": {
+                "target": -9.0,
+                "tolerance": 0.2
+              },
+              "status": "pass",
+              "actual": -8.9999997050441,
+              "signed_error": 2.9495589970451874E-7
+            },
+            {
+              "channel": "right",
+              "metric": "gain_db",
+              "expected": {
+                "target": -9.0,
+                "tolerance": 0.2
+              },
+              "status": "pass",
+              "actual": -8.9999997050441,
+              "signed_error": 2.9495589970451874E-7
+            }
+          ],
+          "observation": {
+            "version": 1,
+            "tool_version": "0.1.0",
+            "host_version": "plughost 0.4.2",
+            "os": "macos",
+            "cpu": "aarch64",
+            "plugin": {
+              "bundle": "target/fixtures/compressor/plughost-test-delay.vst3",
+              "format": "vst3",
+              "class_id": "706C7567686F737444656C6179000106",
+              "name": "plughost test compressor",
+              "plugin_version": "0.0.0",
+              "binary_sha256": "c9dbe97a3e6ca8a52d90d48a3032830c1b72cf2a6b8eeb9482e2750faf362e94"
+            },
+            "parameters": [
+              {
+                "id": 0,
+                "title": "Ratio",
+                "effective_normalized": 1.0,
+                "display": "4:1",
+                "setting": {
+                  "mode": "display",
+                  "request": "Ratio=4:1",
+                  "resolved_normalized": 1.0,
+                  "quantized": false
+                }
+              }
+            ],
+            "sample_format": "float32",
+            "settings": {
+              "sample_rate_hz": 48000,
+              "block_frames": 512,
+              "layout": "stereo",
+              "settle_ms": 1500.0,
+              "measure_ms": 500.0
+            },
+            "probe": {
+              "type": "tone",
+              "frequency_hz": 1000.0,
+              "level_dbfs_peak": -6.0
+            },
+            "settling": {
+              "start": 0,
+              "end": 72000
+            },
+            "measurement": {
+              "start": 72000,
+              "end": 96000
+            },
+            "latency_frames": 0,
+            "channels": [
+              {
+                "channel": "left",
+                "input": {
+                  "peak": 0.5011872053146362,
+                  "rms": 0.3543928891956569,
+                  "silent": false,
+                  "peak_dbfs": -6.0000004906757844,
+                  "rms_dbfs": -9.010300014146107,
+                  "dc_offset": 7.216449660063518E-18
+                },
+                "non_finite_count": 0,
+                "output": {
+                  "peak": 0.17782793939113617,
+                  "rms": 0.12574334640578913,
+                  "silent": false,
+                  "peak_dbfs": -15.000000078774018,
+                  "rms_dbfs": -18.010299719190208,
+                  "dc_offset": 2.1649348980190553E-18
+                },
+                "gain_db": -8.9999997050441
+              },
+              {
+                "channel": "right",
+                "input": {
+                  "peak": 0.5011872053146362,
+                  "rms": 0.3543928891956569,
+                  "silent": false,
+                  "peak_dbfs": -6.0000004906757844,
+                  "rms_dbfs": -9.010300014146107,
+                  "dc_offset": 7.216449660063518E-18
+                },
+                "non_finite_count": 0,
+                "output": {
+                  "peak": 0.17782793939113617,
+                  "rms": 0.12574334640578913,
+                  "silent": false,
+                  "peak_dbfs": -15.000000078774018,
+                  "rms_dbfs": -18.010299719190208,
+                  "dc_offset": 2.1649348980190553E-18
+                },
+                "gain_db": -8.9999997050441
+              }
+            ],
+            "first_non_finite": null,
+            "diagnostics": []
+          }
+        }
+      ],
+      "worst_error": {
+        "frequency_hz": 1000.0,
+        "level_dbfs_peak": -6.0,
+        "channel": "left",
+        "metric": "gain_db",
+        "signed_error": 2.9495589970451874E-7
+      }
+    }
+  ],
+  "artifacts": {
+    "report": "report.json",
+    "settings": "settings.json",
+    "audio": [],
+    "plots": [
+      {
+        "case_index": 1,
+        "svg": "case-1-transfer.svg"
+      }
+    ]
+  }
+}

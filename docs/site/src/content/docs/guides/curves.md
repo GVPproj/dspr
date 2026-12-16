@@ -96,6 +96,8 @@ These commands discard 1500 ms before measuring 500 ms, frames **[72000, 96000)*
 For slow processors, increase `--settle-ms` until the readings stabilize. The
 curve doesn't track changes over time, so it can't measure attack or release.
 
+To turn observations into pass/fail checks, follow the [filter and compressor recipes](/guides/curve-recipes/).
+
 ## Save an SVG
 
 Use a new or empty directory for each run. From the same checkout with the

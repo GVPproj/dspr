@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 642" font-family="system-ui, sans-serif" font-size="14" fill="#19334b">
+<title>Transfer · case 1 · plughost test compressor</title>
+<rect width="100%" height="100%" fill="white"/>
+<text x="28" y="32" font-size="20" font-weight="bold">Transfer · case 1 · plughost test compressor</text>
+<text x="28" y="58">Sine at 1000 Hz · 48000 Hz sample rate · 512 frames/block · 1500 ms settle · 500 ms requested window</text>
+<text x="28" y="81">Ratio: 4:1</text>
+<g transform="translate(0 126)" data-channel="left">
+<text x="28" y="-16" font-weight="bold">left · RMS gain (dB) = output RMS − input RMS (dBFS)</text>
+<path stroke="#d3dee7" d="M92 0H844"/><text x="80" y="5" text-anchor="end">1.00</text>
+<path stroke="#d3dee7" d="M92 43H844"/><text x="80" y="48" text-anchor="end">-1.55</text>
+<path stroke="#d3dee7" d="M92 86H844"/><text x="80" y="91" text-anchor="end">-4.10</text>
+<path stroke="#d3dee7" d="M92 129H844"/><text x="80" y="134" text-anchor="end">-6.65</text>
+<path stroke="#d3dee7" d="M92 172H844"/><text x="80" y="177" text-anchor="end">-9.20</text>
+<path stroke="#e6edf2" d="M92 0V172"/><text x="92" y="195" text-anchor="middle">-24.00</text>
+<path stroke="#e6edf2" d="M342.66666666666663 0V172"/><text x="342.66666666666663" y="195" text-anchor="middle">-18.00</text>
+<path stroke="#e6edf2" d="M593.3333333333333 0V172"/><text x="593.3333333333333" y="195" text-anchor="middle">-12.00</text>
+<path stroke="#e6edf2" d="M844 0V172"/><text x="844" y="195" text-anchor="middle">-6.00</text>
+<path class="segment" stroke="#006994" stroke-width="2.5" d="M92 16.862745098039216L342.66666666666663 16.862745098039216"/>
+<path class="segment" stroke="#006994" stroke-width="2.5" d="M342.66666666666663 16.862745098039216L593.3333333333333 92.74509542632099"/>
+<path class="segment" stroke="#006994" stroke-width="2.5" d="M593.3333333333333 92.74509542632099L844 168.62744600662603"/>
+<g data-point-index="1" data-x="-24" data-gain-db="0" data-status="pass" data-target="0" data-tolerance="0.2"><title>#1 · left · -24 · 0 dB · expected 0 ± 0.2 dB</title>
+<path stroke="#006994" stroke-linecap="round" stroke-width="2.5" d="M92 16.862745098039216h0"/><rect x="85" y="9.862745098039216" width="14" height="14" fill="transparent"/>
+<path stroke="#876000" stroke-width="3" d="M92 13.490196078431374V20.235294117647058"/>
+<path stroke="#876000" stroke-width="2" d="M83 20.235294117647058h18"/>
+<path stroke="#876000" stroke-width="2" d="M83 13.490196078431374h18"/>
+<circle cx="92" cy="16.862745098039216" r="5" fill="#007258"/>
+</g>
+<g data-point-index="2" data-x="-18" data-gain-db="0" data-status="pass" data-target="0" data-tolerance="0.2"><title>#2 · left · -18 · 0 dB · expected 0 ± 0.2 dB</title>
+<path stroke="#006994" stroke-linecap="round" stroke-width="2.5" d="M342.66666666666663 16.862745098039216h0"/><rect x="335.66666666666663" y="9.862745098039216" width="14" height="14" fill="transparent"/>
+<path stroke="#876000" stroke-width="3" d="M342.66666666666663 13.490196078431374V20.235294117647058"/>
+<path stroke="#876000" stroke-width="2" d="M333.66666666666663 20.235294117647058h18"/>
+<path stroke="#876000" stroke-width="2" d="M333.66666666666663 13.490196078431374h18"/>
+<circle cx="342.66666666666663" cy="16.862745098039216" r="5" fill="#007258"/>
+</g>
+<g data-point-index="3" data-x="-12" data-gain-db="-4.499999845049267" data-status="pass" data-target="-4.5" data-tolerance="0.2"><title>#3 · left · -12 · -4.499999845049267 dB · expected -4.5 ± 0.2 dB</title>
+<path stroke="#006994" stroke-linecap="round" stroke-width="2.5" d="M593.3333333333333 92.74509542632099h0"/><rect x="586.3333333333333" y="85.74509542632099" width="14" height="14" fill="transparent"/>
+<path stroke="#876000" stroke-width="3" d="M593.3333333333333 89.37254901960785V96.11764705882354"/>
+<path stroke="#876000" stroke-width="2" d="M584.3333333333333 96.11764705882354h18"/>
+<path stroke="#876000" stroke-width="2" d="M584.3333333333333 89.37254901960785h18"/>
+<circle cx="593.3333333333333" cy="92.74509542632099" r="5" fill="#007258"/>
+</g>
+<g data-point-index="4" data-x="-6" data-gain-db="-8.9999997050441" data-status="pass" data-target="-9" data-tolerance="0.2"><title>#4 · left · -6 · -8.9999997050441 dB · expected -9 ± 0.2 dB</title>
+<path stroke="#006994" stroke-linecap="round" stroke-width="2.5" d="M844 168.62744600662603h0"/><rect x="837" y="161.62744600662603" width="14" height="14" fill="transparent"/>
+<path stroke="#876000" stroke-width="3" d="M844 165.25490196078434V172"/>
+<path stroke="#876000" stroke-width="2" d="M835 172h18"/>
+<path stroke="#876000" stroke-width="2" d="M835 165.25490196078434h18"/>
+<circle cx="844" cy="168.62744600662603" r="5" fill="#007258"/>
+</g>
+</g>
+<g transform="translate(0 368)" data-channel="right">
+<text x="28" y="-16" font-weight="bold">right · RMS gain (dB) = output RMS − input RMS (dBFS)</text>
+<path stroke="#d3dee7" d="M92 0H844"/><text x="80" y="5" text-anchor="end">1.00</text>
+<path stroke="#d3dee7" d="M92 43H844"/><text x="80" y="48" text-anchor="end">-1.55</text>
+<path stroke="#d3dee7" d="M92 86H844"/><text x="80" y="91" text-anchor="end">-4.10</text>
+<path stroke="#d3dee7" d="M92 129H844"/><text x="80" y="134" text-anchor="end">-6.65</text>
+<path stroke="#d3dee7" d="M92 172H844"/><text x="80" y="177" text-anchor="end">-9.20</text>
+<path stroke="#e6edf2" d="M92 0V172"/><text x="92" y="195" text-anchor="middle">-24.00</text>
+<path stroke="#e6edf2" d="M342.66666666666663 0V172"/><text x="342.66666666666663" y="195" text-anchor="middle">-18.00</text>
+<path stroke="#e6edf2" d="M593.3333333333333 0V172"/><text x="593.3333333333333" y="195" text-anchor="middle">-12.00</text>
+<path stroke="#e6edf2" d="M844 0V172"/><text x="844" y="195" text-anchor="middle">-6.00</text>
+<path class="segment" stroke="#006994" stroke-width="2.5" d="M92 16.862745098039216L342.66666666666663 16.862745098039216"/>
+<path class="segment" stroke="#006994" stroke-width="2.5" d="M342.66666666666663 16.862745098039216L593.3333333333333 92.74509542632099"/>
+<path class="segment" stroke="#006994" stroke-width="2.5" d="M593.3333333333333 92.74509542632099L844 168.62744600662603"/>
+<g data-point-index="1" data-x="-24" data-gain-db="0" data-status="pass" data-target="0" data-tolerance="0.2"><title>#1 · right · -24 · 0 dB · expected 0 ± 0.2 dB</title>
+<path stroke="#006994" stroke-linecap="round" stroke-width="2.5" d="M92 16.862745098039216h0"/><rect x="85" y="9.862745098039216" width="14" height="14" fill="transparent"/>
+<path stroke="#876000" stroke-width="3" d="M92 13.490196078431374V20.235294117647058"/>
+<path stroke="#876000" stroke-width="2" d="M83 20.235294117647058h18"/>
+<path stroke="#876000" stroke-width="2" d="M83 13.490196078431374h18"/>
+<circle cx="92" cy="16.862745098039216" r="5" fill="#007258"/>
+</g>
+<g data-point-index="2" data-x="-18" data-gain-db="0" data-status="pass" data-target="0" data-tolerance="0.2"><title>#2 · right · -18 · 0 dB · expected 0 ± 0.2 dB</title>
+<path stroke="#006994" stroke-linecap="round" stroke-width="2.5" d="M342.66666666666663 16.862745098039216h0"/><rect x="335.66666666666663" y="9.862745098039216" width="14" height="14" fill="transparent"/>
+<path stroke="#876000" stroke-width="3" d="M342.66666666666663 13.490196078431374V20.235294117647058"/>
+<path stroke="#876000" stroke-width="2" d="M333.66666666666663 20.235294117647058h18"/>
+<path stroke="#876000" stroke-width="2" d="M333.66666666666663 13.490196078431374h18"/>
+<circle cx="342.66666666666663" cy="16.862745098039216" r="5" fill="#007258"/>
+</g>
+<g data-point-index="3" data-x="-12" data-gain-db="-4.499999845049267" data-status="pass" data-target="-4.5" data-tolerance="0.2"><title>#3 · right · -12 · -4.499999845049267 dB · expected -4.5 ± 0.2 dB</title>
+<path stroke="#006994" stroke-linecap="round" stroke-width="2.5" d="M593.3333333333333 92.74509542632099h0"/><rect x="586.3333333333333" y="85.74509542632099" width="14" height="14" fill="transparent"/>
+<path stroke="#876000" stroke-width="3" d="M593.3333333333333 89.37254901960785V96.11764705882354"/>
+<path stroke="#876000" stroke-width="2" d="M584.3333333333333 96.11764705882354h18"/>
+<path stroke="#876000" stroke-width="2" d="M584.3333333333333 89.37254901960785h18"/>
+<circle cx="593.3333333333333" cy="92.74509542632099" r="5" fill="#007258"/>
+</g>
+<g data-point-index="4" data-x="-6" data-gain-db="-8.9999997050441" data-status="pass" data-target="-9" data-tolerance="0.2"><title>#4 · right · -6 · -8.9999997050441 dB · expected -9 ± 0.2 dB</title>
+<path stroke="#006994" stroke-linecap="round" stroke-width="2.5" d="M844 168.62744600662603h0"/><rect x="837" y="161.62744600662603" width="14" height="14" fill="transparent"/>
+<path stroke="#876000" stroke-width="3" d="M844 165.25490196078434V172"/>
+<path stroke="#876000" stroke-width="2" d="M835 172h18"/>
+<path stroke="#876000" stroke-width="2" d="M835 165.25490196078434h18"/>
+<circle cx="844" cy="168.62744600662603" r="5" fill="#007258"/>
+</g>
+</g>
+<text x="468" y="596" text-anchor="middle">Sine input peak (dBFS)</text>
+<text x="28" y="626">Blue: measured · gaps: unavailable · <tspan fill="#876000">bar: allowed</tspan> · <tspan fill="#007258">green: pass</tspan> · <tspan fill="#b42318">red #: failed point in report.json</tspan></text></svg>

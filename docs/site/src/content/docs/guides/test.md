@@ -123,27 +123,10 @@ against the [known filter and compressor](/guides/curves/):
 "$dspr" test examples/transfer.yaml --json
 ```
 
-Both pass. The filter case measures three tones at −24 dBFS peak, but only
-checks two. At 100 Hz its **fundamental gain** is about −0.009 dB. At 10 kHz
-it is −12.739 dB, below the −12.6 dB maximum.
-
-```yaml
-- id: lowpass-landmarks
-  probe: response
-  frequencies_hz: [100, 1000, 10000]
-  level_dbfs_peak: -24
-  expect_points:
-    - frequency_hz: 100
-      gain_db: { target: 0, tolerance: 0.1 }
-    - frequency_hz: 10000
-      gain_db: { max: -12.6 }
-```
-
-For `transfer`, fix `frequency_hz` and list `levels_dbfs_peak`. Each rule
-selects one `level_dbfs_peak` and checks **RMS gain**. For example, the 4:1
-compressor should give −4.5 ± 0.2 dB at −12 dBFS peak after 1500 ms of settling.
-Change `4:1` to `2:1` in the transfer suite: only −12 and −6 dBFS peak fail,
-with errors of **+1.5 and +3 dB** respectively (exit 1).
+For `response`, select a `frequency_hz` and check **fundamental gain**.
+For `transfer`, select a `level_dbfs_peak` and check **RMS gain**. See the
+[filter and compressor recipes](/guides/curve-recipes/) for the YAML,
+plotted measurements and an intentional regression for each suite.
 
 Use 1–256 distinct grid values and at least one `gain_db` rule. Select each
 point at most once, using the exact listed value. There's no interpolation or

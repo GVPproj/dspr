@@ -1,0 +1,201 @@
+{
+  "version": 1,
+  "points": [
+    {
+      "case_index": 1,
+      "point_index": 1,
+      "plugin": {
+        "bundle": "target/fixtures/compressor/plughost-test-delay.vst3",
+        "format": "vst3",
+        "class_id": "706C7567686F737444656C6179000106",
+        "name": "plughost test compressor",
+        "plugin_version": "0.0.0",
+        "binary_sha256": "c9dbe97a3e6ca8a52d90d48a3032830c1b72cf2a6b8eeb9482e2750faf362e94"
+      },
+      "parameters": [
+        {
+          "id": 0,
+          "title": "Ratio",
+          "effective_normalized": 1.0,
+          "display": "4:1",
+          "setting": {
+            "mode": "display",
+            "request": "Ratio=4:1",
+            "resolved_normalized": 1.0,
+            "quantized": false
+          }
+        }
+      ],
+      "sample_format": "float32",
+      "settings": {
+        "sample_rate_hz": 48000,
+        "block_frames": 512,
+        "layout": "stereo",
+        "settle_ms": 1500.0,
+        "measure_ms": 500.0
+      },
+      "probe": {
+        "type": "tone",
+        "frequency_hz": 1000.0,
+        "level_dbfs_peak": -24.0
+      },
+      "settling": {
+        "start": 0,
+        "end": 72000
+      },
+      "measurement": {
+        "start": 72000,
+        "end": 96000
+      },
+      "latency_frames": 0,
+      "rendered": true
+    },
+    {
+      "case_index": 1,
+      "point_index": 2,
+      "plugin": {
+        "bundle": "target/fixtures/compressor/plughost-test-delay.vst3",
+        "format": "vst3",
+        "class_id": "706C7567686F737444656C6179000106",
+        "name": "plughost test compressor",
+        "plugin_version": "0.0.0",
+        "binary_sha256": "c9dbe97a3e6ca8a52d90d48a3032830c1b72cf2a6b8eeb9482e2750faf362e94"
+      },
+      "parameters": [
+        {
+          "id": 0,
+          "title": "Ratio",
+          "effective_normalized": 1.0,
+          "display": "4:1",
+          "setting": {
+            "mode": "display",
+            "request": "Ratio=4:1",
+            "resolved_normalized": 1.0,
+            "quantized": false
+          }
+        }
+      ],
+      "sample_format": "float32",
+      "settings": {
+        "sample_rate_hz": 48000,
+        "block_frames": 512,
+        "layout": "stereo",
+        "settle_ms": 1500.0,
+        "measure_ms": 500.0
+      },
+      "probe": {
+        "type": "tone",
+        "frequency_hz": 1000.0,
+        "level_dbfs_peak": -18.0
+      },
+      "settling": {
+        "start": 0,
+        "end": 72000
+      },
+      "measurement": {
+        "start": 72000,
+        "end": 96000
+      },
+      "latency_frames": 0,
+      "rendered": true
+    },
+    {
+      "case_index": 1,
+      "point_index": 3,
+      "plugin": {
+        "bundle": "target/fixtures/compressor/plughost-test-delay.vst3",
+        "format": "vst3",
+        "class_id": "706C7567686F737444656C6179000106",
+        "name": "plughost test compressor",
+        "plugin_version": "0.0.0",
+        "binary_sha256": "c9dbe97a3e6ca8a52d90d48a3032830c1b72cf2a6b8eeb9482e2750faf362e94"
+      },
+      "parameters": [
+        {
+          "id": 0,
+          "title": "Ratio",
+          "effective_normalized": 1.0,
+          "display": "4:1",
+          "setting": {
+            "mode": "display",
+            "request": "Ratio=4:1",
+            "resolved_normalized": 1.0,
+            "quantized": false
+          }
+        }
+      ],
+      "sample_format": "float32",
+      "settings": {
+        "sample_rate_hz": 48000,
+        "block_frames": 512,
+        "layout": "stereo",
+        "settle_ms": 1500.0,
+        "measure_ms": 500.0
+      },
+      "probe": {
+        "type": "tone",
+        "frequency_hz": 1000.0,
+        "level_dbfs_peak": -12.0
+      },
+      "settling": {
+        "start": 0,
+        "end": 72000
+      },
+      "measurement": {
+        "start": 72000,
+        "end": 96000
+      },
+      "latency_frames": 0,
+      "rendered": true
+    },
+    {
+      "case_index": 1,
+      "point_index": 4,
+      "plugin": {
+        "bundle": "target/fixtures/compressor/plughost-test-delay.vst3",
+        "format": "vst3",
+        "class_id": "706C7567686F737444656C6179000106",
+        "name": "plughost test compressor",
+        "plugin_version": "0.0.0",
+        "binary_sha256": "c9dbe97a3e6ca8a52d90d48a3032830c1b72cf2a6b8eeb9482e2750faf362e94"
+      },
+      "parameters": [
+        {
+          "id": 0,
+          "title": "Ratio",
+          "effective_normalized": 1.0,
+          "display": "4:1",
+          "setting": {
+            "mode": "display",
+            "request": "Ratio=4:1",
+            "resolved_normalized": 1.0,
+            "quantized": false
+          }
+        }
+      ],
+      "sample_format": "float32",
+      "settings": {
+        "sample_rate_hz": 48000,
+        "block_frames": 512,
+        "layout": "stereo",
+        "settle_ms": 1500.0,
+        "measure_ms": 500.0
+      },
+      "probe": {
+        "type": "tone",
+        "frequency_hz": 1000.0,
+        "level_dbfs_peak": -6.0
+      },
+      "settling": {
+        "start": 0,
+        "end": 72000
+      },
+      "measurement": {
+        "start": 72000,
+        "end": 96000
+      },
+      "latency_frames": 0,
+      "rendered": true
+    }
+  ]
+}
