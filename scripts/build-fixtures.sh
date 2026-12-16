@@ -95,6 +95,7 @@ done
 export DSPR_AU=default
 build au
 bundle au .
-export DSPR_AU=half
-build au
-bundle au half
+for DSPR_AU in half late parameterless no-layout read-failure; do
+    build au
+    bundle au "$DSPR_AU"
+done

@@ -332,9 +332,65 @@
 -    ComWrapper::new(Factory)
 +    ComWrapper::new(Factory { classes: classes() })
          .to_com_ptr::<IPluginFactory>()
+--- a/test-plugins/au/src/properties.rs
++++ b/test-plugins/au/src/properties.rs
+@@ -56,3 +56,8 @@
+ const USER_PRESET: i32 = -1;
+-
++
++fn has_parameters(state: &State) -> bool {
++    env!("DSPR_AU") != "parameterless"
++        && (env!("DSPR_AU") != "late" || state.initialized)
++}
++
+ /// The size of a property, or `None` when the unit of `variant` does not have it there. The MIDI
+@@ -117,6 +122,9 @@
+     // SAFETY: the component manager passes the instance `new` made.
+-    let variant = unsafe { state(this) }.variant;
+-    let Some(bytes) = property_size(variant, id, scope, element) else {
++    let state = unsafe { state(this) };
++    let Some(mut bytes) = property_size(state.variant, id, scope, element) else {
+         return kAudioUnitErr_InvalidProperty;
+     };
++    if id == PARAMETER_LIST && !has_parameters(&state) {
++        bytes = 0;
++    }
+     // SAFETY: the caller passes null or valid outputs, and the instance `new` made.
+@@ -127,3 +135,3 @@
+         if let Some(can_write) = can_write.as_mut() {
+-            *can_write = u8::from(writable(id, state(this).initialized));
++            *can_write = u8::from(writable(id, state.initialized));
+         }
+@@ -211,3 +219,5 @@
+             STREAM_FORMAT => put(data, size, format(&state, scope)),
+-            PARAMETER_LIST if scope == kAudioUnitScope_Global => put(data, size, [GAIN, LATENCY]),
++            PARAMETER_LIST if scope == kAudioUnitScope_Global && has_parameters(&state) => {
++                put(data, size, [GAIN, LATENCY])
++            }
+             PARAMETER_LIST => {
+@@ -271,2 +281,5 @@
++    if env!("DSPR_AU") == "no-layout" && new.mSampleRate == 48_000.0 {
++        return kAudioUnitErr_FormatNotSupported;
++    }
+     if new != stereo(new.mSampleRate) || new.mSampleRate <= 0.0 {
+         return kAudioUnitErr_FormatNotSupported;
 --- a/test-plugins/au/src/unit.rs
 +++ b/test-plugins/au/src/unit.rs
-@@ -825,1 +825,2 @@
+@@ -352,2 +352,5 @@
+     state.initialized = true;
++    if env!("DSPR_AU") == "late" {
++        notify(state, &[objc2_audio_toolbox::kAudioUnitProperty_ParameterList]);
++    }
+     0
+@@ -393,2 +396,5 @@
+     let state = unsafe { state(this) };
++    if env!("DSPR_AU") == "read-failure" && state.initialized {
++        std::process::abort();
++    }
+     let current = match id {
+@@ -824,3 +830,4 @@
+             } else {
 -                gain_at(index, gain) * delay[(position + ring - latency) % ring]
 +                let trim = if env!("DSPR_AU") == "half" { 0.5 } else { 1.0 };
 +                trim * gain_at(index, gain) * delay[(position + ring - latency) % ring]
+             };

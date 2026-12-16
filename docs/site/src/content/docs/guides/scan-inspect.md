@@ -61,11 +61,14 @@ one format and class, not to a control name across different builds.
   `main_input_layout` and `main_output_layout`, and `parameters`. Both fixtures
   report stereo in and out. The VST3 class reports version `0.0.0`, which
   differs from the static bundle version.
-- `layout_probes` tests offline preparation in fresh instances, separate from
-  that snapshot. Both fixtures report `mono: unsupported` and `stereo: supported`
-  for matching input and output at 48,000 Hz with a 512-frame maximum block.
-  No audio is rendered. These results apply only to the tested settings;
-  other channel combinations and rates are untested.
+- `layout_probes` tests offline preparation in a fresh instance per layout.
+  Both fixtures report `mono: unsupported` and `stereo: supported` for matching
+  input and output at 48,000 Hz with a 512-frame maximum block.
+- dspr reads the main buses and VST3 controls before preparation. Some Audio
+  Units publish controls only after initialization, so dspr reads AU controls
+  after successful stereo preparation, or mono if stereo is unsupported. It
+  doesn’t render audio or edit controls. Other settings may expose different
+  controls.
 - The VST3 Gain (ID 0) has `normalized` and `default_normalized` values of 1
   but displays `100.000 units`. That’s **not** 100 dB. The AU Gain starts at
   0.5 normalized and reports no default. `null` means unknown, not zero.
@@ -74,6 +77,27 @@ one format and class, not to a control name across different builds.
   value; `parse_display` tests parsing that text without applying it. A refused
   conversion is `unsupported`; no value or text to probe means `unknown`.
   A successful parse does not prove that an edit will take effect.
+
+### Verify a control that appears after preparation
+
+The `late` AU fixture publishes Gain and Latency only when initialized.
+Use the class ID and Gain ID from inspection on that same build:
+
+```sh
+au=target/fixtures/late/plughost-test-au.component
+target/debug/dspr inspect "$au" --json
+target/debug/dspr measure "$au" tone --class-id 6175667870746175506C6768 \
+  --set-normalized id:0=0.25 --json
+```
+
+Gain (ID 0) starts at 0.5 normalized. The tone report shows
+`effective_normalized: 0.25` and about −6.02 dB gain on each channel.
+The fixture maps normalized positions to linear gain from 0 to 2, so
+0.25 means half amplitude, not quarter amplitude.
+
+A successful `parameters: []` means the snapshot exposed no controls.
+If neither layout works, the AU is unsupported, not parameterless. A
+helper failure also stops inspection rather than returning an empty list.
 
 ## Select an effect
 

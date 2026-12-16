@@ -9,7 +9,7 @@ sidebar:
 ```text wrap
 List effects, main bus layouts and host parameters for one bundle.
 
-Loads plugin code in a helper, not a sandbox. Only inspect trusted builds. Reports current buses and tests mono and stereo preparation separately. Unsupported classes are listed alongside usable effects. No prior scan is required.
+Loads plugin code in a helper, not a sandbox. Only inspect trusted builds. Reports current buses and tests mono and stereo preparation separately. Reads Audio Unit controls after stereo preparation (mono if stereo is unsupported), without rendering audio or editing controls. Unsupported classes are listed alongside usable effects. No prior scan is required.
 
 Usage: dspr inspect [OPTIONS] <PLUGIN>
 

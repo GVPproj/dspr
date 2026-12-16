@@ -81,7 +81,10 @@
             "stereo": { "$ref": "#/definitions/support" }
           }
         },
-        "parameters": { "type": "array", "items": { "$ref": "#/definitions/parameter" } }
+        "parameters": {
+          "description": "VST3 controls before preparation, or Audio Unit controls after successful stereo preparation (mono if stereo is unsupported) at the layout_probes settings. An empty array is a successful snapshot with no controls.",
+          "type": "array", "items": { "$ref": "#/definitions/parameter" }
+        }
       }
     },
     "parameter": {

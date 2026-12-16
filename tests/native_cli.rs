@@ -222,6 +222,26 @@ fn inspect_reports_native_values_without_guessing_units_or_support() {
 }
 
 #[test]
+#[ignore = "requires native fixtures"]
+fn inspect_distinguishes_parameterless_au_from_discovery_failure() {
+    let inspect = |variant: &str, exit| {
+        let bundle = format!("target/fixtures/{variant}/plughost-test-au.component");
+        report(Command::new(DSPR).args(["inspect", &bundle]), exit)
+    };
+    let empty = inspect("parameterless", 0);
+    assert_eq!(empty["effects"][0]["layout_probes"]["stereo"], "supported");
+    assert_eq!(empty["effects"][0]["parameters"], json!([]));
+
+    let refused = inspect("no-layout", 2);
+    assert_eq!(refused["error"]["kind"], "unsupported_effect");
+    assert!(refused.get("effects").is_none());
+
+    let failure = inspect("read-failure", 3);
+    assert_eq!(failure["error"]["kind"], "helper_crashed");
+    assert!(failure.get("effects").is_none());
+}
+
+#[test]
 #[ignore = "requires native fixtures and host_smoke"]
 fn choose_each_effect_by_id_and_read_bounded_discrete_labels() {
     let doc = report(Command::new(DSPR).args(["inspect", MULTI]), 0);

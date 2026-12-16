@@ -134,6 +134,56 @@ fn tone_handles_partial_blocks_and_extends_low_frequencies() {
 
 #[test]
 #[ignore = "requires native fixtures"]
+fn inspect_discovers_initialized_au_controls_for_the_same_render() {
+    let bundle = "target/fixtures/late/plughost-test-au.component";
+    let catalog = report(Command::new(DSPR).args(["inspect", bundle]), 0);
+    let effect = &catalog["effects"][0];
+    let class = effect["class_id"].as_str().unwrap();
+    assert_eq!(effect["layout_probes"]["stereo"], "supported");
+    assert_eq!(effect["layout_probes"]["mono"], "unsupported");
+    let parameters = effect["parameters"].as_array().unwrap();
+    assert_eq!(parameters.len(), 2);
+    let gain = &parameters[0];
+    assert_eq!(gain["id"], 0);
+    assert_eq!(gain["title"], "Gain");
+    assert_eq!(gain["units"], "Gain");
+    assert_eq!(gain["editable"], true);
+    assert_eq!(gain["normalized"], 0.5);
+    assert_eq!(parameters[1]["id"], 1);
+    assert_eq!(parameters[1]["title"], "Latency");
+
+    let human = run(
+        Command::new(DSPR).args(["inspect", bundle, "--class-id", class]),
+        0,
+    );
+    for fragment in [
+        "#0 Gain:",
+        "normalized 0.5",
+        "units Gain",
+        "editable=true",
+        "#1 Latency:",
+    ] {
+        assert!(human.contains(fragment), "{human}");
+    }
+
+    let request = format!("id:{}=0.25", gain["id"]);
+    let tone = json_report(
+        measure(bundle, "tone").args(["--class-id", class, "--set-normalized", &request]),
+        0,
+    );
+    assert_eq!(tone["plugin"]["bundle"], catalog["bundle"]);
+    assert_eq!(tone["plugin"]["class_id"], class);
+    let edited = &tone["parameters"][0];
+    assert_eq!(edited["id"], gain["id"]);
+    assert_eq!(edited["setting"]["request"], request);
+    assert_eq!(edited["effective_normalized"], 0.25);
+    for channel in tone["channels"].as_array().unwrap() {
+        close(&channel["gain_db"], -6.0206);
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
 fn verified_parameter_requests_change_the_measured_audio() {
     for (bundle, flag, request, expected) in [
         (VST, "--set", "Gain=25 units", 0.5),

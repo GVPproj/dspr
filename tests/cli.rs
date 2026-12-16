@@ -33,7 +33,13 @@ fn help_is_available_without_a_host() {
         assert!(scan.contains(fragment), "{scan}");
     }
     let inspect = run(&["inspect", "--help"], 0);
-    for fragment in ["<PLUGIN>", "--class-id", "--json", "helper"] {
+    for fragment in [
+        "<PLUGIN>",
+        "--class-id",
+        "--json",
+        "helper",
+        "Audio Unit controls",
+    ] {
         assert!(inspect.contains(fragment), "{inspect}");
     }
 }

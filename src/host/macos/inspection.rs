@@ -3,8 +3,8 @@ use crate::host::{
     BLOCK_FRAMES, Choice, Diagnostic, Effect, LayoutProbes, Parameter, SAMPLE_RATE_HZ, Support,
 };
 use plughost::{
-    AudioBusRole, AudioDirection, Chain, FailureKind, Layout, ParameterInfo, PluginRef,
-    SpawnOptions,
+    AudioBusRole, AudioDirection, Chain, FailureKind, Layout, ParameterInfo, PluginFormat,
+    PluginRef, SpawnOptions,
 };
 use std::path::Path;
 
@@ -15,7 +15,7 @@ pub(super) fn effect(
     options: &SpawnOptions,
     plugin: &PluginRef,
 ) -> Result<Effect, Diagnostic> {
-    let (class, main_input_layout, main_output_layout, parameters) =
+    let (class, main_input_layout, main_output_layout, mut parameters) =
         with_instance(helper, options, plugin, |chain| {
             let buses = chain.audio_buses(0)?;
             let layout = |direction| {
@@ -32,10 +32,12 @@ pub(super) fn effect(
             };
             let main_input_layout = layout(AudioDirection::Input)?;
             let main_output_layout = layout(AudioDirection::Output)?;
-            let mut parameters = Vec::new();
-            for (info, value) in chain.parameters(0)? {
-                parameters.push(parameter(chain, info, value)?);
-            }
+            // Some Audio Units publish their parameter tree only on allocation.
+            let parameters = if plugin.id().format() == PluginFormat::AudioUnit {
+                None
+            } else {
+                Some(snapshot(chain)?)
+            };
             Ok((
                 chain.plugins()[0].clone(),
                 main_input_layout,
@@ -44,9 +46,9 @@ pub(super) fn effect(
             ))
         })?;
 
-    // A rejected preparation can partially configure an instance. Neither the
-    // snapshot nor the next probe should observe those changes.
-    let probe = |layout| {
+    // Never reuse a partially configured instance after a rejected preparation.
+    // Prefer the default render layout. Some(empty) is a successful snapshot.
+    let mut probe = |layout| {
         with_instance(helper, options, plugin, |chain| {
             let config = chain.main_bus_config(
                 f64::from(SAMPLE_RATE_HZ),
@@ -55,7 +57,12 @@ pub(super) fn effect(
                 &[layout],
             )?;
             match chain.prepare_audio(&config) {
-                Ok(_) => Ok(Support::Supported),
+                Ok(_) => {
+                    if parameters.is_none() {
+                        parameters = Some(snapshot(chain)?);
+                    }
+                    Ok(Support::Supported)
+                }
                 Err(e)
                     if matches!(
                         e.kind(),
@@ -69,6 +76,8 @@ pub(super) fn effect(
             }
         })
     };
+    let stereo = probe(Layout::Stereo)?;
+    let mono = probe(Layout::Mono)?;
     Ok(Effect {
         class_id: class.id.class_id().as_str().to_owned(),
         name: class.name,
@@ -79,11 +88,24 @@ pub(super) fn effect(
         layout_probes: LayoutProbes {
             sample_rate_hz: SAMPLE_RATE_HZ,
             block_frames: BLOCK_FRAMES,
-            mono: probe(Layout::Mono)?,
-            stereo: probe(Layout::Stereo)?,
+            mono,
+            stereo,
         },
-        parameters,
+        parameters: parameters.ok_or_else(|| {
+            Diagnostic::invalid(
+                "unsupported_effect",
+                "cannot inspect Audio Unit parameters: neither stereo nor mono preparation succeeded",
+            )
+        })?,
     })
+}
+
+fn snapshot(chain: &mut Chain) -> Result<Vec<Parameter>, Diagnostic> {
+    chain
+        .parameters(0)?
+        .into_iter()
+        .map(|(info, value)| parameter(chain, info, value))
+        .collect()
 }
 
 fn nonempty(value: String) -> Option<String> {

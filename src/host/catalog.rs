@@ -74,6 +74,8 @@ pub struct Effect {
     pub main_input_layout: Option<&'static str>,
     pub main_output_layout: Option<&'static str>,
     pub layout_probes: LayoutProbes,
+    /// VST3 controls before preparation; AU controls after successful stereo
+    /// preparation, or mono if stereo is unsupported. No edits or rendering.
     pub parameters: Vec<Parameter>,
 }
 

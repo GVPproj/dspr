@@ -24,6 +24,9 @@ shows, not that you reproduced it.
   `effects` and `unsupported_classes`. Match the requested effect, check its
   `layout_probes` and pass its `class_id` on every measurement. If the build
   or class is ambiguous, list the choices and ask.
+- Audio Unit controls reflect the prepared stereo probe, or mono if stereo
+  is unsupported. Don't assume the same controls at other settings or treat
+  a failed inspection as an empty parameter list.
 
 ## Design one tone check
 
