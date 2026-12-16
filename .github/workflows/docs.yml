@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Publish verified documentation to GitHub Pages (main only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,3 +32,22 @@ jobs:
           cache-dependency-path: docs/site/package-lock.json
       - run: npm ci
       - run: npm run check
+      - uses: actions/upload-pages-artifact@v5
+        if: inputs.deploy && github.ref == 'refs/heads/main'
+        with:
+          path: docs/site/dist
+
+  deploy:
+    if: inputs.deploy && github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency: github-pages
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

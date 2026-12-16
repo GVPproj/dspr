@@ -1,4 +1,4 @@
-//! Opt-in check of a staged release, not Cargo's test binary. See the dspr-release skill.
+//! Exercise the extracted release, not Cargo’s test binary.
 #[path = "support/contract.rs"]
 mod contract;
 #[path = "support/plot.rs"]
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[test]
-#[ignore = "requires the isolated macOS install and fixtures staged by dspr-release"]
+#[ignore = "requires the isolated macOS install and fixtures staged by cargo xtask verify-release"]
 fn installed_cli_and_embedded_helper() {
     let work = PathBuf::from(std::env::var_os("DSPR_REHEARSAL").expect("missing rehearsal root"))
         .canonicalize()
@@ -39,6 +39,9 @@ fn installed_cli_and_embedded_helper() {
         invoke(&["--version"], 0).trim(),
         concat!("dspr ", env!("CARGO_PKG_VERSION"))
     );
+    assert!(invoke(&["--help"], 0).contains("measure"));
+    let tone = invoke(&["help", "measure", "tone"], 0);
+    check_offline_interface(&work, &tone);
     let catalog = contract::validator(include_str!("../docs/site/public/catalog-v1.schema.json"));
     let measure = contract::validator(include_str!("../docs/site/public/measure-v1.schema.json"));
     let suite = contract::validator(include_str!("../docs/site/public/test-v1.schema.json"));
@@ -94,7 +97,13 @@ fn installed_cli_and_embedded_helper() {
             let doc = report(&["measure", &plugin, probe, "--json"], 0, &measure);
             check_probe(&doc, &bundle, probe);
         }
-        test("regression", &plugin, format, 0);
+        let good = test("regression", &plugin, format, 0);
+        for i in 0..2 {
+            let gain = good["results"][0]["assertions"][i]["actual"]
+                .as_f64()
+                .unwrap();
+            assert!((gain + 6.0).abs() <= 0.01);
+        }
         let dir = format!("changed-{format}");
         let changed = test("regression", &format!("../changed/{name}"), &dir, 1);
         check_failure(&changed, &run.join(dir));
@@ -108,6 +117,56 @@ fn installed_cli_and_embedded_helper() {
             &fs::read_to_string(run.join(name).join(svg)).unwrap(),
         );
     }
+}
+
+fn check_offline_interface(work: &Path, tone: &str) {
+    let prefix = work.join("install");
+    let command = |program: &str, args: &[&str]| {
+        let output = Command::new(program)
+            .args(args)
+            .env_clear()
+            .env("HOME", work)
+            .env("TERM", "xterm")
+            .env(
+                "PATH",
+                format!("{}/bin:/usr/bin:/bin:/usr/sbin:/sbin", prefix.display()),
+            )
+            .current_dir(&prefix)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let man = command(
+        "bash",
+        &[
+            "-o",
+            "pipefail",
+            "-c",
+            r#"
+        test "$(command -v dspr)" = "$PWD/bin/dspr" || exit 1
+        if command -v node; then exit 1; fi
+        MANPAGER=cat man -M "$PWD/share/man" 1 dspr-measure-tone | col -b
+    "#,
+        ],
+    );
+    let web = include_str!("../docs/site/src/content/docs/reference/dspr-measure-tone.md");
+    for text in [tone, &man, web] {
+        assert!(
+            text.contains("dspr measure <PLUGIN> tone [OPTIONS]"),
+            "{text}"
+        );
+        let (_, option) = text.split_once("--frequency-hz").expect("frequency option");
+        assert!(
+            option
+                .split("--")
+                .next()
+                .unwrap()
+                .contains("[default: 1000]"),
+            "{text}"
+        );
+    }
+    command("expect", &["-c", include_str!("support/completion.exp")]);
 }
 
 fn check_probe(doc: &Value, bundle: &Value, probe: &str) {

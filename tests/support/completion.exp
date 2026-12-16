@@ -1,0 +1,32 @@
+# Send actual Tab keystrokes without executing the completed plugin command.
+set timeout 8
+proc check {needle} {
+    expect {
+        -exact "$needle" { return }
+        timeout { puts stderr "Missing: $needle"; exit 1 }
+        eof { exit 1 }
+    }
+}
+foreach shell {bash zsh} {
+    if {$shell eq "bash"} {
+        spawn bash --noprofile --norc -i
+        send -- {source share/bash-completion/completions/dspr && complete -p dspr}
+    } else {
+        spawn zsh -f
+        send -- {fpath=("$PWD/share/zsh/site-functions" $fpath); autoload -Uz compinit; compinit -D; print -r -- "${_comps[dspr]}"}
+    }
+    send -- "\r"
+    check "_dspr"
+    send -- "PS1='READY''> '\r"
+    check "READY> "
+    send -- "dspr mea\t"
+    check "sure"
+    send -- "\003"
+    check "READY> "
+    send -- "dspr measure ./Filter.vst3 tone --freq\t"
+    check "uency-hz"
+    send -- "\003"
+    check "READY> "
+    send -- "exit 0\r"
+    expect eof
+}

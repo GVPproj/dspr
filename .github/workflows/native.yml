@@ -17,6 +17,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      - run: cargo xtask lint
+      - run: cargo clippy --locked -p xtask --all-targets -- -D warnings
+      - run: cargo test --locked -p xtask
       - run: cargo clippy --locked --features hosting --all-targets -- -D warnings
       - run: cargo test --locked --features hosting
       - run: scripts/build-fixtures.sh

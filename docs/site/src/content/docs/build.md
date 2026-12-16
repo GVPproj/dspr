@@ -26,6 +26,26 @@ Windows and Linux verification and native plugin hosting are on hold. The
 portable Rust tests don't load plugins, so passing them doesn't establish
 hosting support on either platform.
 
+## Contributor tools
+
+Run these from the repository root. The Rust `xtask` package is separate from
+the installed CLI.
+
+- `cargo xtask lint` checks tracked and non-ignored untracked files.
+- `cargo xtask notices` writes the locked Apple Silicon hosting build's
+  third-party notices to standard output.
+- On Apple Silicon macOS, `cargo xtask package` creates a local archive and
+  `SHA256SUMS` in `target/dist-<version>/`. Use `cargo xtask package <directory>`
+  for a different destination. The directory must not exist. The build needs
+  the Rust standard library copyright file and Xcode Command Line Tools.
+  It does not publish or notarize anything.
+- `cargo xtask verify-release` builds a temporary archive, checks the extracted
+  CLI with VST3 and AU fixtures, and runs the Rust and site checks. It needs
+  Node.js 24 and Expect in addition to the packaging tools. To test an existing
+  **trusted local** archive and its `SHA256SUMS`, pass `--dist <directory>`.
+  The task runs the extracted binary. It leaves the original package untouched
+  and removes its temporary install.
+
 ## Refresh the CLI reference
 
 Edit command help in the Rust clap definitions, not in the generated
@@ -97,10 +117,20 @@ npm run check
 npm run preview
 ```
 
-Open the URL printed by the preview server to start at the introduction.
+Open `/dspr/` on the preview server, the same path used on GitHub Pages.
 `npm ci` installs the locked dependencies. `npm run check` builds the site,
-checks internal links, and runs the Rust example to compare its readings with
-the guide. CI runs the same check.
+checks links, Pages asset paths and the sitemap, then compares the Rust example with
+the guide. The documentation workflow runs the same check.
 
 In `docs/site`, use `npm run dev` for live editing or `npm run build` to build
-`dist/` and check links without running Rust.
+`dist/` and check links without running Rust. Write internal Markdown links and
+images from the site root (for example, `/guides/measure/`); the build adds
+`/dspr` to these paths.
+
+## Deploy the docs
+
+After approval, select **GitHub Actions** as the source in the repository's
+**Settings → Pages**. Enable the **Documentation** workflow if disabled.
+Run it manually from `main` with **Publish verified documentation** checked.
+Only that option deploys the checked `docs/site/dist/` directory. Pushes and
+pull requests only run checks.

@@ -1,7 +1,11 @@
+[workspace]
+members = ["xtask"]
+
 [package]
 name = "dspr"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 publish = false
 
 [dependencies]
