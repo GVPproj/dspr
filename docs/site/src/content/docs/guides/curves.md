@@ -115,13 +115,17 @@ frequency. Transfer plots **RMS gain**, not output level, against input **peak**
 For example, the last compressor point is −9 dB, not −18.01 dBFS.
 
 The blue trace connects measured gains in increasing horizontal order. A
-missing or rejected gain breaks the line; don't read a gap as 0 dB. Hover
-over a sample in a browser for its **one-based report index**. Check
+missing or rejected gain breaks the line; don't read a gap as 0 dB. A host
+failure stops the curve. For example, if you request 100, 10000, then 1000 Hz
+and the last render fails, the plot leaves a gap at 1000 Hz rather than
+connecting the two successful points.
+
+Hover over a sample in a browser for its **one-based report index**. Check
 `report.json` for the original order, unrounded readings, actual frame
-windows and any errors. A host failure can stop the run early. The SVG uses
-those same observations, not a second render. No files are saved without
-`--artifacts`. To add limits and pass/fail markers,
-[plot a suite](/guides/test/#trace-a-failed-marker).
+windows and any errors. If the control values don't fit in the plot header,
+look in `settings.json` for the complete list. The SVG uses the same
+observations, not a second render. No files are saved without `--artifacts`.
+To add limits and pass/fail markers, [plot a suite](/guides/test/#trace-a-failed-marker).
 
 ## Check the report
 

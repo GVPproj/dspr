@@ -1,7 +1,7 @@
 use super::*;
 use std::fs;
 
-fn capture(cmd: &mut Command, dir: &Path, exit: i32, schema: &str) -> (Value, Value) {
+pub(super) fn capture(cmd: &mut Command, dir: &Path, exit: i32, schema: &str) -> (Value, Value) {
     let text = run(cmd.arg("--artifacts").arg(dir).arg("--json"), exit);
     let report: Value = serde_json::from_str(&text).unwrap();
     contract::validator(schema).validate(&report).unwrap();
@@ -17,7 +17,7 @@ fn capture(cmd: &mut Command, dir: &Path, exit: i32, schema: &str) -> (Value, Va
     (report, settings)
 }
 
-const TEST: &str = include_str!("../../docs/site/public/test-v1.schema.json");
+pub(super) const TEST: &str = include_str!("../../docs/site/public/test-v1.schema.json");
 const MEASURE: &str = include_str!("../../docs/site/public/measure-v1.schema.json");
 const CURVE: &str = include_str!("../../docs/site/public/curve-v1.schema.json");
 

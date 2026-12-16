@@ -15,24 +15,15 @@ fn check_db(actual: f64, expected: f64) {
 }
 
 fn suite(bundle: &Path, dir: &Path, exit: i32) -> Value {
-    let text = run(
+    let (doc, settings) = artifacts::capture(
         Command::new(DSPR)
             .args(["test", SUITE, "--plugin"])
-            .arg(bundle)
-            .arg("--artifacts")
-            .arg(dir)
-            .arg("--json"),
+            .arg(bundle),
+        dir,
         exit,
+        artifacts::TEST,
     );
-    let doc: Value = serde_json::from_str(&text).unwrap();
-    contract::validator(include_str!("../../docs/site/public/test-v1.schema.json"))
-        .validate(&doc)
-        .unwrap();
     assert_eq!(doc["exit_code"], exit);
-    let files = &doc["artifacts"];
-    let read = |key: &str| fs::read_to_string(dir.join(files[key].as_str().unwrap())).unwrap();
-    assert_eq!(read("report"), text);
-    let settings: Value = serde_json::from_str(&read("settings")).unwrap();
     let results = doc["results"].as_array().unwrap();
     assert_eq!(results.len(), 2);
     let mut points = settings["points"].as_array().unwrap().iter();

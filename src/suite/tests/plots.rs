@@ -135,6 +135,97 @@ fn response_places_decades_equally_and_keeps_the_original_failure_index() {
 }
 
 #[test]
+fn failed_one_sided_limits_stay_inside_the_panel() {
+    for (rule, edge) in [("max: -12.6", 172.0), ("min: 12.6", 0.0)] {
+        let source = RESPONSE.replace("max: -12.6", rule);
+        let dir = tempfile::tempdir().unwrap();
+        let mut artifacts = Artifacts::new(dir.path().into());
+        let report =
+            parse(&source).execute(|_, _, plan, _| Ok(synthetic(plan, 1.0)), &mut artifacts);
+        assert_eq!(report.exit_code, 1);
+        let svg = std::fs::read_to_string(dir.path().join("case-1-response.svg")).unwrap();
+        let xml = Document::parse(&svg).unwrap();
+        let failed = xml
+            .descendants()
+            .find(|n| n.attribute("data-status") == Some("fail"))
+            .unwrap();
+        let cap = failed
+            .children()
+            .filter_map(|n| n.attribute("d"))
+            .find_map(|path| path.strip_suffix("h18"))
+            .unwrap();
+        let y = cap.split_once(' ').unwrap().1.parse::<f64>().unwrap();
+        assert!(
+            (y - edge).abs() < 1e-9,
+            "{rule}: cap at y={y}, expected {edge}"
+        );
+    }
+}
+
+#[test]
+fn a_host_failure_breaks_the_sorted_trace_at_the_attempted_stimulus() {
+    let source = RESPONSE.replace("[100, 1000, 10000]", "[100, 10000, 1000]");
+    let dir = tempfile::tempdir().unwrap();
+    let mut artifacts = Artifacts::new(dir.path().into());
+    let report = parse(&source).execute(
+        |_, _, plan, _| match plan.probe {
+            Probe::Tone {
+                frequency_hz: 1000.0,
+                ..
+            } => Err(Diagnostic::invalid("no_host", "not rendered")),
+            _ => Ok(synthetic(plan, 1.0)),
+        },
+        &mut artifacts,
+    );
+    assert_eq!(report.exit_code, 2);
+    let svg = std::fs::read_to_string(dir.path().join("case-1-response.svg")).unwrap();
+    let xml = Document::parse(&svg).unwrap();
+    assert_eq!(
+        xml.descendants()
+            .filter(|n| n.has_attribute("data-point-index"))
+            .count(),
+        4
+    );
+    assert!(
+        !xml.descendants()
+            .any(|n| n.attribute("class") == Some("segment"))
+    );
+}
+
+#[test]
+fn long_control_labels_direct_readers_to_the_complete_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut artifacts = Artifacts::new(dir.path().into());
+    let report = parse(RESPONSE).execute(
+        |_, _, plan, requests| {
+            let (mut report, audio) = synthetic(plan, 1.0);
+            report.parameters.push(probe::EffectiveParameter {
+                id: 1,
+                editable: true,
+                title: "Gain".into(),
+                effective_normalized: Some(1.0),
+                display: Some("<&>".repeat(30)),
+                setting: Some(crate::controls::Setting {
+                    original: requests[0].clone(),
+                    resolved_normalized: 1.0,
+                    quantized: false,
+                }),
+                first_mismatch: None,
+            });
+            Ok((report, audio))
+        },
+        &mut artifacts,
+    );
+    artifacts.save_settings(report.resolved());
+    let svg = std::fs::read_to_string(dir.path().join("case-1-response.svg")).unwrap();
+    let xml = Document::parse(&svg).unwrap();
+    assert!(
+        xml.descendants()
+            .any(|n| n.is_text() && n.text().unwrap().contains("settings.json"))
+    );
+}
+
+#[test]
 fn plot_collision_preserves_the_file_and_omits_the_link() {
     let dir = tempfile::tempdir().unwrap();
     let mut artifacts = Artifacts::new(dir.path().into());

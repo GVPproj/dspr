@@ -4,6 +4,7 @@
 mod fit;
 pub use fit::{FLOOR_DBFS_PEAK, Unavailable, fundamental_gain_db};
 
+use crate::artifacts::plot;
 use crate::controls::Overrides;
 use crate::host::Diagnostic;
 use crate::probe::{self, Plan, Probe, Settings};
@@ -342,7 +343,9 @@ pub fn run_with_artifacts(
         points: Vec::with_capacity(plans.len()),
         error: None,
     };
+    let mut failed_probe = None;
     for (index, plan) in plans.into_iter().enumerate() {
+        let stimulus = plan.probe;
         let (mut tone, audio) = match probe::render(path, class_id, plan, &requests) {
             Ok(rendered) => rendered,
             Err(mut error) => {
@@ -350,6 +353,7 @@ pub fn run_with_artifacts(
                 if index == 0 {
                     return Err(error);
                 }
+                failed_probe = Some(stimulus);
                 report.error = Some(error);
                 break;
             }
@@ -388,11 +392,15 @@ pub fn run_with_artifacts(
     artifacts.plot(
         1,
         curve,
-        report.points.iter().map(|p| crate::artifacts::plot::Point {
-            tone: &p.tone,
-            fundamental: p.fundamental.as_deref(),
-            checks: &[],
-        }),
+        report
+            .points
+            .iter()
+            .map(|p| plot::Point::Measured {
+                tone: &p.tone,
+                fundamental: p.fundamental.as_deref(),
+                checks: &[],
+            })
+            .chain(failed_probe.map(plot::Point::Gap)),
     );
     Ok(report)
 }

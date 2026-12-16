@@ -5,7 +5,7 @@ mod spec;
 #[cfg(test)]
 mod tests;
 
-use crate::artifacts::Artifacts;
+use crate::artifacts::{Artifacts, plot};
 use crate::controls::Request;
 use crate::curve::{self, Curve, Fundamental};
 use crate::host::Diagnostic;
@@ -93,18 +93,26 @@ pub(crate) enum Expected {
 }
 
 impl Expected {
+    pub(crate) fn bounds(self) -> (Option<f64>, Option<f64>) {
+        match self {
+            Self::Target { target, tolerance } => {
+                (Some(target - tolerance), Some(target + tolerance))
+            }
+            Self::Bounds { min, max } => (min, max),
+        }
+    }
+
     // For bounds, the reference is the nearest allowed value, so a passing
     // point has zero error. For targets, retain the error even within tolerance.
     fn compare(self, actual: f64) -> (bool, f64) {
-        match self {
-            Self::Target { target, tolerance } => (
-                (target - tolerance..=target + tolerance).contains(&actual),
-                actual - target,
-            ),
-            Self::Bounds { min: Some(lo), .. } if actual < lo => (false, actual - lo),
-            Self::Bounds { max: Some(hi), .. } if actual > hi => (false, actual - hi),
-            Self::Bounds { .. } => (true, 0.0),
-        }
+        let (min, max) = self.bounds();
+        let lo = min.unwrap_or(f64::NEG_INFINITY);
+        let hi = max.unwrap_or(f64::INFINITY);
+        let reference = match self {
+            Self::Target { target, .. } => target,
+            Self::Bounds { .. } => actual.clamp(lo, hi),
+        };
+        ((lo..=hi).contains(&actual), actual - reference)
     }
 }
 
@@ -473,16 +481,16 @@ impl Suite {
                 artifacts.plot(
                     i + 1,
                     *curve,
-                    points.iter().filter_map(|p| {
-                        let Observation::Measured { data, .. } = &p.reading.observation else {
-                            // A host error ends the curve; no observation was returned.
-                            return None;
-                        };
-                        Some(crate::artifacts::plot::Point {
+                    points.iter().map(|p| match &p.reading.observation {
+                        Observation::Measured { data, .. } => plot::Point::Measured {
                             tone: data,
                             fundamental: p.reading.fundamental.as_deref(),
                             checks: &p.reading.assertions,
-                        })
+                        },
+                        Observation::Error { .. } => plot::Point::Gap(Probe::Tone {
+                            frequency_hz: p.frequency_hz,
+                            level_dbfs_peak: p.level_dbfs_peak,
+                        }),
                     }),
                 );
             }

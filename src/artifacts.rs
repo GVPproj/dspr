@@ -178,12 +178,13 @@ impl Artifacts {
             return;
         }
         let points: Vec<_> = points.collect();
-        if points.is_empty() {
+        let Some(plot::Point::Measured { tone, .. }) = points.first() else {
+            // A host error on the first attempt leaves no observations to plot.
             return;
-        }
+        };
         let svg = format!("case-{case_index}-{curve}.svg");
         match write_new(&self.dir.join(&svg), |writer| {
-            plot::write(writer, case_index, curve, &points)
+            plot::write(writer, case_index, curve, tone, &points)
         }) {
             Ok(()) => self.plots.push(Plot { case_index, svg }),
             Err(e) => self.record_error(e),

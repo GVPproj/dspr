@@ -6,18 +6,26 @@ use crate::probe::{Probe, Report};
 use crate::suite::{Check, Expected};
 use std::io::{self, Write};
 
-pub(crate) struct Point<'a> {
-    pub tone: &'a Report,
-    pub fundamental: Option<&'a [Fundamental]>,
-    pub checks: &'a [Check],
+pub(crate) enum Point<'a> {
+    Measured {
+        tone: &'a Report,
+        fundamental: Option<&'a [Fundamental]>,
+        checks: &'a [Check],
+    },
+    // The last attempted point can be in the middle of the sorted trace.
+    Gap(Probe),
 }
 
 impl Point<'_> {
     fn stimulus(&self) -> (f64, f64) {
+        let probe = match self {
+            Self::Measured { tone, .. } => tone.plan.probe,
+            Self::Gap(probe) => *probe,
+        };
         let Probe::Tone {
             frequency_hz,
             level_dbfs_peak,
-        } = self.tone.plan.probe
+        } = probe
         else {
             unreachable!("curve points are tones")
         };
@@ -25,13 +33,30 @@ impl Point<'_> {
     }
 
     fn gain(&self, curve: Curve, channel: usize) -> Option<f64> {
-        if self.tone.rejection.is_some() {
+        let Self::Measured {
+            tone, fundamental, ..
+        } = *self
+        else {
+            return None;
+        };
+        if tone.rejection.is_some() {
             return None;
         }
         match curve {
-            Curve::Response => self.fundamental?[channel].fundamental_gain_db,
-            Curve::Transfer => self.tone.analysis.as_ref()?.channels[channel].gain_db,
+            Curve::Response => fundamental?[channel].fundamental_gain_db,
+            Curve::Transfer => tone.analysis.as_ref()?.channels[channel].gain_db,
         }
+    }
+
+    fn checks(&self) -> &[Check] {
+        match self {
+            Self::Measured { checks, .. } => checks,
+            Self::Gap(_) => &[],
+        }
+    }
+
+    fn marker(&self, channel: &str) -> Option<(Expected, bool)> {
+        self.checks().iter().find_map(|c| c.marker(channel))
     }
 }
 
@@ -44,15 +69,6 @@ fn label(text: &str) -> String {
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
-}
-
-fn bounds(expected: Expected) -> (Option<f64>, Option<f64>) {
-    match expected {
-        Expected::Target { target, tolerance } => {
-            (Some(target - tolerance), Some(target + tolerance))
-        }
-        Expected::Bounds { min, max } => (min, max),
-    }
 }
 
 const HEIGHT: f64 = 172.0;
@@ -70,12 +86,12 @@ impl Scale {
             for (ch, name) in channels.iter().enumerate() {
                 if let Some(gain) = point.gain(curve, ch) {
                     let (lo, hi) = point
-                        .checks
-                        .iter()
-                        .find_map(|c| c.marker(name))
-                        .map_or((None, None), |(expected, _)| bounds(expected));
-                    scale.low = scale.low.min(gain).min(lo.unwrap_or(gain));
-                    scale.high = scale.high.max(gain).max(hi.unwrap_or(gain));
+                        .marker(name)
+                        .map_or((None, None), |(expected, _)| expected.bounds());
+                    for value in [Some(gain), lo, hi].into_iter().flatten() {
+                        scale.low = scale.low.min(value);
+                        scale.high = scale.high.max(value);
+                    }
                 }
             }
         }
@@ -92,12 +108,12 @@ pub(super) fn write(
     out: &mut impl Write,
     case: usize,
     curve: Curve,
+    first: &Report,
     points: &[Point<'_>],
 ) -> io::Result<()> {
-    let first = &points[0];
-    let settings = first.tone.plan.settings;
+    let settings = first.plan.settings;
     let channels = settings.layout.channels();
-    let (hz, peak) = first.stimulus();
+    let (hz, peak) = points[0].stimulus();
     let (title, fixed, x_label, y_label) = match curve {
         Curve::Response => (
             "Response",
@@ -113,9 +129,8 @@ pub(super) fn write(
         ),
     };
     let height = 158 + 242 * channels.len();
-    let name = label(&first.tone.plugin.name);
+    let name = label(&first.plugin.name);
     let controls = first
-        .tone
         .parameters
         .iter()
         .filter(|p| p.setting.is_some())
@@ -126,6 +141,11 @@ pub(super) fn write(
         })
         .collect::<Vec<_>>()
         .join(" · ");
+    let controls = if controls.chars().count() > 80 {
+        "Configured controls omitted — see settings.json for all values".to_owned()
+    } else {
+        label(&controls)
+    };
     writeln!(
         out,
         r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 {height}" font-family="system-ui, sans-serif" font-size="14" fill="#19334b">
@@ -133,12 +153,8 @@ pub(super) fn write(
 <rect width="100%" height="100%" fill="white"/>
 <text x="28" y="32" font-size="20" font-weight="bold">{title} · case {case} · {name}</text>
 <text x="28" y="58">Sine at {fixed} · {} Hz sample rate · {} frames/block · {} ms settle · {} ms requested window</text>
-<text x="28" y="81">{}</text>"##,
-        settings.sample_rate_hz,
-        settings.block_frames,
-        settings.settle_ms,
-        settings.measure_ms,
-        label(&controls)
+<text x="28" y="81">{controls}</text>"##,
+        settings.sample_rate_hz, settings.block_frames, settings.settle_ms, settings.measure_ms
     )?;
 
     let grid = grid(curve, points);
@@ -161,7 +177,7 @@ pub(super) fn write(
             )?;
         }
         let mut last_tick = -100.;
-        for &(_, stimulus, x) in &grid {
+        for &GridPoint { stimulus, x, .. } in &grid {
             if x - last_tick >= 100. && (x <= 744. || x == 844.) {
                 writeln!(
                     out,
@@ -172,8 +188,8 @@ pub(super) fn write(
         }
         let mut previous = None;
         let mut samples = Vec::new();
-        for &(i, stimulus, x) in &grid {
-            let point = &points[i];
+        for &GridPoint { index, stimulus, x } in &grid {
+            let point = &points[index];
             let Some(gain) = point.gain(curve, ch) else {
                 previous = None;
                 continue;
@@ -187,12 +203,12 @@ pub(super) fn write(
             }
             previous = Some((x, y));
             samples.push(Sample {
-                index: i + 1,
+                index: index + 1,
                 stimulus,
                 gain,
                 x,
                 y,
-                marker: point.checks.iter().find_map(|c| c.marker(channel)),
+                marker: point.marker(channel),
             });
         }
         // Paint the markers last so that a line cannot obscure a failed check.
@@ -212,7 +228,7 @@ pub(super) fn write(
         r#"<text x="468" y="{}" text-anchor="middle">{x_label}</text>"#,
         height - 46
     )?;
-    let legend = if points.iter().any(|p| !p.checks.is_empty()) {
+    let legend = if points.iter().any(|p| !p.checks().is_empty()) {
         r##" · <tspan fill="#876000">bar: allowed</tspan> · <tspan fill="#007258">green: pass</tspan> · <tspan fill="#b42318">red #: failed point in report.json</tspan>"##
     } else {
         " · hover for point number in report.json"
@@ -224,40 +240,37 @@ pub(super) fn write(
     )
 }
 
-fn grid(curve: Curve, points: &[Point<'_>]) -> Vec<(usize, f64, f64)> {
-    // Sort only the drawing, retaining the one-based report ordinal on every point.
+struct GridPoint {
+    index: usize,
+    stimulus: f64,
+    x: f64,
+}
+
+fn grid(curve: Curve, points: &[Point<'_>]) -> Vec<GridPoint> {
+    // Sort only the drawing, retaining the report index on every point.
     let mut grid: Vec<_> = points
         .iter()
         .enumerate()
-        .map(|(i, p)| {
+        .map(|(index, p)| {
             let (hz, peak) = p.stimulus();
-            (
-                i,
-                match curve {
-                    Curve::Response => hz,
-                    Curve::Transfer => peak,
-                },
-            )
+            let (stimulus, x) = match curve {
+                Curve::Response => (hz, hz.log10()),
+                Curve::Transfer => (peak, peak),
+            };
+            GridPoint { index, stimulus, x }
         })
         .collect();
-    grid.sort_by(|a, b| a.1.total_cmp(&b.1));
-    let horizontal = |x: f64| match curve {
-        Curve::Response => x.log10(),
-        Curve::Transfer => x,
-    };
-    let start = horizontal(grid[0].1);
-    let end = horizontal(grid.last().unwrap().1);
-    let position = |value| {
-        if start == end {
+    grid.sort_by(|a, b| a.stimulus.total_cmp(&b.stimulus));
+    let start = grid[0].x;
+    let end = grid.last().unwrap().x;
+    for point in &mut grid {
+        point.x = if start == end {
             468.0
         } else {
-            92.0 + 752.0 * ((horizontal(value) - start) / (end - start))
-        }
-    };
-
-    grid.into_iter()
-        .map(|(i, stimulus)| (i, stimulus, position(stimulus)))
-        .collect()
+            92.0 + 752.0 * ((point.x - start) / (end - start))
+        };
+    }
+    grid
 }
 
 struct Sample {
@@ -319,7 +332,7 @@ impl Sample {
         )?;
 
         if let Some((expected, pass)) = marker {
-            let (lo, hi) = bounds(expected);
+            let (lo, hi) = expected.bounds();
             let bottom = lo.map_or(HEIGHT, |v| scale.y(v));
             let top = hi.map_or(0., |v| scale.y(v));
             writeln!(
