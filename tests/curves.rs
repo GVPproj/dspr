@@ -85,7 +85,7 @@ fn explicit_lists_preserve_order_repeats_and_ten_cycle_minimum() {
 
 #[test]
 fn full_request_is_checked_before_loading_a_plugin() {
-    let schema = contract::validator(include_str!("../docs/site/public/curve-v1.schema.json"));
+    let schema = contract::validator(include_str!("../docs/src/curve-v1.schema.json"));
     for (args, expected) in [
         ("response --from-hz 20 --to-hz 20000", "usage"),
         ("response --frequencies-hz 100 --points 2", "usage"),

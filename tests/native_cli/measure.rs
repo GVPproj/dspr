@@ -6,11 +6,8 @@ fn measure(bundle: &str, probe: &str) -> Command {
     cmd
 }
 
-static MEASURE: LazyLock<Validator> = LazyLock::new(|| {
-    schema(include_str!(
-        "../../docs/site/public/measure-v1.schema.json"
-    ))
-});
+static MEASURE: LazyLock<Validator> =
+    LazyLock::new(|| schema(include_str!("../../docs/src/measure-v1.schema.json")));
 
 fn json_report(cmd: &mut Command, exit: i32) -> Value {
     let doc: Value = serde_json::from_str(&run(cmd.arg("--json"), exit)).unwrap();

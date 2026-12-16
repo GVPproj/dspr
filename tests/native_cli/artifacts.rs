@@ -12,17 +12,15 @@ pub(super) fn capture(cmd: &mut Command, dir: &Path, exit: i32, schema: &str) ->
     let read = |key: &str| fs::read_to_string(dir.join(files[key].as_str().unwrap())).unwrap();
     assert_eq!(read("report"), text);
     let settings = serde_json::from_str(&read("settings")).unwrap();
-    contract::validator(include_str!(
-        "../../docs/site/public/settings-v1.schema.json"
-    ))
-    .validate(&settings)
-    .unwrap();
+    contract::validator(include_str!("../../docs/src/settings-v1.schema.json"))
+        .validate(&settings)
+        .unwrap();
     (report, settings)
 }
 
-pub(super) const TEST: &str = include_str!("../../docs/site/public/test-v1.schema.json");
-const MEASURE: &str = include_str!("../../docs/site/public/measure-v1.schema.json");
-const CURVE: &str = include_str!("../../docs/site/public/curve-v1.schema.json");
+pub(super) const TEST: &str = include_str!("../../docs/src/test-v1.schema.json");
+const MEASURE: &str = include_str!("../../docs/src/measure-v1.schema.json");
+const CURVE: &str = include_str!("../../docs/src/curve-v1.schema.json");
 
 #[test]
 #[ignore = "requires native fixtures"]

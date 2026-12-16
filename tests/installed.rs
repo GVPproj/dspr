@@ -42,10 +42,10 @@ fn installed_cli_and_embedded_helper() {
     assert!(invoke(&["--help"], 0).contains("measure"));
     let tone = invoke(&["help", "measure", "tone"], 0);
     check_offline_interface(&work, &tone);
-    let catalog = contract::validator(include_str!("../docs/site/public/catalog-v1.schema.json"));
-    let measure = contract::validator(include_str!("../docs/site/public/measure-v1.schema.json"));
-    let suite = contract::validator(include_str!("../docs/site/public/test-v1.schema.json"));
-    let settings = contract::validator(include_str!("../docs/site/public/settings-v1.schema.json"));
+    let catalog = contract::validator(include_str!("../docs/src/catalog-v1.schema.json"));
+    let measure = contract::validator(include_str!("../docs/src/measure-v1.schema.json"));
+    let suite = contract::validator(include_str!("../docs/src/test-v1.schema.json"));
+    let settings = contract::validator(include_str!("../docs/src/settings-v1.schema.json"));
     let report = |args: &[&str], exit, schema: &Validator| {
         let stdout = invoke(args, exit);
         let doc: Value = serde_json::from_str(&stdout).unwrap();
@@ -150,7 +150,9 @@ fn check_offline_interface(work: &Path, tone: &str) {
     "#,
         ],
     );
-    let web = include_str!("../docs/site/src/content/docs/reference/dspr-measure-tone.md");
+    let reference = fs::read_to_string("target/docs/markdown/commands.md").unwrap();
+    let (_, section) = reference.split_once("## dspr measure tone\n").unwrap();
+    let web = section.split("\n## ").next().unwrap();
     for text in [tone, &man, web] {
         assert!(
             text.contains("dspr measure <PLUGIN> tone [OPTIONS]"),

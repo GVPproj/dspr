@@ -14,17 +14,8 @@ Silicon Macs running macOS 15 or later**.
 
 ### Planned direct download
 
-After publication, download `dspr-0.1.0-macos-arm64.tar.gz` and `SHA256SUMS`
-from the same [GitHub release](https://github.com/GVPproj/dspr/releases).
-From their folder, run `shasum -a 256 -c SHA256SUMS` before extracting.
-Proceed only if the sole result is `dspr-0.1.0-macos-arm64.tar.gz: OK`.
-
-Extract the archive and run `./bin/dspr --help` from the resulting
-`dspr-0.1.0-macos-arm64/` folder without sudo. The folder also contains
-man pages and Bash/Zsh completions under `share/`, plus `LICENSE`,
-`THIRD-PARTY-NOTICES` and `INSTALL.md`.
-
-**Not notarized:** Gatekeeper may block the download even after checksum
-verification. Keep macOS protections enabled. See the
-[install guide](https://github.com/GVPproj/dspr/blob/main/docs/site/src/content/docs/guides/install.md)
-for the trusted source build and removal instructions.
+The [GitHub release](https://github.com/GVPproj/dspr/releases) will include the
+CLI, offline help and shell completions. Follow the
+[install guide](https://github.com/GVPproj/dspr/blob/main/docs/src/install.md)
+to verify the checksum before extraction. The archive is **not notarized**.
+If Gatekeeper blocks it, keep macOS protections enabled and build from source.

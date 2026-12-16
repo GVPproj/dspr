@@ -7,14 +7,13 @@ use std::sync::LazyLock;
 const GAIN: &str = include_str!("../../examples/gain.yaml");
 const RESPONSE: &str = include_str!("../../examples/response.yaml");
 const TRANSFER: &str = include_str!("../../examples/transfer.yaml");
-const SUITE_SCHEMA: &str = include_str!("../../docs/site/public/suite-v1.schema.json");
+const SUITE_SCHEMA: &str = include_str!("../../docs/src/suite-v1.schema.json");
 
 #[path = "../../tests/support/contract.rs"]
 mod contract;
 
-static REPORT: LazyLock<jsonschema::Validator> = LazyLock::new(|| {
-    contract::validator(include_str!("../../docs/site/public/test-v1.schema.json"))
-});
+static REPORT: LazyLock<jsonschema::Validator> =
+    LazyLock::new(|| contract::validator(include_str!("../../docs/src/test-v1.schema.json")));
 
 fn parse(source: &str) -> Suite {
     Suite::parse(source, Path::new("cases"), None).unwrap()
@@ -60,6 +59,18 @@ fn synthetic(plan: Plan, right: f32) -> (probe::Report, Option<probe::Audio>) {
         diagnostics: vec![],
     };
     (report, Some(probe::Audio { input, output }))
+}
+
+#[test]
+fn handbook_starter_suite_is_valid() {
+    let guide = include_str!("../../docs/src/test.md");
+    let (_, block) = guide.split_once("```yaml\n").unwrap();
+    let (yaml, _) = block.split_once("```").unwrap();
+    let schema = jsonschema::validator_for(&serde_json::from_str(SUITE_SCHEMA).unwrap()).unwrap();
+    schema
+        .validate(&yaml_serde::from_str(yaml).unwrap())
+        .unwrap();
+    assert_eq!(parse(yaml).cases.len(), 1);
 }
 
 #[test]

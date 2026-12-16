@@ -165,10 +165,8 @@ fn failed_helpers_are_reaped_without_retry_and_a_fresh_render_works() {
 #[ignore = "requires native fixtures and host_smoke"]
 fn invalid_requests_match_the_guide_and_reject_misleading_paths() {
     let doc = report(smoke().arg("effect.clap"), 2);
-    let guide = include_str!("../../docs/site/src/content/docs/guides/native-fixtures.md");
-    let (_, example) = guide.split_once("```json\n").unwrap();
-    let (error, _) = example.split_once("```").unwrap();
-    assert_eq!(doc, serde_json::from_str::<Value>(error).unwrap());
+    let (_, error) = super::contributor_example("Native smoke test");
+    assert_eq!(doc, error);
 
     let tmp = tempfile::tempdir().unwrap();
     let alias = tmp.path().join("other.component");

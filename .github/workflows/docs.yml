@@ -17,25 +17,15 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: docs/site
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
-      - name: Check generated CLI reference
-        run: cargo run --locked --no-default-features --example cli_reference -- --check
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: docs/site/package-lock.json
-      - run: npm ci
-      - run: npm run check
+      - run: cargo install --locked --version 0.5.4 --root target/tools mdbook
+      - run: cargo xtask docs check
       - uses: actions/upload-pages-artifact@v5
         if: inputs.deploy && github.ref == 'refs/heads/main'
         with:
-          path: docs/site/dist
+          path: target/docs/html
 
   deploy:
     if: inputs.deploy && github.ref == 'refs/heads/main'

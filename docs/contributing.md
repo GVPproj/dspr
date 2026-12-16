@@ -1,0 +1,173 @@
+# Contributing to dspr
+
+Run from the repository root with [stable Rust](https://rustup.rs/).
+These checks need no plugins or audio device:
+
+```sh
+cargo xtask lint
+cargo test --locked --no-default-features
+cargo run --locked --example reference_tone
+```
+
+For packaging and verification, follow the [release skill](../.agents/skills/dspr-release/SKILL.md).
+
+## Native smoke test
+
+Use Apple Silicon macOS 15+, native Rust and Xcode Command Line Tools.
+Only load trusted plugins: helpers aren't sandboxes.
+
+```sh
+scripts/build-fixtures.sh
+cargo build --locked --features hosting --bin dspr --example host_smoke
+smoke=target/debug/examples/host_smoke
+"$smoke" target/fixtures/plughost-test-delay.vst3
+"$smoke" --json target/fixtures/plughost-test-au.component
+"$smoke" --transition target/fixtures/delay37/plughost-test-delay.vst3
+```
+
+At 48 kHz, expect 0 then −6 dB (±0.01 dB) for both readback and each
+channel’s RMS gain. The 1 kHz tone (−18 dBFS peak) uses frames `[0, 48000)`.
+After latency compensation, the step must land at frame 511 on both channels;
+gain uses `[1024, 48000)`.
+
+Exit codes: **0** pass, **1** mismatch or non-finite output, **2** invalid or
+unsupported request, **3** execution failure. `"$smoke" --json effect.clap`
+exits 2 with:
+
+```json
+{"version":1,"error":{"kind":"unsupported_format","message":"expected a .vst3 or .component bundle"}}
+```
+
+## Scan and inspect
+
+`scan` reads metadata without loading the plugin. Inspect the multi-effect
+fixture and select its second class (37 frames of latency):
+
+```sh
+bundle=target/fixtures/multi/plughost-test-delay.vst3
+target/debug/dspr scan target/fixtures/multi --json
+target/debug/dspr inspect "$bundle" --json
+id=706C7567686F737444656C6179000102
+target/debug/dspr inspect "$bundle" --class-id "$id"
+target/debug/examples/host_smoke --class-id "$id" "$bundle"
+```
+
+Selector (ID 11) has five intervals and six `choices`:
+
+```json
+[
+  {"normalized": 0.0, "label": "Alpha"},
+  {"normalized": 0.2, "label": "Bravo"},
+  {"normalized": 0.4, "label": "Charlie"},
+  {"normalized": 0.6, "label": "Delta"},
+  {"normalized": 0.8, "label": "Echo"},
+  {"normalized": 1.0, "label": "Foxtrot"}
+]
+```
+
+## Native tests and gain regression
+
+After the [smoke build](#native-smoke-test), run the full suite or just
+the rebuild experiment:
+
+```sh
+cargo test --locked --features hosting --test native_cli -- --ignored
+cargo test --locked --features hosting --test native_cli regression:: -- --ignored
+```
+
+To keep the evidence, run the same [suite](../examples/regression.yaml)
+against each build in one shell:
+
+```sh
+evidence=$(mktemp -d)
+for phase in baseline faulty restored; do
+  build=good
+  if [ "$phase" = faulty ]; then build=faulty; fi
+  scripts/build-fixtures.sh --regression "$build" || break
+  for name in plughost-test-delay.vst3 plughost-test-au.component; do
+    plugin=target/regression/$name
+    shasum -a 256 "$plugin"/Contents/MacOS/*
+    rc=0
+    target/debug/dspr test examples/regression.yaml --plugin "$plugin" \
+      --artifacts "$evidence/$phase-${plugin##*.}" || rc=$?
+    echo "$phase $plugin: exit $rc"
+  done
+done
+```
+
+Match each report’s `binary_sha256` to the printed hash. The class ID and
+−6 dB readback stay fixed, but both channels measure −6 → −5 → −6 dB over
+`[24000, 48000)` (±0.01 dB; exits 0 → 1 → 0). Silence must still pass.
+
+## Refresh recipe samples
+
+Use the native build above and `jq`. Both suites must pass. Strip only the
+checkout prefix:
+
+```sh
+out=$(mktemp -d)
+for curve in response transfer; do
+  dir="$out/$curve"
+  target/debug/dspr test "examples/$curve.yaml" --artifacts "$dir" || break
+  jq --arg root "$(pwd -P)/" '.results[].points[].observation.plugin.bundle |= ltrimstr($root)' \
+    "$dir/report.json" > "$dir/public-report.json" || break
+  jq --arg root "$(pwd -P)/" '.points[].plugin.bundle |= ltrimstr($root)' \
+    "$dir/settings.json" > "$dir/public-settings.json" || break
+done
+```
+
+Before copying, review both `public-*.json` files and the SVG in each
+directory. Bundle paths must start with `target/fixtures/`. Check for private
+paths, compare unrounded gains and windows, and explain changed fingerprints.
+Never loosen the YAML limits to match a run.
+
+```sh
+for curve in response transfer; do
+  dir="$out/$curve"
+  dest="docs/src/recipes/$curve"
+  cp "$dir/public-report.json" "$dest/report.json"
+  cp "$dir/public-settings.json" "$dest/settings.json"
+  cp "$dir/case-1-$curve.svg" "$dest/"
+done
+git diff -- docs/src/recipes
+cargo test --locked --no-default-features --test recipes
+```
+
+## Offline reference
+
+Edit the Rust clap definitions, not the generated command reference, man
+pages or completions. Generate and check a temporary install:
+
+```sh
+prefix=$(mktemp -d)
+cargo run --locked --no-default-features --example offline_reference -- --prefix "$prefix"
+cargo run --locked --no-default-features --example offline_reference -- --prefix "$prefix" --check
+cargo test --locked --no-default-features --test offline_reference
+man -M "$prefix/share/man" 1 dspr-measure-tone
+bash -n "$prefix/share/bash-completion/completions/dspr"
+zsh -fn "$prefix/share/zsh/site-functions/_dspr"
+```
+
+## Documentation
+
+Edit the [book](src/welcome.md) in `docs/src/`. Add chapters to
+`SUMMARY.md`. Include suites from `examples/` instead of copying YAML.
+The build reads the command tree directly; restart preview after Rust changes.
+
+```sh
+cargo install --locked --version 0.5.4 --root target/tools mdbook
+cargo xtask docs
+cargo xtask docs check
+cargo xtask docs serve
+```
+
+`cargo xtask docs check` verifies the HTML and Markdown builds in
+`target/docs/html/` and `target/docs/markdown/`. Preview at
+`http://<tailscale-ip>:4530/` with Tailscale connected, or run
+`DSPR_LOCAL=1 cargo xtask docs serve` for `http://127.0.0.1:4530/`. The public
+site uses `/dspr/` and serves expanded `.md` chapters beside their `.html` pages.
+
+**GitHub Pages:** After approval, select **Settings → Pages → Source → GitHub
+Actions** and enable the **Documentation** workflow. Run it manually from
+`main` with **Publish verified documentation** checked. Only that run can
+deploy after checks pass. Pushes and pull requests only verify.

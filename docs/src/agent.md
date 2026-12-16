@@ -1,0 +1,38 @@
+# Ask an agent to measure your plugin
+
+Want to know whether a knob actually changed the audio? Try this prompt in
+your plugin project. Substitute your control and units, or ask for inspection
+only if you’re unsure. Only authorize a trusted build: even inspection runs
+plugin code, and the helper isn’t a sandbox.
+
+> Use dspr to inspect my trusted `./build/MyPlugin.vst3`. Set Gain to 25 units.
+> At 1 kHz and −18 dBFS peak, how much does each channel change? Show the
+> commands, build identity and effective setting. Ask before guessing at a
+> class or control. Separate measurements from possible explanations.
+
+## Give the agent access
+
+[Install dspr](install.md) on Apple Silicon macOS 15+ and start the agent
+from a shell with `dspr` on `PATH`. For reusable instructions, save
+[dspr-analyze](https://github.com/GVPproj/dspr/blob/main/skills/dspr-analyze/SKILL.md)
+as `.agents/skills/dspr-analyze/SKILL.md` in your project. Ask the agent to
+read it if it doesn’t discover skills automatically.
+
+If you see `no_host`, nothing was measured. You can give the agent a saved
+JSON report instead. Ask it to label those readings as captured, not reproduced.
+
+## Check the answer
+
+Match the resolved bundle, format, class ID, plugin version and `binary_sha256`
+to your build. Look for the requested setting **and** its readback.
+
+For example, the test delay displayed `25.000 units`. The resolved and
+effective positions were both **0.5**. At 48 kHz stereo over frames
+`[24000, 48000)`, left and right each measured −21.01 dBFS RMS in and
+−27.03 dBFS RMS out. That’s **−6.02 dB** at this frequency and level.
+The audio establishes that result, not the label.
+
+**Don’t accept a rounded guess.** The same plugin parsed `25.0001 units`
+but formatted it as `25.000 units`. dspr returned `invalid_parameter`;
+Gain still read `100.000 units`. No audio was rendered. The agent should ask
+“Did you mean 25.000 units?” rather than reuse the earlier reading.

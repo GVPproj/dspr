@@ -2,9 +2,8 @@ use super::*;
 
 const GAIN: &str = include_str!("../../examples/gain.yaml");
 
-static REPORT: LazyLock<Validator> = LazyLock::new(|| {
-    contract::validator(include_str!("../../docs/site/public/test-v1.schema.json"))
-});
+static REPORT: LazyLock<Validator> =
+    LazyLock::new(|| contract::validator(include_str!("../../docs/src/test-v1.schema.json")));
 
 fn suite(cmd: &mut Command, exit: i32) -> Value {
     let doc: Value = serde_json::from_str(&run(cmd.arg("--json"), exit)).unwrap();

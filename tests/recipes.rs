@@ -10,25 +10,13 @@ use std::path::Path;
 
 #[test]
 fn recipe_plots_and_settings_match_the_passing_suites() {
-    let guide = include_str!("../docs/site/src/content/docs/guides/curve-recipes.md");
-    let reports = contract::validator(include_str!("../docs/site/public/test-v1.schema.json"));
-    let settings = contract::validator(include_str!("../docs/site/public/settings-v1.schema.json"));
-    for (curve, suite, fixture) in [
-        (
-            "response",
-            include_str!("../examples/response.yaml"),
-            "lowpass",
-        ),
-        (
-            "transfer",
-            include_str!("../examples/transfer.yaml"),
-            "compressor",
-        ),
-    ] {
-        assert!(guide.contains(suite.trim_end()));
-        let dir = Path::new("docs/site/public/recipes").join(curve);
+    let guide = include_str!("../docs/src/curves.md");
+    let reports = contract::validator(include_str!("../docs/src/test-v1.schema.json"));
+    let settings = contract::validator(include_str!("../docs/src/settings-v1.schema.json"));
+    for (curve, fixture) in [("response", "lowpass"), ("transfer", "compressor")] {
+        let dir = Path::new("docs/src/recipes").join(curve);
         let read = |file: &str| {
-            assert!(guide.contains(&format!("/recipes/{curve}/{file}")));
+            assert!(guide.contains(&format!("recipes/{curve}/{file}")));
             fs::read_to_string(dir.join(file)).unwrap()
         };
         let report: Value = serde_json::from_str(&read("report.json")).unwrap();

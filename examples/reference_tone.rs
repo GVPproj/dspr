@@ -1,16 +1,7 @@
 //! Run `cargo run --example reference_tone` to measure one second of a 1 kHz
 //! sine at 48 kHz. Each reading uses the full 48,000-sample buffer.
 //!
-//! Reference readings rounded to two decimal places:
-//!
-//! ```text
-//! Input:  -18.00 dBFS peak, -21.01 dBFS RMS
-//! Output: -18.00 dBFS peak, -21.01 dBFS RMS, 0.00 dB RMS gain
-//! Output: -24.00 dBFS peak, -27.01 dBFS RMS, -6.00 dB RMS gain
-//! ```
-//!
-//! RMS gain is the difference between output and input RMS in dBFS.
-//! Halving the samples would give −6.02 dB, not −6.00 dB.
+//! See `docs/src/gain.md` for the checked readings and their interpretation.
 
 use dspr::measurement::measure;
 use dspr::signal::{apply_gain, reference_tone};

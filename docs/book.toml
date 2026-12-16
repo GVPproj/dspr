@@ -1,0 +1,16 @@
+[book]
+title = "dspr"
+description = "Measure audio effects and catch changes without a DAW."
+language = "en"
+
+[build]
+build-dir = "../target/docs"
+create-missing = false
+extra-watch-dirs = ["../examples"]
+
+[output.html]
+site-url = "/dspr/"
+git-repository-url = "https://github.com/GVPproj/dspr"
+no-section-label = true
+
+[output.markdown]

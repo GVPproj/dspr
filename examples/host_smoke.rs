@@ -1,6 +1,6 @@
 //! Check the local fixtures built by `scripts/build-fixtures.sh`, not arbitrary gain plugins.
 //! `cargo run --features hosting --example host_smoke -- target/fixtures/plughost-test-delay.vst3`
-//! See `docs/site/src/content/docs/guides/native-fixtures.md` for the checks and exit codes.
+//! See `docs/contributing.md` for the checks and exit codes.
 
 use clap::Parser;
 use dspr::cli;

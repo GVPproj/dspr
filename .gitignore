@@ -1,10 +1,5 @@
 # Local environment secrets
 /.env
 
-# Cargo build products
+# Cargo, mdBook and local tools
 /target/
-
-# Documentation site
-/docs/site/node_modules/
-/docs/site/.astro/
-/docs/site/dist/

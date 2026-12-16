@@ -395,7 +395,7 @@ mod tests {
     use std::sync::LazyLock;
 
     static MEASURE: LazyLock<jsonschema::Validator> = LazyLock::new(|| {
-        let schema = include_str!("../docs/site/public/measure-v1.schema.json");
+        let schema = include_str!("../docs/src/measure-v1.schema.json");
         jsonschema::validator_for(&serde_json::from_str(schema).unwrap()).unwrap()
     });
 

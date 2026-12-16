@@ -89,17 +89,11 @@ fn write_support(prefix: &Path, version: &str) -> Result<()> {
     fs::copy(&copyright, prefix.join("COPYRIGHT-library.html"))
         .map_err(|e| format!("{}: {e}", copyright.display()))?;
     fs::write(prefix.join("THIRD-PARTY-NOTICES"), notices::generate()?)?;
-    let guide = fs::read_to_string("docs/site/src/content/docs/guides/install.md")?;
-    let (_, body) = guide
-        .split_once("\n---\n")
-        .ok_or("missing install guide frontmatter")?;
-    if !body.contains(&format!("dspr-{version}-macos-arm64.tar.gz")) {
+    let guide = fs::read_to_string("docs/src/install.md")?;
+    if !guide.contains(&format!("dspr-{version}-macos-arm64.tar.gz")) {
         return Err("update the install guide for this version".into());
     }
-    fs::write(
-        prefix.join("INSTALL.md"),
-        format!("# Install dspr on Apple Silicon\n{body}"),
-    )?;
+    fs::write(prefix.join("INSTALL.md"), guide)?;
     Ok(())
 }
 

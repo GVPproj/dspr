@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 #[test]
 fn regression_setting_matches_the_target_before_but_not_after_one_db_of_trim() {
     let suite: Value = yaml_serde::from_str(include_str!("../examples/regression.yaml")).unwrap();
-    let schema = include_str!("../docs/site/public/suite-v1.schema.json");
+    let schema = include_str!("../docs/src/suite-v1.schema.json");
     jsonschema::validator_for(&serde_json::from_str(schema).unwrap())
         .unwrap()
         .validate(&suite)

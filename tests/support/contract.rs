@@ -6,16 +6,10 @@ pub fn validator(source: &str) -> Validator {
     for (name, text) in [
         (
             "measure",
-            include_str!("../../docs/site/public/measure-v1.schema.json"),
+            include_str!("../../docs/src/measure-v1.schema.json"),
         ),
-        (
-            "curve",
-            include_str!("../../docs/site/public/curve-v1.schema.json"),
-        ),
-        (
-            "suite",
-            include_str!("../../docs/site/public/suite-v1.schema.json"),
-        ),
+        ("curve", include_str!("../../docs/src/curve-v1.schema.json")),
+        ("suite", include_str!("../../docs/src/suite-v1.schema.json")),
     ] {
         let schema = serde_json::from_str::<serde_json::Value>(text).unwrap();
         registry = registry

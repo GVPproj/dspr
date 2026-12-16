@@ -1,5 +1,5 @@
 use super::{build, check_binary, check_files, run, version, write_support};
-use crate::{Result, lint, output};
+use crate::{Result, docs, lint, output};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::fs;
@@ -39,16 +39,8 @@ pub fn verify(dist: Option<PathBuf>) -> Result<()> {
         cargo.trim(),
         clang.lines().next().unwrap_or_default()
     );
-    let node = output(Command::new("node").arg("--version"))?;
-    if !node.starts_with("v24.") {
-        return Err("the documentation check requires Node 24".into());
-    }
-    print!(
-        "Node {node}npm {}",
-        output(Command::new("npm").arg("--version"))?
-    );
-
     lint::check()?;
+    docs::run(Some(docs::Action::Check))?;
     let dist = match dist {
         Some(path) => path,
         None => {
@@ -59,10 +51,6 @@ pub fn verify(dist: Option<PathBuf>) -> Result<()> {
     };
     install(&dist, &work, &version()?)?;
     project_checks(&work)?;
-    println!("Checking the documentation site…");
-    for args in [&["ci"][..], &["run", "check"]] {
-        run(Command::new("npm").current_dir("docs/site").args(args))?;
-    }
     if output(Command::new("git").args(["rev-parse", "HEAD"]))? != revision
         || output(Command::new("git").args(["status", "--porcelain"]))? != changes
     {
@@ -175,15 +163,7 @@ fn project_checks(work: &Path) -> Result<()> {
             Command::new("cargo").args(["test", "--locked"]).args(flags),
         )?;
     }
-    for args in [
-        &["--example", "reference_tone"][..],
-        &["--", "--help"],
-        &["--example", "cli_reference", "--", "--check"],
-    ] {
-        run(Command::new("cargo")
-            .args(["run", "--locked", "--no-default-features"])
-            .args(args))?;
-    }
+    run(Command::new("cargo").args(["run", "--locked", "--no-default-features", "--", "--help"]))?;
     println!("Building and testing native fixtures…");
     run(&mut Command::new("scripts/build-fixtures.sh"))?;
     run(Command::new("cargo").args([

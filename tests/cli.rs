@@ -49,7 +49,7 @@ fn error(args: &[&str], kind: &str) {
     if args.first() == Some(&"measure") {
         static SCHEMA: std::sync::LazyLock<jsonschema::Validator> =
             std::sync::LazyLock::new(|| {
-                let schema = include_str!("../docs/site/public/measure-v1.schema.json");
+                let schema = include_str!("../docs/src/measure-v1.schema.json");
                 jsonschema::validator_for(&serde_json::from_str(schema).unwrap()).unwrap()
             });
         SCHEMA.validate(&report).unwrap();

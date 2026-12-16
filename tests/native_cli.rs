@@ -32,15 +32,22 @@ const MIXED: &str = "target/fixtures/mixed/plughost-test-delay.vst3";
 const INSTRUMENT: &str = "target/fixtures/instrument/plughost-test-delay.vst3";
 
 static CATALOG: LazyLock<Validator> =
-    LazyLock::new(|| schema(include_str!("../docs/site/public/catalog-v1.schema.json")));
-static SMOKE: LazyLock<Validator> = LazyLock::new(|| {
-    schema(include_str!(
-        "../docs/site/public/host-smoke-v1.schema.json"
-    ))
-});
+    LazyLock::new(|| schema(include_str!("../docs/src/catalog-v1.schema.json")));
+static SMOKE: LazyLock<Validator> =
+    LazyLock::new(|| schema(include_str!("../docs/src/host-smoke-v1.schema.json")));
 
 fn schema(source: &str) -> Validator {
     jsonschema::validator_for(&serde_json::from_str(source).unwrap()).unwrap()
+}
+
+fn contributor_example(heading: &str) -> (&'static str, Value) {
+    let section = include_str!("../docs/contributing.md")
+        .split("\n## ")
+        .find(|section| section.lines().next() == Some(heading))
+        .unwrap_or_else(|| panic!("missing contributor section: {heading}"));
+    let (_, example) = section.split_once("```json\n").unwrap();
+    let (json, _) = example.split_once("```").unwrap();
+    (section, serde_json::from_str(json).unwrap())
 }
 
 fn smoke() -> Command {
@@ -275,14 +282,13 @@ fn choose_each_effect_by_id_and_read_bounded_discrete_labels() {
     let selector = &effects[0]["parameters"][11];
     assert_eq!(selector["intervals"], 5);
     assert_eq!(selector["choices_complete"], true);
-    let guide = include_str!("../docs/site/src/content/docs/guides/scan-inspect.md");
-    let (_, example) = guide.split_once("```json\n").unwrap();
-    let (choices, _) = example.split_once("```").unwrap();
-    assert_eq!(
-        selector["choices"],
-        serde_json::from_str::<Value>(choices).unwrap()
-    );
-    assert!(guide.contains(&format!("id={}", effects[1]["class_id"].as_str().unwrap())));
+    let (section, choices) = contributor_example("Scan and inspect");
+    assert_eq!(selector["choices"], choices);
+    let id = section
+        .lines()
+        .find_map(|line| line.strip_prefix("id="))
+        .unwrap();
+    assert_eq!(id, effects[1]["class_id"].as_str().unwrap());
     let large = &effects[0]["parameters"][12];
     assert_eq!(large["intervals"], 512);
     assert_eq!(large["choices"].as_array().unwrap().len(), 64);

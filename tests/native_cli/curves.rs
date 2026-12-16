@@ -5,9 +5,8 @@ const LOWPASS: &str = "target/fixtures/lowpass/plughost-test-delay.vst3";
 const COMPRESSOR: &str = "target/fixtures/compressor/plughost-test-delay.vst3";
 const DRIFT: &str = "target/fixtures/drift/plughost-test-delay.vst3";
 
-static CURVE: LazyLock<Validator> = LazyLock::new(|| {
-    contract::validator(include_str!("../../docs/site/public/curve-v1.schema.json"))
-});
+static CURVE: LazyLock<Validator> =
+    LazyLock::new(|| contract::validator(include_str!("../../docs/src/curve-v1.schema.json")));
 
 fn curve(plugin: &str, args: &[&str], exit: i32) -> Value {
     let mut cmd = Command::new(DSPR);

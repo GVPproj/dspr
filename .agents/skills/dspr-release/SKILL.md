@@ -5,7 +5,7 @@ description: Verify a local dspr release on Apple Silicon macOS. Never publish.
 
 # Local rehearsal
 
-Use macOS 15+, native stable Rust with standard library notices, Xcode Command Line Tools, Expect and Node 24. From the repo root choose one:
+Use macOS 15+, native stable Rust with standard library notices, Xcode Command Line Tools, Expect and [mdBook](../../../docs/contributing.md#documentation). From the repo root choose one:
 
 ```sh
 cargo xtask verify-release                 # fresh temporary archive

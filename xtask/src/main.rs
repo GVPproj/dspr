@@ -1,5 +1,6 @@
 //! Contributor tools, separate from the shipped CLI and its dependency tree.
 
+mod docs;
 mod lint;
 mod notices;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -24,6 +25,11 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[derive(Parser)]
 #[command(bin_name = "cargo xtask", about = "Check and package dspr locally")]
 enum Task {
+    /// Build the HTML and Markdown handbooks.
+    Docs {
+        #[command(subcommand)]
+        action: Option<docs::Action>,
+    },
     /// Reject Python files, shebangs and Python-based automation.
     Lint,
     /// Print third-party notices for the locked Apple Silicon hosting build.
@@ -56,6 +62,7 @@ fn run() -> Result<()> {
     let cwd = std::env::current_dir()?;
     std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))?;
     match task {
+        Task::Docs { action } => docs::run(action),
         Task::Lint => lint::check(),
         Task::Notices => {
             print!("{}", notices::generate()?);

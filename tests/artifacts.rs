@@ -6,8 +6,8 @@ use std::fs;
 use std::process::Command;
 
 const DSPR: &str = env!("CARGO_BIN_EXE_dspr");
-const TEST: &str = include_str!("../docs/site/public/test-v1.schema.json");
-const MEASURE: &str = include_str!("../docs/site/public/measure-v1.schema.json");
+const TEST: &str = include_str!("../docs/src/test-v1.schema.json");
+const MEASURE: &str = include_str!("../docs/src/measure-v1.schema.json");
 
 #[test]
 fn invalid_experiments_keep_diagnostics_and_never_claim_rendered_points() {
