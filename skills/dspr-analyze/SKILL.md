@@ -29,7 +29,10 @@ shows, not that you reproduced it.
 
 Use the installed help for options and defaults. Start with
 `dspr measure "$plugin" tone --class-id "$class_id" --json` and add the
-requested settings **before** running it. Each run starts fresh.
+requested settings **before** running it. Each run starts fresh. If asked to
+keep evidence, add `--artifacts "$dir"` with a new or empty directory. Resolve
+`artifacts` links relative to that directory. Report `artifacts.error` separately
+from any plugin failure. Never play back non-finite audio.
 
 - For steady gain, 1 kHz at −18 dBFS peak leaves headroom. For an EQ, probe
   the band in question. For level-dependent behavior, compare two input levels

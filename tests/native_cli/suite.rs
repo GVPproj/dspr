@@ -90,6 +90,135 @@ fn gain_suite_and_deliberate_failure_match_the_published_results() {
 
 #[test]
 #[ignore = "requires native fixtures"]
+fn lowpass_landmarks_detect_a_flat_response_only_at_the_stopband_pin() {
+    let mut cmd = Command::new(DSPR);
+    cmd.args(["test", "examples/response.yaml"]);
+    let doc = suite(&mut cmd, 0);
+    let result = &doc["results"][0];
+    assert_eq!(result["curve"], "response");
+    for (i, (hz, gain)) in [(100.0, -0.00892), (1000.0, -0.81104), (10000.0, -12.73888)]
+        .into_iter()
+        .enumerate()
+    {
+        let point = &result["points"][i];
+        assert_eq!(point["frequency_hz"], hz);
+        assert_eq!(point["window_frames"], json!([24000, 48000]));
+        for j in 0..2 {
+            let actual = &point["fundamental"][j]["fundamental_gain_db"];
+            assert!((actual.as_f64().unwrap() - gain).abs() < 0.001);
+            if i == 1 {
+                assert_eq!(point["assertions"], json!([]));
+            } else {
+                assert_eq!(&point["assertions"][j]["actual"], actual);
+            }
+        }
+    }
+    // Replace the one-pole with a unity delay. A change at 1 kHz isn't a pin.
+    let changed = suite(
+        Command::new(DSPR).args(["test", "examples/response.yaml", "--plugin", VST]),
+        1,
+    );
+    let curve = &changed["results"][0];
+    assert_eq!(curve["points"][0]["status"], "pass");
+    assert_eq!(curve["points"][1]["assertions"], json!([]));
+    let point = &curve["points"][2];
+    assert_eq!(point["status"], "fail");
+    assert_eq!(point["frequency_hz"], 10000.0);
+    assert_eq!(curve["worst_error"]["frequency_hz"], point["frequency_hz"]);
+    for j in 0..2 {
+        let check = &point["assertions"][j];
+        assert_eq!(check["expected"], json!({"max": -12.6}));
+        assert_eq!(check["status"], "fail");
+        assert_eq!(check["actual"], 0.0);
+        assert_eq!(check["signed_error"], 12.6);
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn below_floor_response_cannot_pass_using_the_available_rms_reading() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("quiet.yaml");
+    let source = include_str!("../../examples/response.yaml").replace("-24", "-110");
+    std::fs::write(&path, source).unwrap();
+    let doc = suite(
+        Command::new(DSPR).arg("test").arg(path).args([
+            "--plugin",
+            "target/fixtures/lowpass/plughost-test-delay.vst3",
+        ]),
+        2,
+    );
+    let point = &doc["results"][0]["points"][2];
+    assert_eq!(point["status"], "unavailable");
+    assert_eq!(point["fundamental"][0]["unavailable"], "below_floor");
+    assert!(
+        point["observation"]["channels"][0]["gain_db"]
+            .as_f64()
+            .unwrap()
+            < -12.6
+    );
+    assert_eq!(point["assertions"][0]["status"], "unavailable");
+    assert!(point["assertions"][0]["actual"].is_null());
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn wrong_ratio_fails_both_above_threshold_pins_and_reports_the_worst_level() {
+    let passing = suite(
+        Command::new(DSPR).args(["test", "examples/transfer.yaml"]),
+        0,
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wrong-ratio.yaml");
+    let source = include_str!("../../examples/transfer.yaml").replace("4:1", "2:1");
+    std::fs::write(&path, source).unwrap();
+    let mut cmd = Command::new(DSPR);
+    cmd.arg("test").arg(path).args([
+        "--plugin",
+        "target/fixtures/compressor/plughost-test-delay.vst3",
+    ]);
+    let human = run(&mut cmd, 1);
+    for text in [
+        "Fail  compressor-knee",
+        "-12 dBFS peak",
+        "expected -4.5 ± 0.2",
+        "worst gain_db error",
+        "-6 dBFS peak",
+    ] {
+        assert!(human.contains(text), "{human}");
+    }
+    let failed = suite(&mut cmd, 1);
+    let curve = &failed["results"][0];
+    assert_eq!(curve["curve"], "transfer");
+    for (i, level) in [-24.0, -18.0, -12.0, -6.0].into_iter().enumerate() {
+        let reference = &passing["results"][0]["points"][i];
+        let point = &curve["points"][i];
+        assert_eq!(point["level_dbfs_peak"], level);
+        assert_eq!(point["window_frames"], json!([72000, 96000]));
+        assert_eq!(point["observation"]["parameters"][0]["display"], "2:1");
+        for j in 0..2 {
+            let check = &point["assertions"][j];
+            assert_eq!(check["expected"], reference["assertions"][j]["expected"]);
+            assert_eq!(check["status"], if i < 2 { "pass" } else { "fail" });
+            assert_eq!(
+                check["actual"],
+                point["observation"]["channels"][j]["gain_db"]
+            );
+            let error = check["signed_error"].as_f64().unwrap();
+            assert!((error - [0.0, 0.0, 1.5, 3.0][i]).abs() < 0.001);
+        }
+    }
+    let worst = &curve["worst_error"];
+    assert_eq!(worst["level_dbfs_peak"], -6.0);
+    assert_eq!(worst["channel"], "left");
+    assert_eq!(
+        worst["signed_error"],
+        curve["points"][3]["assertions"][0]["signed_error"]
+    );
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
 fn override_precedes_path_validation_and_class_and_controls_are_verified() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("other-machine.yaml");
@@ -128,16 +257,33 @@ fn preflight_checks_later_cases_before_loading_and_host_errors_are_not_assertion
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("suite.yaml");
     let sentinel = dir.path().join("loaded");
-    std::fs::write(&path, GAIN.replace("rms:", "typo:")).unwrap();
     let mut cmd = Command::new(DSPR);
     cmd.env("DSPR_LOAD_SENTINEL", &sentinel)
         .arg("test")
-        .arg(path)
+        .arg(&path)
         .args(["--plugin", VST, "--json"]);
-    let doc: Value = serde_json::from_str(&run(&mut cmd, 2)).unwrap();
-    REPORT.validate(&doc).unwrap();
-    assert_eq!(doc["error"]["kind"], "invalid_suite");
-    assert!(!sentinel.exists());
+    let (_, curve) = include_str!("../../examples/response.yaml")
+        .split_once("tests:\n")
+        .unwrap();
+    for source in [
+        GAIN.replace("rms:", "typo:"),
+        format!(
+            "{GAIN}{}",
+            curve.replace("frequency_hz: 10000", "frequency_hz: 9999")
+        ),
+        format!("{GAIN}{}", curve.replace("100, 1000,", "100, 100,")),
+        format!("{GAIN}{}", curve.replace("gain_db:", "typo:")),
+        format!(
+            "{GAIN}{}",
+            curve.replace("max: -12.6", "min: -12, max: -13")
+        ),
+    ] {
+        std::fs::write(&path, source).unwrap();
+        let doc: Value = serde_json::from_str(&run(&mut cmd, 2)).unwrap();
+        REPORT.validate(&doc).unwrap();
+        assert_eq!(doc["error"]["kind"], "invalid_suite");
+        assert!(!sentinel.exists());
+    }
     for (plugin, code, status) in [
         (
             "target/fixtures/infinity/plughost-test-delay.vst3",

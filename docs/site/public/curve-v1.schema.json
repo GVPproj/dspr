@@ -5,6 +5,7 @@
   "required": ["version"],
   "properties": {
     "version": { "const": 1 },
+    "artifacts": { "$ref": "measure-v1.schema.json#/$defs/artifacts" },
     "error": { "$ref": "measure-v1.schema.json#/properties/error" },
     "curve": { "enum": ["response", "transfer"] },
     "floor_dbfs_peak": { "const": -120 },
@@ -14,7 +15,10 @@
     }
   },
   "oneOf": [
-    { "required": ["error"], "maxProperties": 2 },
+    {
+      "required": ["error"], "additionalProperties": false,
+      "properties": { "version": true, "error": true, "artifacts": true }
+    },
     {
       "required": ["curve", "points"],
       "if": { "properties": { "points": { "contains": { "required": ["error"] } } } },

@@ -5,6 +5,7 @@
   "required": ["version"],
   "properties": {
     "version": { "const": 1 },
+    "artifacts": { "$ref": "#/$defs/artifacts" },
     "error": {
       "type": "object", "additionalProperties": false,
       "required": ["kind", "message"],
@@ -13,7 +14,10 @@
   },
   "unevaluatedProperties": false,
   "oneOf": [
-    { "required": ["error"], "maxProperties": 2 },
+    {
+      "required": ["error"], "additionalProperties": false,
+      "properties": { "version": true, "error": true, "artifacts": true }
+    },
     {
       "$anchor": "observation",
       "required": ["tool_version", "host_version", "os", "cpu", "plugin", "parameters", "sample_format", "settings", "probe", "settling", "measurement", "latency_frames", "diagnostics"],
@@ -25,6 +29,7 @@
         "tool_version": { "type": "string" }, "host_version": { "type": "string" },
         "os": { "type": "string" }, "cpu": { "type": "string" },
         "plugin": {
+          "$anchor": "plugin",
           "type": "object", "additionalProperties": false,
           "required": ["bundle", "format", "class_id", "name", "plugin_version", "binary_sha256"],
           "properties": {
@@ -37,6 +42,7 @@
         "parameters": { "type": "array", "items": { "$ref": "#/$defs/parameter" } },
         "sample_format": { "const": "float32" },
         "settings": {
+          "$anchor": "settings",
           "type": "object", "additionalProperties": false,
           "required": ["sample_rate_hz", "block_frames", "layout", "settle_ms", "measure_ms"],
           "properties": {
@@ -48,6 +54,7 @@
           }
         },
         "probe": {
+          "$anchor": "probe",
           "type": "object", "additionalProperties": false,
           "required": ["type"],
           "if": { "properties": { "type": { "const": "tone" } } },
@@ -75,6 +82,29 @@
     }
   ],
   "$defs": {
+    "artifacts": {
+      "type": "object", "additionalProperties": false,
+      "required": ["audio"],
+      "anyOf": [{ "required": ["report", "settings"] }, { "required": ["error"] }],
+      "properties": {
+        "report": { "const": "report.json" },
+        "settings": { "const": "settings.json" },
+        "error": { "$ref": "#/properties/error", "properties": { "kind": { "const": "artifact_io" } } },
+        "audio": {
+          "type": "array", "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["case_index", "point_index", "channels", "input", "output"],
+            "properties": {
+              "case_index": { "type": "integer", "minimum": 1 },
+              "point_index": { "type": "integer", "minimum": 1 },
+              "channels": { "enum": [["mono"], ["left", "right"]] },
+              "input": { "type": "string", "pattern": "^case-[1-9][0-9]*-point-[1-9][0-9]*-input[.]wav$" },
+              "output": { "type": "string", "pattern": "^case-[1-9][0-9]*-point-[1-9][0-9]*-output[.]wav$" }
+            }
+          }
+        }
+      }
+    },
     "parameter": {
       "type": "object", "additionalProperties": false,
       "required": ["id", "title", "effective_normalized", "display"],

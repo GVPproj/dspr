@@ -1,0 +1,20 @@
+version: 1
+plugin: ../target/fixtures/compressor/plughost-test-delay.vst3
+sample_rate_hz: 48000
+parameters:
+  Ratio: { text: "4:1" }
+tests:
+  - id: compressor-knee
+    probe: transfer
+    frequency_hz: 1000
+    levels_dbfs_peak: [-24, -18, -12, -6]
+    settle_ms: 1500
+    expect_points:
+      - level_dbfs_peak: -24
+        gain_db: { target: 0, tolerance: 0.2 }
+      - level_dbfs_peak: -18
+        gain_db: { target: 0, tolerance: 0.2 }
+      - level_dbfs_peak: -12
+        gain_db: { target: -4.5, tolerance: 0.2 }
+      - level_dbfs_peak: -6
+        gain_db: { target: -9, tolerance: 0.2 }

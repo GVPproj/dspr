@@ -122,6 +122,17 @@ records post-render readback; missing values or labels are null. `settings` and
 `probe` describe the request; `settling` and `measurement` give actual half-open
 ranges. Read each entry in `channels` separately. No files are written by default.
 
+To keep the report and resolved settings, choose a new or empty directory:
+
+```sh
+"$dspr" measure "$fx" tone --artifacts "$(mktemp -d)"
+```
+
+The terminal lists `report.json` and `settings.json`. With `--json`, resolve
+`artifacts` links relative to that directory. For non-finite output, the
+[raw WAVs](/guides/test/#find-the-failure-evidence) preserve invalid samples:
+inspect them numerically, not through speakers.
+
 Exit 0 means a completed observation, not a judgment of sound quality.
 Non-finite audio exits 1. Invalid requests and unavailable measurements
 exit 2; execution failures exit 3. Exits 2 and 3 include an `error` with

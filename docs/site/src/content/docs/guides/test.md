@@ -42,7 +42,8 @@ relative plugin path no longer works, so override it:
 ```sh
 tmp=$(mktemp -d)
 sed 's/target: -6.0206/target: -7.0206/' examples/gain.yaml > "$tmp/wrong.yaml"
-"$dspr" test "$tmp/wrong.yaml" --plugin target/fixtures/plughost-test-delay.vst3 --json
+"$dspr" test "$tmp/wrong.yaml" --plugin target/fixtures/plughost-test-delay.vst3 \
+  --artifacts "$tmp/evidence" --json
 echo "$?"  # 1
 ```
 
@@ -54,6 +55,28 @@ and [failure](https://github.com/GVPproj/dspr/blob/main/examples/gain-fail.json)
 absolute bundle paths were shortened. Your fingerprint can differ. Check the
 resolved `observation.plugin.bundle`, class ID, fingerprint and effective
 settings before attributing a difference to processing.
+
+## Find the failure evidence
+
+Open `$tmp/evidence/report.json`. It matches JSON stdout, even on failure.
+Resolve each link in `artifacts` relative to the directory you supplied:
+
+- [`settings.json`](/settings-v1.schema.json) records the plugin, parameters,
+  stimulus, windows and latency for each point with host readback. Check
+  `rendered`: a rejected edit can leave settings but no audio.
+- `case-1-point-1-input.wav` and `case-1-point-1-output.wav` contain **both**
+  channels, left then right, as 48 kHz float32. The input includes settling
+  (48,000 frames total). The raw output includes 480 more frames for latency.
+  Compare input **[24000, 48000)** with output **[24480, 48480)**. Don't shift
+  the already compensated JSON readings.
+- Case and point indices start at **1** in suite and stimulus order, not
+  failure order. Each failed assertion or non-finite output keeps one pair
+  per completed point. There is no WAV for the passing silence case.
+
+Use a new or empty directory for each run. A crash can leave an error and
+no resolved points; never infer silence from absent audio. If saving fails,
+`artifacts.error` reports `artifact_io` and the command exits 3. Check the
+original assertions and diagnostics too. Only linked files belong to the run.
 
 ## Write a suite for your build
 
@@ -72,10 +95,10 @@ nonempty test IDs, supported metrics, valid bounds and stimulus windows.
   [conversion and readback checks](/guides/measure/#set-and-verify-controls)
   as `measure` apply. Don't assume another format uses the same IDs or scale.
 - `sample_rate_hz`, `block_frames` and `layout` apply to the suite. Each test
-  has `id`, `probe` (`tone` or `silence`) and a nonempty `expect` mapping.
-  Use `settle_ms` and `measure_ms` per test. Only `tone` takes `frequency_hz`
-  and `level_dbfs_peak`. Defaults match [measure](/guides/measure/); tones
-  always measure at least ten cycles.
+  has `id` and `probe`. Use `expect` for `tone` or `silence`, and
+  `expect_points` for `response` or `transfer`. Set `settle_ms` and `measure_ms`
+  per test. Defaults match [measure](/guides/measure/); tones always measure
+  at least ten cycles. Silence takes no frequency or level.
 - Assert output `peak`, `rms` or signed `dc_offset` in linear sample units,
   `peak_dbfs` or `rms_dbfs` in dBFS, or `gain_db` in dB for tones. Use
   `{ target: -6.0206, tolerance: 0.01 }` or inclusive `min` and/or `max`.
@@ -86,13 +109,59 @@ nonempty test IDs, supported metrics, valid bounds and stimulus windows.
   `peak: { channel: right, max: 0.1 }`. Use `left`/`right` for stereo or
   `mono` for mono. Invalid samples on **any** channel still fail the case.
 
+## Pin curve landmarks
+
+Run the [response suite](https://github.com/GVPproj/dspr/blob/main/examples/response.yaml)
+and [transfer suite](https://github.com/GVPproj/dspr/blob/main/examples/transfer.yaml)
+against the [known filter and compressor](/guides/curves/):
+
+```sh
+"$dspr" test examples/response.yaml
+"$dspr" test examples/transfer.yaml --json
+```
+
+Both pass. The filter case measures three tones at −24 dBFS peak, but only
+checks two. At 100 Hz its **fundamental gain** is about −0.009 dB. At 10 kHz
+it is −12.739 dB, below the −12.6 dB maximum.
+
+```yaml
+- id: lowpass-landmarks
+  probe: response
+  frequencies_hz: [100, 1000, 10000]
+  level_dbfs_peak: -24
+  expect_points:
+    - frequency_hz: 100
+      gain_db: { target: 0, tolerance: 0.1 }
+    - frequency_hz: 10000
+      gain_db: { max: -12.6 }
+```
+
+For `transfer`, fix `frequency_hz` and list `levels_dbfs_peak`. Each rule
+selects one `level_dbfs_peak` and checks **RMS gain**. For example, the 4:1
+compressor should give −4.5 ± 0.2 dB at −12 dBFS peak after 1500 ms of settling.
+Change `4:1` to `2:1` in the transfer suite: only −12 and −6 dBFS peak fail,
+with errors of **+1.5 and +3 dB** respectively (exit 1).
+
+Use 1–256 distinct grid values and at least one `gain_db` rule. Select each
+point at most once, using the exact listed value. There's no interpolation or
+nearest match. All points run in grid order, even those without a rule. A
+missing gain, including a fit below the [response floor](/guides/curves/#response-a-digital-low-pass),
+can't pass. A host error or changed settings stops that curve.
+
 ## Use the result in CI
 
 Read one [v1 JSON report](/test-v1.schema.json) on stdout. A malformed suite
 has a top-level `error`. Otherwise, `results` follows suite order. Look at
 `test_id`, `status`, `window_frames`, `assertions` and the nested
-[measurement](/measure-v1.schema.json) in `observation`. The highest exit
-code across cases wins:
+[measurement](/measure-v1.schema.json) in `observation`. For a curve, read
+`window_frames`, `assertions` and `observation` inside each `points[]` entry.
+An empty `assertions` array means no rule selected that point. For `response`,
+compare `actual` with `fundamental[].fundamental_gain_db`, **not** the RMS
+gain in `observation.channels`. `worst_error` identifies the channel and
+stimulus with the largest absolute `signed_error` across measured checks,
+retaining its sign. It's null if no check could be evaluated.
+
+The highest exit code across cases wins:
 
 | Exit | Case status | Meaning |
 | --- | --- | --- |

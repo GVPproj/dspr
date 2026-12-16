@@ -18,7 +18,14 @@ fn help_is_available_without_a_host() {
     assert!(top.contains("scan") && top.contains("inspect"));
     assert!(top.contains("test"));
     let suite = run(&["test", "--help"], 0);
-    for fragment in ["<SUITE>", "--plugin", "--json", "YAML", "working directory"] {
+    for fragment in [
+        "<SUITE>",
+        "--plugin",
+        "--artifacts <DIR>",
+        "--json",
+        "YAML",
+        "working directory",
+    ] {
         assert!(suite.contains(fragment), "{suite}");
     }
     let scan = run(&["scan", "--help"], 0);
@@ -120,6 +127,7 @@ fn first_invalid_override_wins_even_before_the_probe() {
 fn tone_help_and_request_validation_do_not_need_a_host() {
     let help = run(&["measure", "local.vst3", "tone", "--help"], 0);
     for flag in [
+        "--artifacts <DIR>",
         "--frequency-hz",
         "--level-dbfs-peak",
         "--sample-rate-hz",

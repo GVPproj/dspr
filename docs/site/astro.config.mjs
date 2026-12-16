@@ -12,6 +12,8 @@ export default defineConfig({
         'index',
         'build',
         { label: 'Guides', items: [{ autogenerate: { directory: 'guides' } }] },
+        'integration',
+        { label: 'CLI reference', items: [{ autogenerate: { directory: 'reference' } }] },
       ],
     }),
   ],

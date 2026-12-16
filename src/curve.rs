@@ -153,9 +153,9 @@ impl Measurement {
 }
 
 #[derive(Serialize)]
-struct Fundamental {
-    channel: &'static str,
-    fundamental_gain_db: Option<f64>,
+pub(crate) struct Fundamental {
+    pub channel: &'static str,
+    pub fundamental_gain_db: Option<f64>,
     unavailable: Option<Unavailable>,
 }
 
@@ -167,7 +167,7 @@ struct Point {
     fundamental: Option<Vec<Fundamental>>,
 }
 
-fn fit_channels(tone: &probe::Report, audio: &probe::Audio) -> Vec<Fundamental> {
+pub(crate) fn fit_channels(tone: &probe::Report, audio: &probe::Audio) -> Vec<Fundamental> {
     let plan = &tone.plan;
     let Probe::Tone { frequency_hz, .. } = plan.probe else {
         unreachable!()
@@ -214,7 +214,10 @@ pub struct Report {
 }
 
 // Compare by ID, not parameter order, display text or read-only meters.
-fn verify_point(tone: &probe::Report, first: Option<&Point>) -> Result<(), Diagnostic> {
+pub(crate) fn verify_point(
+    tone: &probe::Report,
+    first: Option<&probe::Report>,
+) -> Result<(), Diagnostic> {
     if tone.analysis.is_none() {
         return Err(Diagnostic::invalid(
             "unavailable_window",
@@ -232,7 +235,7 @@ fn verify_point(tone: &probe::Report, first: Option<&Point>) -> Result<(), Diagn
         positions.insert(p.id, value);
     }
     let Some(first) = first else { return Ok(()) };
-    let plugin = &first.tone.plugin;
+    let plugin = &first.plugin;
     if plugin.binary_sha256 != tone.plugin.binary_sha256 || plugin.class_id != tone.plugin.class_id
     {
         return Err(Diagnostic::invalid(
@@ -240,7 +243,7 @@ fn verify_point(tone: &probe::Report, first: Option<&Point>) -> Result<(), Diagn
             "binary or class differs from point 1",
         ));
     }
-    for p in first.tone.parameters.iter().filter(|p| p.editable) {
+    for p in first.parameters.iter().filter(|p| p.editable) {
         if positions.remove(&p.id) != p.effective_normalized {
             return Err(Diagnostic::invalid(
                 "readback_mismatch",
@@ -260,12 +263,55 @@ fn verify_point(tone: &probe::Report, first: Option<&Point>) -> Result<(), Diagn
     Ok(())
 }
 
+// Non-finite samples are reported separately as invalid audio, not a missing gain.
+pub(crate) fn unavailable_gain(
+    tone: &probe::Report,
+    fundamental: Option<&[Fundamental]>,
+) -> Option<&'static str> {
+    match fundamental {
+        Some(fits) => fits
+            .iter()
+            .find(|fit| {
+                matches!(
+                    fit.unavailable,
+                    Some(Unavailable::BelowFloor | Unavailable::IllConditioned)
+                )
+            })
+            .map(|fit| fit.channel),
+        None => tone
+            .analysis
+            .as_ref()?
+            .channels
+            .iter()
+            .find(|row| row.non_finite_count == 0 && row.gain_db.is_none())
+            .map(|row| row.channel),
+    }
+}
+
 pub fn run(
     path: &Path,
     class_id: Option<&str>,
     settings: Settings,
     measurement: Measurement,
     controls: Overrides,
+) -> Result<Report, Diagnostic> {
+    run_with_artifacts(
+        path,
+        class_id,
+        settings,
+        measurement,
+        controls,
+        &mut Default::default(),
+    )
+}
+
+pub fn run_with_artifacts(
+    path: &Path,
+    class_id: Option<&str>,
+    settings: Settings,
+    measurement: Measurement,
+    controls: Overrides,
+    artifacts: &mut crate::artifacts::Artifacts,
 ) -> Result<Report, Diagnostic> {
     let plans = measurement.plans(settings)?;
     let requests = controls.requests()?;
@@ -293,8 +339,9 @@ pub fn run(
             }
         };
         if tone.rejection.is_none() {
-            tone.rejection = verify_point(&tone, report.points.first()).err();
+            tone.rejection = verify_point(&tone, report.points.first().map(|p| &p.tone)).err();
         }
+        artifacts.invalid_audio(index + 1, &tone, audio.as_ref());
         let fundamental = match (&measurement, audio) {
             (Measurement::Response { .. }, Some(audio)) => Some(fit_channels(&tone, &audio)),
             _ => None,
@@ -313,24 +360,7 @@ pub fn run(
     // the grid, but never report success for an unavailable primary metric.
     if report.error.is_none() {
         for (index, point) in report.points.iter().enumerate() {
-            let missing = match &point.fundamental {
-                Some(fits) => fits
-                    .iter()
-                    .find(|fit| {
-                        matches!(
-                            fit.unavailable,
-                            Some(Unavailable::BelowFloor | Unavailable::IllConditioned)
-                        )
-                    })
-                    .map(|fit| fit.channel),
-                None => point.tone.analysis.as_ref().and_then(|a| {
-                    a.channels
-                        .iter()
-                        .find(|row| row.non_finite_count == 0 && row.gain_db.is_none())
-                        .map(|row| row.channel)
-                }),
-            };
-            if let Some(channel) = missing {
+            if let Some(channel) = unavailable_gain(&point.tone, point.fundamental.as_deref()) {
                 report.error = Some(Diagnostic::invalid(
                     "unavailable_gain",
                     format!("point {}: {channel} {curve} gain unavailable", index + 1),
@@ -343,6 +373,14 @@ pub fn run(
 }
 
 impl Report {
+    pub fn resolved(&self) -> Vec<crate::artifacts::Resolved<'_>> {
+        self.points
+            .iter()
+            .enumerate()
+            .map(|(i, point)| crate::artifacts::Resolved::new(1, i + 1, &point.tone))
+            .collect()
+    }
+
     pub fn exit_code(&self) -> u8 {
         if let Some(error) = &self.error {
             return error.exit;

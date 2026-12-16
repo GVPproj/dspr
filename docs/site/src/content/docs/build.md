@@ -18,6 +18,22 @@ need Node.js, a plugin, or an audio device for these commands. Help works on
 all build targets. To [scan and inspect effects](/guides/scan-inspect/), build
 with `cargo build --features hosting` on Apple Silicon macOS 15+.
 
+## Refresh the CLI reference
+
+Edit command help in the Rust clap definitions, not in the generated
+[CLI reference](/reference/dspr/). From the repository root, regenerate the
+pages and check them the same way as documentation CI:
+
+```sh
+cargo run --locked --no-default-features --example cli_reference
+cargo run --locked --no-default-features --example cli_reference -- --check
+```
+
+The first command updates `docs/site/src/content/docs/reference/`. The second
+fails on missing, changed or obsolete pages without writing them. Both use
+`examples/commands/mod.rs` to build the command tree in memory. Neither runs
+dspr, loads a plugin, starts a helper or needs Node.js.
+
 ## Preview and verify the docs
 
 For the Astro Starlight site, use Node.js 24 and npm. From the repository root:

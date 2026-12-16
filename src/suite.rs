@@ -5,7 +5,9 @@ mod spec;
 #[cfg(test)]
 mod tests;
 
+use crate::artifacts::Artifacts;
 use crate::controls::Request;
+use crate::curve::{self, Fundamental};
 use crate::host::Diagnostic;
 use crate::probe::{self, Channel, Plan, Probe};
 use serde::{Deserialize, Serialize};
@@ -19,8 +21,26 @@ struct Suite {
     cases: Vec<Case>,
 }
 
-struct Case {
-    id: String,
+enum Case {
+    Single {
+        id: String,
+        point: Point,
+    },
+    Curve {
+        id: String,
+        curve: Curve,
+        points: Vec<Point>,
+    },
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Curve {
+    Response,
+    Transfer,
+}
+
+struct Point {
     plan: Plan,
     assertions: Vec<Assertion>,
 }
@@ -155,9 +175,21 @@ struct Check {
 }
 
 impl Assertion {
-    fn evaluate(self, analysis: Option<&probe::Analysis>) -> Check {
+    fn evaluate(
+        self,
+        analysis: Option<&probe::Analysis>,
+        fundamental: Option<&[Fundamental]>,
+    ) -> Check {
         let channel = analysis.and_then(|a| a.channels.iter().find(|c| c.channel == self.channel));
-        let actual = channel.and_then(|c| self.metric.read(c));
+        // A response checks the fitted fundamental, never the broadband RMS gain.
+        let actual = channel.and_then(|c| match fundamental {
+            Some(fits) => {
+                fits.iter()
+                    .find(|f| f.channel == c.channel)?
+                    .fundamental_gain_db
+            }
+            None => self.metric.read(c),
+        });
         let (status, signed_error) = match actual {
             Some(value) => {
                 let (pass, error) = self.expected.compare(value);
@@ -196,52 +228,222 @@ enum Observation {
 struct CaseResult {
     test_id: String,
     status: Status,
+    #[serde(flatten)]
+    detail: Detail,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Detail {
+    Single(Reading),
+    Curve {
+        curve: Curve,
+        points: Vec<CurvePoint>,
+        worst_error: Option<WorstError>,
+    },
+}
+
+#[derive(Serialize)]
+struct Reading {
     window_frames: Option<[usize; 2]>,
     assertions: Vec<Check>,
     observation: Observation,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fundamental: Option<Vec<Fundamental>>,
 }
 
-impl Case {
-    fn run(self, render: impl FnOnce(Plan) -> Result<probe::Report, Diagnostic>) -> CaseResult {
-        let observation = match render(self.plan) {
-            Ok(data) if data.analysis.is_none() && data.rejection.is_none() => Observation::Error {
-                version: 1,
-                error: Diagnostic::invalid("unavailable_window", "no audio returned"),
-            },
-            Ok(data) => Observation::Measured {
-                version: 1,
-                data: Box::new(data),
-            },
-            Err(error) => Observation::Error { version: 1, error },
-        };
-        let (analysis, rejection, window_frames) = match &observation {
-            Observation::Error { error, .. } => (None, Some(error), None),
-            Observation::Measured { data, .. } => {
-                let window = &data.plan.measurement;
-                let frames = data.analysis.as_ref().map(|_| [window.start, window.end]);
-                (data.analysis.as_ref(), data.rejection.as_ref(), frames)
+#[derive(Serialize)]
+struct CurvePoint {
+    frequency_hz: f64,
+    level_dbfs_peak: f64,
+    status: Status,
+    #[serde(flatten)]
+    reading: Reading,
+}
+
+#[derive(Serialize)]
+struct WorstError {
+    frequency_hz: f64,
+    level_dbfs_peak: f64,
+    channel: &'static str,
+    metric: Metric,
+    signed_error: f64,
+}
+
+type Render = Result<(probe::Report, Option<probe::Audio>), Diagnostic>;
+
+impl Point {
+    fn run(
+        self,
+        render: impl FnOnce(Plan) -> Render,
+        curve: Option<Curve>,
+        first: Option<&probe::Report>,
+        failure: impl FnOnce(&probe::Report, &probe::Audio),
+    ) -> (Status, Reading) {
+        let (mut data, audio) = match render(self.plan) {
+            Ok((data, audio))
+                if data.rejection.is_some() || (data.analysis.is_some() && audio.is_some()) =>
+            {
+                (data, audio)
+            }
+            result => {
+                let error = result.err().unwrap_or_else(|| {
+                    Diagnostic::invalid("unavailable_window", "no audio returned")
+                });
+                let status = if error.exit == 3 {
+                    Status::ExecutionError
+                } else {
+                    Status::EnvironmentError
+                };
+                return (
+                    status,
+                    Reading {
+                        assertions: self
+                            .assertions
+                            .into_iter()
+                            .map(|a| a.evaluate(None, None))
+                            .collect(),
+                        window_frames: None,
+                        observation: Observation::Error { version: 1, error },
+                        fundamental: None,
+                    },
+                );
             }
         };
-        let mut status = match rejection {
+        if curve.is_some() && data.rejection.is_none() {
+            data.rejection = curve::verify_point(&data, first).err();
+        }
+        let analysis = data.analysis.as_ref();
+        let fundamental = match (curve, &audio, analysis) {
+            (Some(Curve::Response), Some(audio), Some(_)) => {
+                Some(curve::fit_channels(&data, audio))
+            }
+            _ => None,
+        };
+        let invalid_audio = analysis.is_some_and(|a| a.first_non_finite.is_some());
+        let mut status = match &data.rejection {
             Some(e) if e.exit == 3 => Status::ExecutionError,
             Some(_) => Status::EnvironmentError,
-            None if analysis.is_some_and(|a| a.first_non_finite.is_some()) => Status::InvalidAudio,
+            None if curve.is_some()
+                && curve::unavailable_gain(&data, fundamental.as_deref()).is_some() =>
+            {
+                Status::Unavailable
+            }
+            None if invalid_audio => Status::InvalidAudio,
             None => Status::Pass,
         };
         let mut assertions = Vec::new();
         for rule in self.assertions {
-            let check = rule.evaluate(analysis.filter(|_| rejection.is_none()));
+            let check = rule.evaluate(
+                analysis.filter(|_| data.rejection.is_none()),
+                fundamental.as_deref(),
+            );
             if check.status.exit_code() > status.exit_code() {
                 status = check.status;
             }
             assertions.push(check);
         }
-        CaseResult {
-            test_id: self.id,
+        if let Some(audio) = &audio
+            && (invalid_audio || assertions.iter().any(|c| c.status == Status::Fail))
+        {
+            failure(&data, audio);
+        }
+        let window = &data.plan.measurement;
+        (
             status,
-            window_frames,
-            assertions,
-            observation,
+            Reading {
+                window_frames: analysis.map(|_| [window.start, window.end]),
+                assertions,
+                observation: Observation::Measured {
+                    version: 1,
+                    data: Box::new(data),
+                },
+                fundamental,
+            },
+        )
+    }
+}
+
+impl Case {
+    fn run(
+        self,
+        mut render: impl FnMut(Plan) -> Render,
+        mut failure: impl FnMut(usize, &probe::Report, &probe::Audio),
+    ) -> CaseResult {
+        let (test_id, curve, planned) = match self {
+            Self::Single { id, point } => {
+                let (status, reading) = point.run(render, None, None, |report, audio| {
+                    failure(1, report, audio)
+                });
+                return CaseResult {
+                    test_id: id,
+                    status,
+                    detail: Detail::Single(reading),
+                };
+            }
+            Self::Curve { id, curve, points } => (id, curve, points),
+        };
+        let mut status = Status::Pass;
+        let mut points: Vec<CurvePoint> = Vec::with_capacity(planned.len());
+        let mut worst_error: Option<WorstError> = None;
+        for (i, point) in planned.into_iter().enumerate() {
+            let probe = point.plan.probe;
+            let first = points.first().and_then(|p| match &p.reading.observation {
+                Observation::Measured { data, .. } => Some(data.as_ref()),
+                Observation::Error { .. } => None,
+            });
+            let (point_status, reading) =
+                point.run(&mut render, Some(curve), first, |report, audio| {
+                    failure(i + 1, report, audio)
+                });
+            if point_status.exit_code() > status.exit_code() {
+                status = point_status;
+            }
+            let Probe::Tone {
+                frequency_hz,
+                level_dbfs_peak,
+            } = probe
+            else {
+                unreachable!()
+            };
+            for check in &reading.assertions {
+                if let Some(signed_error) = check.signed_error
+                    && worst_error
+                        .as_ref()
+                        .is_none_or(|w| signed_error.abs() > w.signed_error.abs())
+                {
+                    worst_error = Some(WorstError {
+                        frequency_hz,
+                        level_dbfs_peak,
+                        channel: check.assertion.channel,
+                        metric: check.assertion.metric,
+                        signed_error,
+                    });
+                }
+            }
+            points.push(CurvePoint {
+                frequency_hz,
+                level_dbfs_peak,
+                status: point_status,
+                reading,
+            });
+            // As in `measure`, stop this curve on host errors or changed settings,
+            // but collect every point after a failed or unavailable gain.
+            if matches!(
+                point_status,
+                Status::EnvironmentError | Status::ExecutionError
+            ) {
+                break;
+            }
+        }
+        CaseResult {
+            test_id,
+            status,
+            detail: Detail::Curve {
+                curve,
+                points,
+                worst_error,
+            },
         }
     }
 }
@@ -257,18 +459,16 @@ pub struct Report {
 impl Suite {
     fn execute(
         self,
-        mut render: impl FnMut(
-            &Path,
-            Option<&str>,
-            Plan,
-            &[Request],
-        ) -> Result<probe::Report, Diagnostic>,
+        mut render: impl FnMut(&Path, Option<&str>, Plan, &[Request]) -> Render,
+        mut failure: impl FnMut(usize, usize, &probe::Report, &probe::Audio),
     ) -> Report {
         let mut exit_code = 0;
         let mut results = Vec::new();
-        for case in self.cases {
-            let result =
-                case.run(|plan| render(&self.path, self.class_id.as_deref(), plan, &self.requests));
+        for (i, case) in self.cases.into_iter().enumerate() {
+            let result = case.run(
+                |plan| render(&self.path, self.class_id.as_deref(), plan, &self.requests),
+                |point, report, audio| failure(i + 1, point, report, audio),
+            );
             exit_code = exit_code.max(result.status.exit_code());
             results.push(result);
         }
@@ -282,67 +482,131 @@ impl Suite {
 }
 
 pub fn run(path: &Path, plugin: Option<&Path>) -> Result<Report, Diagnostic> {
+    run_with_artifacts(path, plugin, &mut Artifacts::default())
+}
+
+pub fn run_with_artifacts(
+    path: &Path,
+    plugin: Option<&Path>,
+    artifacts: &mut Artifacts,
+) -> Result<Report, Diagnostic> {
     let source = std::fs::read_to_string(path)
         .map_err(|e| Diagnostic::invalid("invalid_suite", format!("{}: {e}", path.display())))?;
     let suite = Suite::parse(&source, path.parent().unwrap_or(Path::new("")), plugin)?;
-    Ok(suite.execute(|path, class_id, plan, controls| {
-        probe::render(path, class_id, plan, controls).map(|(report, _audio)| report)
+    Ok(suite.execute(probe::render, |case, point, report, audio| {
+        artifacts.failure(case, point, report, audio);
     }))
 }
 
 impl Report {
+    pub fn resolved<'a>(&'a self) -> Vec<crate::artifacts::Resolved<'a>> {
+        let mut settings = Vec::new();
+        for (i, case) in self.results.iter().enumerate() {
+            let mut collect = |point, reading: &'a Reading| {
+                if let Observation::Measured { data, .. } = &reading.observation {
+                    settings.push(crate::artifacts::Resolved::new(i + 1, point, data));
+                }
+            };
+            match &case.detail {
+                Detail::Single(reading) => collect(1, reading),
+                Detail::Curve { points, .. } => {
+                    for (j, point) in points.iter().enumerate() {
+                        collect(j + 1, &point.reading);
+                    }
+                }
+            }
+        }
+        settings
+    }
+
     pub fn print(&self) {
         println!("{}", self.plugin.display());
         for case in &self.results {
             println!("{:?}  {}", case.status, case.test_id);
-            let error = match &case.observation {
-                Observation::Error { error, .. } => Some(error),
-                Observation::Measured { data, .. } => {
-                    match data.plan.probe {
-                        Probe::Tone {
-                            frequency_hz,
-                            level_dbfs_peak,
-                        } => print!("  tone {frequency_hz} Hz at {level_dbfs_peak} dBFS peak"),
-                        Probe::Silence => print!("  silence"),
-                    }
-                    if let Some([start, end]) = case.window_frames {
-                        print!("  frames [{start}, {end})");
-                    }
+            match &case.detail {
+                Detail::Single(reading) => reading.print(&case.test_id),
+                Detail::Curve {
+                    curve,
+                    points,
+                    worst_error,
+                } => {
                     println!(
-                        "  class {}  sha256 {}",
-                        data.plugin.class_id, data.plugin.binary_sha256
+                        "  {}",
+                        match curve {
+                            Curve::Response => "response (fundamental gain)",
+                            Curve::Transfer => "transfer (RMS gain)",
+                        }
                     );
-                    if let Some(fault) = data
-                        .analysis
-                        .as_ref()
-                        .and_then(|a| a.first_non_finite.as_ref())
-                    {
-                        eprintln!(
-                            "{}: non-finite output on {} at frame {}",
-                            case.test_id, fault.channel, fault.frame
+                    for point in points {
+                        print!("  {:?}", point.status);
+                        if matches!(point.reading.observation, Observation::Error { .. }) {
+                            println!(
+                                "  tone {} Hz at {} dBFS peak",
+                                point.frequency_hz, point.level_dbfs_peak
+                            );
+                        }
+                        point.reading.print(&case.test_id);
+                    }
+                    if let Some(w) = worst_error {
+                        println!(
+                            "  worst {} error {:+.6} dB on {} at {} Hz, {} dBFS peak",
+                            w.metric, w.signed_error, w.channel, w.frequency_hz, w.level_dbfs_peak
                         );
                     }
-                    data.rejection.as_ref()
                 }
-            };
-            if let Some(error) = error {
-                eprintln!("{}: {}: {}", case.test_id, error.kind, error.message);
             }
-            for check in &case.assertions {
-                let a = &check.assertion;
-                print!("  {:?}  {} {}", check.status, a.channel, a.metric);
-                if let (Some(actual), Some(delta)) = (check.actual, check.signed_error) {
-                    if matches!(
-                        a.metric,
-                        Metric::GainDb | Metric::RmsDbfs | Metric::PeakDbfs
-                    ) {
-                        print!(" {actual:.6} (error {delta:+.6})");
-                    } else {
-                        print!(" {actual:.6e} (error {delta:+.6e})");
+        }
+    }
+}
+
+impl Reading {
+    fn print(&self, test_id: &str) {
+        let error = match &self.observation {
+            Observation::Error { error, .. } => Some(error),
+            Observation::Measured { data, .. } => {
+                match data.plan.probe {
+                    Probe::Tone {
+                        frequency_hz,
+                        level_dbfs_peak,
+                    } => print!("  tone {frequency_hz} Hz at {level_dbfs_peak} dBFS peak"),
+                    Probe::Silence => print!("  silence"),
+                }
+                if let Some([start, end]) = self.window_frames {
+                    print!("  frames [{start}, {end})");
+                }
+                println!(
+                    "  class {}  sha256 {}",
+                    data.plugin.class_id, data.plugin.binary_sha256
+                );
+                if let Some(fault) = data
+                    .analysis
+                    .as_ref()
+                    .and_then(|a| a.first_non_finite.as_ref())
+                {
+                    eprintln!(
+                        "{}: non-finite output on {} at frame {}",
+                        test_id, fault.channel, fault.frame
+                    );
+                }
+                data.rejection.as_ref()
+            }
+        };
+        if let Some(error) = error {
+            eprintln!("{}: {}: {}", test_id, error.kind, error.message);
+        }
+        for check in &self.assertions {
+            let a = &check.assertion;
+            print!("  {:?}  {} {}", check.status, a.channel, a.metric);
+            if let (Some(actual), Some(delta)) = (check.actual, check.signed_error) {
+                match a.metric {
+                    Metric::GainDb => print!(" {actual:.6} dB (error {delta:+.6} dB)"),
+                    Metric::RmsDbfs | Metric::PeakDbfs => {
+                        print!(" {actual:.6} dBFS (error {delta:+.6} dB)")
                     }
+                    _ => print!(" {actual:.6e} (error {delta:+.6e})"),
                 }
-                println!("  expected {}", a.expected);
             }
+            println!("  expected {}", a.expected);
         }
     }
 }

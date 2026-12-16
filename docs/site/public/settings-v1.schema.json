@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "dspr resolved settings v1",
+  "type": "object", "additionalProperties": false,
+  "required": ["version", "points"],
+  "properties": {
+    "version": { "const": 1 },
+    "points": {
+      "type": "array", "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["case_index", "point_index", "plugin", "parameters", "sample_format", "settings", "probe", "settling", "measurement", "latency_frames", "rendered"],
+        "properties": {
+          "case_index": { "type": "integer", "minimum": 1 },
+          "point_index": { "type": "integer", "minimum": 1 },
+          "plugin": { "$ref": "measure-v1.schema.json#plugin" },
+          "parameters": { "type": "array", "items": { "$ref": "measure-v1.schema.json#/$defs/parameter" } },
+          "sample_format": { "const": "float32" },
+          "settings": { "$ref": "measure-v1.schema.json#settings" },
+          "probe": { "$ref": "measure-v1.schema.json#probe" },
+          "settling": { "$ref": "measure-v1.schema.json#/$defs/window" },
+          "measurement": { "$ref": "measure-v1.schema.json#/$defs/window" },
+          "latency_frames": { "type": "integer", "minimum": 0 },
+          "rendered": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

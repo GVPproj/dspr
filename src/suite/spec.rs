@@ -1,7 +1,8 @@
 //! Read and validate the entire suite before starting the first helper.
 
-use super::{Assertion, Case, Expected, Metric, Suite};
+use super::{Assertion, Case, Curve, Expected, Metric, Point, Suite};
 use crate::controls::{Mode, Overrides, Request};
+use crate::curve::Measurement;
 use crate::host::Diagnostic;
 use crate::probe::{
     DEFAULT_FREQUENCY_HZ, DEFAULT_LEVEL_DBFS_PEAK, DEFAULT_SETTINGS, Layout, Plan, Probe, Settings,
@@ -26,15 +27,43 @@ struct Document {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Test {
     id: String,
-    probe: String,
-    frequency_hz: Option<f64>,
-    level_dbfs_peak: Option<f64>,
     settle_ms: Option<f64>,
     measure_ms: Option<f64>,
-    expect: Mapping,
+    #[serde(flatten)]
+    probe: TestProbe,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "probe", rename_all = "lowercase", deny_unknown_fields)]
+enum TestProbe {
+    Tone {
+        frequency_hz: Option<f64>,
+        level_dbfs_peak: Option<f64>,
+        expect: Mapping,
+    },
+    Silence {
+        expect: Mapping,
+    },
+    Response {
+        frequencies_hz: Vec<f64>,
+        level_dbfs_peak: Option<f64>,
+        expect_points: Vec<PointRule>,
+    },
+    Transfer {
+        frequency_hz: Option<f64>,
+        levels_dbfs_peak: Vec<f64>,
+        expect_points: Vec<PointRule>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PointRule {
+    frequency_hz: Option<f64>,
+    level_dbfs_peak: Option<f64>,
+    gain_db: Rule,
 }
 
 #[derive(Deserialize)]
@@ -94,74 +123,176 @@ fn controls(parameters: Mapping) -> Result<Vec<Request>, Diagnostic> {
     edits.requests()
 }
 
-impl Test {
-    fn prepare(self, settings: Settings) -> Result<Case, Diagnostic> {
-        let probe = match self.probe.as_str() {
-            "tone" => Probe::Tone {
-                frequency_hz: self.frequency_hz.unwrap_or(DEFAULT_FREQUENCY_HZ),
-                level_dbfs_peak: self.level_dbfs_peak.unwrap_or(DEFAULT_LEVEL_DBFS_PEAK),
-            },
-            "silence" if self.frequency_hz.is_none() && self.level_dbfs_peak.is_none() => {
-                Probe::Silence
-            }
-            "silence" => return Err(invalid("silence does not take frequency or level")),
-            _ => return Err(invalid("expected probe tone or silence")),
-        };
-        let plan = Plan::new(settings, probe)?;
-        let mut assertions = Vec::new();
-        for (name, value) in self.expect {
-            let metric: Metric = yaml_serde::from_value(name).map_err(invalid)?;
-            if matches!((probe, metric), (Probe::Silence, Metric::GainDb)) {
-                return Err(invalid("gain_db requires a tone reference"));
-            }
-            let rule: Rule = yaml_serde::from_value(value).map_err(invalid)?;
-            let expected = match (rule.target, rule.tolerance, rule.min, rule.max) {
-                (Some(target), Some(tolerance), None, None)
-                    if tolerance >= 0.0
-                        && (target - tolerance).is_finite()
-                        && (target + tolerance).is_finite() =>
-                {
-                    Expected::Target { target, tolerance }
-                }
-                (None, None, min, max)
-                    if (min.is_some() || max.is_some())
-                        && min.zip(max).is_none_or(|(lo, hi)| lo <= hi) =>
-                {
-                    Expected::Bounds { min, max }
-                }
-                _ => {
-                    return Err(invalid(format!(
-                        "{metric}: supply a target and nonnegative tolerance or inclusive min/max bounds"
-                    )));
-                }
-            };
-            let channels = settings.layout.channels();
-            if let Some(scope) = rule.channel.as_deref()
-                && !channels.contains(&scope)
+impl Rule {
+    fn expand(self, metric: Metric, layout: Layout) -> Result<Vec<Assertion>, Diagnostic> {
+        let expected = match (self.target, self.tolerance, self.min, self.max) {
+            (Some(target), Some(tolerance), None, None)
+                if tolerance >= 0.0
+                    && (target - tolerance).is_finite()
+                    && (target + tolerance).is_finite() =>
             {
+                Expected::Target { target, tolerance }
+            }
+            (None, None, min, max)
+                if (min.is_some() || max.is_some())
+                    && min.zip(max).is_none_or(|(lo, hi)| lo <= hi) =>
+            {
+                Expected::Bounds { min, max }
+            }
+            _ => {
                 return Err(invalid(format!(
-                    "{metric}: unknown channel {scope} for this layout"
+                    "{metric}: supply a target and nonnegative tolerance or inclusive min/max bounds"
                 )));
             }
-            for &channel in channels {
-                if rule.channel.as_deref().is_none_or(|scope| channel == scope) {
-                    assertions.push(Assertion {
-                        channel,
-                        metric,
-                        expected,
-                    });
-                }
+        };
+        let channels = layout.channels();
+        if let Some(scope) = self.channel.as_deref()
+            && !channels.contains(&scope)
+        {
+            return Err(invalid(format!(
+                "{metric}: unknown channel {scope} for this layout"
+            )));
+        }
+        Ok(channels
+            .iter()
+            .copied()
+            .filter(|&channel| self.channel.as_deref().is_none_or(|scope| channel == scope))
+            .map(|channel| Assertion {
+                channel,
+                metric,
+                expected,
+            })
+            .collect())
+    }
+}
+
+impl Test {
+    fn prepare(self, settings: Settings) -> Result<Case, Diagnostic> {
+        let id = self.id;
+        match self.probe {
+            TestProbe::Tone {
+                frequency_hz,
+                level_dbfs_peak,
+                expect,
+            } => {
+                let probe = Probe::Tone {
+                    frequency_hz: frequency_hz.unwrap_or(DEFAULT_FREQUENCY_HZ),
+                    level_dbfs_peak: level_dbfs_peak.unwrap_or(DEFAULT_LEVEL_DBFS_PEAK),
+                };
+                single(id, settings, probe, expect)
+            }
+            TestProbe::Silence { expect } => single(id, settings, Probe::Silence, expect),
+            TestProbe::Response {
+                frequencies_hz,
+                level_dbfs_peak,
+                expect_points,
+            } => {
+                let measurement = Measurement::Response {
+                    frequencies_hz,
+                    from_hz: None,
+                    to_hz: None,
+                    points: None,
+                    level_dbfs_peak: level_dbfs_peak.unwrap_or(DEFAULT_LEVEL_DBFS_PEAK),
+                };
+                curve(id, settings, measurement, expect_points)
+            }
+            TestProbe::Transfer {
+                levels_dbfs_peak,
+                frequency_hz,
+                expect_points,
+            } => {
+                let measurement = Measurement::Transfer {
+                    levels_dbfs_peak,
+                    frequency_hz: frequency_hz.unwrap_or(DEFAULT_FREQUENCY_HZ),
+                };
+                curve(id, settings, measurement, expect_points)
             }
         }
-        if assertions.is_empty() {
-            return Err(invalid("expect must contain at least one assertion"));
-        }
-        Ok(Case {
-            id: self.id,
-            plan,
-            assertions,
-        })
     }
+}
+
+fn single(
+    id: String,
+    settings: Settings,
+    probe: Probe,
+    expect: Mapping,
+) -> Result<Case, Diagnostic> {
+    let plan = Plan::new(settings, probe)?;
+    let mut assertions = Vec::new();
+    for (name, value) in expect {
+        let metric: Metric = yaml_serde::from_value(name).map_err(invalid)?;
+        if matches!((probe, metric), (Probe::Silence, Metric::GainDb)) {
+            return Err(invalid("gain_db requires a tone reference"));
+        }
+        let rule: Rule = yaml_serde::from_value(value).map_err(invalid)?;
+        assertions.extend(rule.expand(metric, settings.layout)?);
+    }
+    if assertions.is_empty() {
+        return Err(invalid("expect must contain at least one assertion"));
+    }
+    Ok(Case::Single {
+        id,
+        point: Point { plan, assertions },
+    })
+}
+
+fn curve(
+    id: String,
+    settings: Settings,
+    measurement: Measurement,
+    rules: Vec<PointRule>,
+) -> Result<Case, Diagnostic> {
+    if rules.is_empty() {
+        return Err(invalid("expect_points must select at least one point"));
+    }
+    // A grid has at most 256 entries. Compare the requested f64 values directly,
+    // including -0 == 0, without a tolerance or nearest-neighbour search.
+    let plans = measurement.plans(settings)?;
+    let (curve, grid) = match measurement {
+        Measurement::Response { frequencies_hz, .. } => (Curve::Response, frequencies_hz),
+        Measurement::Transfer {
+            levels_dbfs_peak, ..
+        } => (Curve::Transfer, levels_dbfs_peak),
+        Measurement::Single(_) => unreachable!(),
+    };
+    for (i, value) in grid.iter().enumerate() {
+        if grid[..i].contains(value) {
+            return Err(invalid(format!(
+                "ambiguous curve point: {value} occurs more than once"
+            )));
+        }
+    }
+    let mut points: Vec<_> = plans
+        .into_iter()
+        .map(|plan| Point {
+            plan,
+            assertions: Vec::new(),
+        })
+        .collect();
+    for rule in rules {
+        let value = match (curve, rule.frequency_hz, rule.level_dbfs_peak) {
+            (Curve::Response, Some(hz), None) => hz,
+            (Curve::Transfer, None, Some(level)) => level,
+            (Curve::Response, ..) => {
+                return Err(invalid("select response points by frequency_hz only"));
+            }
+            (Curve::Transfer, ..) => {
+                return Err(invalid("select transfer points by level_dbfs_peak only"));
+            }
+        };
+        let index = grid
+            .iter()
+            .position(|&v| v == value)
+            .ok_or_else(|| invalid(format!("no curve point matches {value}")))?;
+        let point = &mut points[index];
+        if !point.assertions.is_empty() {
+            return Err(invalid(format!(
+                "duplicate selector for curve point {value}"
+            )));
+        }
+        point.assertions = rule.gain_db.expand(Metric::GainDb, settings.layout)?;
+    }
+    Ok(Case::Curve { id, curve, points })
 }
 
 impl Suite {

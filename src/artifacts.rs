@@ -1,0 +1,264 @@
+//! Optional run evidence. Paths in the manifest are relative to the requested
+//! directory. Only one-based ordinals, never plugin or suite text, form names.
+
+use crate::host::Diagnostic;
+use crate::probe::{Audio, EffectiveParameter, Plan, Plugin, Report};
+use serde::Serialize;
+use std::fs::{self, File};
+use std::io::{self, BufWriter, Write};
+use std::path::{Path, PathBuf};
+
+const REPORT: &str = "report.json";
+const SETTINGS: &str = "settings.json";
+
+#[derive(Serialize)]
+struct Recording {
+    case_index: usize,
+    point_index: usize,
+    channels: &'static [&'static str],
+    input: String,
+    output: String,
+}
+
+/// Settings actually returned by the host. A rejected edit may have a plan
+/// and parameter readback even when processing never started.
+#[derive(Serialize)]
+pub struct Resolved<'a> {
+    case_index: usize,
+    point_index: usize,
+    plugin: &'a Plugin,
+    parameters: &'a [EffectiveParameter],
+    sample_format: &'static str,
+    #[serde(flatten)]
+    plan: &'a Plan,
+    latency_frames: u32,
+    rendered: bool,
+}
+
+impl<'a> Resolved<'a> {
+    pub fn new(case_index: usize, point_index: usize, report: &'a Report) -> Self {
+        Self {
+            case_index,
+            point_index,
+            plugin: &report.plugin,
+            parameters: &report.parameters,
+            sample_format: report.sample_format,
+            plan: &report.plan,
+            latency_frames: report.latency_frames,
+            rendered: report.analysis.is_some(),
+        }
+    }
+}
+
+/// Disabled by default. Capture a write failure separately from the experiment:
+/// even an unusable destination must not suppress the plugin diagnostics.
+#[derive(Default, Serialize)]
+pub struct Artifacts {
+    #[serde(skip)]
+    dir: PathBuf,
+    #[serde(skip)]
+    reserved: Option<File>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    report: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    settings: Option<&'static str>,
+    audio: Vec<Recording>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<Diagnostic>,
+}
+
+impl Artifacts {
+    pub fn new(dir: PathBuf) -> Self {
+        let mut artifacts = Self {
+            dir,
+            ..Self::default()
+        };
+        match artifacts.reserve() {
+            Ok(file) => {
+                artifacts.reserved = Some(file);
+                artifacts.report = Some(REPORT);
+            }
+            Err(e) => artifacts.record_error(e),
+        }
+        artifacts
+    }
+
+    // Claim the directory before recording any audio. create_new also refuses
+    // pre-existing symlinks and competing writers that passed the empty check.
+    fn reserve(&self) -> io::Result<File> {
+        fs::create_dir_all(&self.dir)?;
+        if fs::read_dir(&self.dir)?.next().transpose()?.is_some() {
+            return Err(io::Error::other("expected a new or empty directory"));
+        }
+        File::create_new(self.dir.join(REPORT))
+    }
+
+    fn record_error(&mut self, error: io::Error) {
+        self.error = Some(Diagnostic {
+            kind: "artifact_io",
+            message: format!("{}: {error}", self.dir.display()),
+            exit: 3,
+        });
+    }
+
+    pub(crate) fn invalid_audio(
+        &mut self,
+        point_index: usize,
+        report: &Report,
+        audio: Option<&Audio>,
+    ) {
+        if let Some(audio) = audio
+            && report
+                .analysis
+                .as_ref()
+                .is_some_and(|a| a.first_non_finite.is_some())
+        {
+            self.failure(1, point_index, report, audio);
+        }
+    }
+
+    /// Save one pair per failed point, with all channels in layout order.
+    /// `probe::render` has already validated the raw lengths and channel count.
+    pub(crate) fn failure(
+        &mut self,
+        case_index: usize,
+        point_index: usize,
+        report: &Report,
+        audio: &Audio,
+    ) {
+        if self.reserved.is_none() || self.error.is_some() {
+            return;
+        }
+        let settings = report.plan.settings;
+        let channels = settings.layout.channels();
+        let prefix = format!("case-{case_index}-point-{point_index}");
+        let input = format!("{prefix}-input.wav");
+        let output = format!("{prefix}-output.wav");
+        let input_path = self.dir.join(&input);
+        let inputs = [audio.input.as_slice(); 2];
+        let outputs: Vec<_> = audio.output.iter().map(Vec::as_slice).collect();
+        if let Err(e) = wav(
+            &input_path,
+            settings.sample_rate_hz,
+            &inputs[..channels.len()],
+        ) {
+            self.record_error(e);
+        } else if let Err(e) = wav(&self.dir.join(&output), settings.sample_rate_hz, &outputs) {
+            let _ = fs::remove_file(input_path);
+            self.record_error(e);
+        } else {
+            self.audio.push(Recording {
+                case_index,
+                point_index,
+                channels,
+                input,
+                output,
+            });
+        }
+    }
+
+    pub fn save_settings(&mut self, points: Vec<Resolved<'_>>) {
+        if self.reserved.is_none() {
+            return;
+        }
+        #[derive(Serialize)]
+        struct Settings<'a> {
+            version: u8,
+            points: Vec<Resolved<'a>>,
+        }
+        let result = write_new(&self.dir.join(SETTINGS), |writer| {
+            serde_json::to_writer_pretty(writer, &Settings { version: 1, points })?;
+            Ok(())
+        });
+        match result {
+            Ok(()) => self.settings = Some(SETTINGS),
+            Err(e) => self.record_error(e),
+        }
+    }
+
+    /// Returns false if stdout must be regenerated without the report link.
+    pub fn save_report(&mut self, json: &str) -> bool {
+        if let Some(mut file) = self.reserved.take()
+            && let Err(e) = writeln!(file, "{json}")
+        {
+            drop(file);
+            let _ = fs::remove_file(self.dir.join(REPORT));
+            self.report = None;
+            self.record_error(e);
+            return false;
+        }
+        true
+    }
+
+    pub fn print(&self) {
+        for path in self.report.into_iter().chain(self.settings).chain(
+            self.audio
+                .iter()
+                .flat_map(|a| [a.input.as_str(), a.output.as_str()]),
+        ) {
+            println!("  {}", self.dir.join(path).display());
+        }
+        if let Some(error) = &self.error {
+            eprintln!("{}: {}", error.kind, error.message);
+        }
+    }
+}
+
+fn write_new(
+    path: &Path,
+    write: impl FnOnce(&mut BufWriter<File>) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut writer = BufWriter::new(File::create_new(path)?);
+    if let Err(error) = write(&mut writer).and_then(|_| writer.flush()) {
+        drop(writer);
+        let _ = fs::remove_file(path);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn wav(path: &Path, sample_rate: u32, channels: &[&[f32]]) -> io::Result<()> {
+    let spec = hound::WavSpec {
+        channels: channels.len() as u16,
+        sample_rate,
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
+    };
+    write_new(path, |writer| {
+        let mut wav = hound::WavWriter::new(writer, spec).map_err(io::Error::other)?;
+        for frame in 0..channels[0].len() {
+            for channel in channels {
+                wav.write_sample(channel[frame]).map_err(io::Error::other)?;
+            }
+        }
+        wav.finalize().map_err(io::Error::other)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wav_keeps_float_bits_and_channel_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let left = [-1.5_f32, f32::from_bits(0x7fc01234), -0.0];
+        let right = [1.25_f32, f32::INFINITY, 0.25];
+        let channels = [left.as_slice(), right.as_slice()];
+        for count in [1, 2] {
+            let file = dir.path().join(format!("{count}.wav"));
+            wav(&file, 44100, &channels[..count]).unwrap();
+            let reader = hound::WavReader::open(file).unwrap();
+            assert_eq!(reader.spec().channels as usize, count);
+            assert_eq!(reader.spec().sample_rate, 44100);
+            let mut samples = reader.into_samples::<f32>();
+            for i in 0..left.len() {
+                for channel in &channels[..count] {
+                    let sample = samples.next().unwrap().unwrap();
+                    assert_eq!(sample.to_bits(), channel[i].to_bits());
+                }
+            }
+            assert!(samples.next().is_none());
+        }
+    }
+}

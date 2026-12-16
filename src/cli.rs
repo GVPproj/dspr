@@ -20,7 +20,7 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Measure a trusted effect in a fresh helper instance per point, without writing files.
+    /// Measure a trusted effect in a fresh helper instance per point.
     ///
     /// Use a matching mono or stereo layout, offline float32. Settling, measurement
     /// and latency flush together must fit in 2,880,000 frames per point.
@@ -36,6 +36,9 @@ pub enum Command {
         /// Effect to load (required for multiple effects; see dspr inspect).
         #[arg(long, global = true)]
         class_id: Option<String>,
+        /// Save the report, settings and any non-finite audio WAVs in a new or empty directory.
+        #[arg(long, global = true, value_name = "DIR")]
+        artifacts: Option<PathBuf>,
         #[command(flatten)]
         settings: crate::probe::Settings,
         // Read both sets of matches before clap extracts the probe subcommand.
@@ -44,9 +47,9 @@ pub enum Command {
         #[command(subcommand)]
         probe: crate::curve::Measurement,
     },
-    /// Run a v1 YAML suite against a trusted effect, in a fresh instance per case.
+    /// Run a v1 YAML suite against a trusted effect, in a fresh instance per point.
     ///
-    /// Test tone or silence with absolute tolerances or inclusive bounds.
+    /// Test tone, silence, response or transfer with absolute tolerances or inclusive bounds.
     /// Exit 0: pass, 1: assertion or invalid audio, 2: invalid or unavailable,
     /// 3: execution error. The highest code wins.
     #[command(
@@ -58,6 +61,9 @@ pub enum Command {
         /// Replace the suite's plugin path (relative to the working directory).
         #[arg(long)]
         plugin: Option<PathBuf>,
+        /// Save the JSON report, resolved settings and failure WAVs in a new or empty directory.
+        #[arg(long, value_name = "DIR")]
+        artifacts: Option<PathBuf>,
     },
     /// Find VST3 and Audio Unit candidates without loading plugins.
     ///

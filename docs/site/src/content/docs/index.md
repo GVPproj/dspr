@@ -17,3 +17,6 @@ On Apple Silicon macOS 15+, [find and inspect a VST3 or Audio Unit](/guides/scan
 
 Next, [measure a response or transfer curve](/guides/curves/), [run a YAML regression suite](/guides/test/)
 or [use the analysis skill in your plugin project](/guides/analyze/).
+
+Look up defaults and options in the [CLI reference](/reference/dspr/) or
+[use versioned reports and exit codes in automation](/integration/).

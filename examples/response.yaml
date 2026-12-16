@@ -1,0 +1,15 @@
+version: 1
+plugin: ../target/fixtures/lowpass/plughost-test-delay.vst3
+sample_rate_hz: 48000
+parameters:
+  Gain: { normalized: 1 }
+tests:
+  - id: lowpass-landmarks
+    probe: response
+    frequencies_hz: [100, 1000, 10000]
+    level_dbfs_peak: -24
+    expect_points:
+      - frequency_hz: 100
+        gain_db: { target: 0, tolerance: 0.1 }
+      - frequency_hz: 10000
+        gain_db: { max: -12.6 }

@@ -1,3 +1,4 @@
+use dspr::artifacts::{Artifacts, Resolved};
 use dspr::cli::{self, Cli, Command};
 use dspr::host::{
     self, Candidate, CandidateStatus, Diagnostic, Format, Inspection, Parameter, Support,
@@ -14,6 +15,7 @@ enum Report {
     Measure(Box<dspr::probe::Report>),
     Curve(curve::Report),
     Test(suite::Report),
+    Error { error: Diagnostic },
 }
 
 #[derive(Serialize)]
@@ -21,6 +23,8 @@ struct Document {
     version: u8,
     #[serde(flatten)]
     report: Report,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    artifacts: Option<Artifacts>,
 }
 
 fn main() -> ExitCode {
@@ -37,61 +41,135 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(command: Command, json: bool) -> Result<ExitCode, Diagnostic> {
-    let report = match command {
+fn execute(command: Command, artifacts: &mut Artifacts) -> Result<Report, Diagnostic> {
+    Ok(match command {
         Command::Measure {
             plugin,
             class_id,
             settings,
             controls,
             probe,
+            ..
         } => {
             let class_id = class_id.as_deref();
             match probe {
-                curve::Measurement::Single(probe) => Report::Measure(Box::new(dspr::probe::run(
-                    &plugin, class_id, settings, probe, controls,
-                )?)),
-                other => Report::Curve(curve::run(&plugin, class_id, settings, other, controls)?),
+                curve::Measurement::Single(probe) => {
+                    let report = dspr::probe::run_with_artifacts(
+                        &plugin, class_id, settings, probe, controls, artifacts,
+                    )?;
+                    if report.rejection.is_none() && report.analysis.is_none() {
+                        return Err(Diagnostic::invalid(
+                            "unavailable_window",
+                            "no audio returned",
+                        ));
+                    }
+                    Report::Measure(Box::new(report))
+                }
+                other => Report::Curve(curve::run_with_artifacts(
+                    &plugin, class_id, settings, other, controls, artifacts,
+                )?),
             }
         }
-        Command::Test { suite, plugin } => Report::Test(suite::run(&suite, plugin.as_deref())?),
+        Command::Test { suite, plugin, .. } => Report::Test(suite::run_with_artifacts(
+            &suite,
+            plugin.as_deref(),
+            artifacts,
+        )?),
         Command::Scan { dir } => Report::Scan {
             candidates: host::scan(dir.as_deref())?,
         },
         Command::Inspect { plugin, class_id } => {
             Report::Inspect(host::inspect(&plugin, class_id.as_deref())?)
         }
-    };
-    let exit = match &report {
-        Report::Curve(r) => ExitCode::from(r.exit_code()),
-        Report::Test(r) => ExitCode::from(r.exit_code),
-        Report::Measure(r) => match (&r.rejection, &r.analysis) {
-            (Some(error), _) => ExitCode::from(error.exit),
-            (None, Some(a)) if a.first_non_finite.is_some() => ExitCode::FAILURE,
-            (None, Some(_)) => ExitCode::SUCCESS,
-            (None, None) => {
-                return Err(Diagnostic::invalid(
-                    "unavailable_window",
-                    "no audio returned",
-                ));
-            }
-        },
-        _ => ExitCode::SUCCESS,
-    };
-    if json {
-        let text = serde_json::to_string(&Document { version: 1, report })
-            .map_err(|e| Diagnostic::invalid("invalid_report", e.to_string()))?;
-        println!("{text}");
-    } else {
-        match report {
-            Report::Measure(measurement) => print_measurement(&measurement),
-            Report::Curve(r) => r.print(),
-            Report::Test(r) => r.print(),
-            Report::Scan { candidates } => print_candidates(&candidates),
-            Report::Inspect(inspection) => print_effects(&inspection),
+    })
+}
+
+impl Document {
+    fn encode(&mut self) -> Result<String, Diagnostic> {
+        if self.artifacts.as_ref().is_some_and(|a| a.error.is_some())
+            && let Report::Test(suite) = &mut self.report
+        {
+            suite.exit_code = 3;
+        }
+        serde_json::to_string(self)
+            .map_err(|e| Diagnostic::invalid("invalid_report", e.to_string()))
+    }
+
+    fn exit_code(&self) -> u8 {
+        if self.artifacts.as_ref().is_some_and(|a| a.error.is_some()) {
+            return 3;
+        }
+        match &self.report {
+            Report::Error { error } => error.exit,
+            Report::Curve(r) => r.exit_code(),
+            Report::Test(r) => r.exit_code,
+            Report::Measure(r) => match &r.rejection {
+                Some(error) => error.exit,
+                None => u8::from(
+                    r.analysis
+                        .as_ref()
+                        .is_some_and(|a| a.first_non_finite.is_some()),
+                ),
+            },
+            _ => 0,
         }
     }
-    Ok(exit)
+
+    fn print(&self) {
+        match &self.report {
+            Report::Error { error } => eprintln!("{}: {}", error.kind, error.message),
+            Report::Measure(r) => print_measurement(r),
+            Report::Curve(r) => r.print(),
+            Report::Test(r) => r.print(),
+            Report::Scan { candidates } => print_candidates(candidates),
+            Report::Inspect(inspection) => print_effects(inspection),
+        }
+        if let Some(artifacts) = &self.artifacts {
+            artifacts.print();
+        }
+    }
+}
+
+fn run(command: Command, json: bool) -> Result<ExitCode, Diagnostic> {
+    let mut artifacts = match &command {
+        Command::Measure { artifacts, .. } | Command::Test { artifacts, .. } => {
+            artifacts.clone().map(Artifacts::new)
+        }
+        _ => None,
+    };
+    let report = execute(
+        command,
+        artifacts.as_mut().unwrap_or(&mut Artifacts::default()),
+    )
+    .unwrap_or_else(|error| Report::Error { error });
+    if let Some(destination) = &mut artifacts {
+        destination.save_settings(match &report {
+            Report::Measure(r) => vec![Resolved::new(1, 1, r)],
+            Report::Curve(r) => r.resolved(),
+            Report::Test(r) => r.resolved(),
+            _ => Vec::new(),
+        });
+    }
+    let mut document = Document {
+        version: 1,
+        report,
+        artifacts,
+    };
+    if json || document.artifacts.is_some() {
+        let mut text = document.encode()?;
+        if let Some(destination) = &mut document.artifacts
+            && !destination.save_report(&text)
+        {
+            text = document.encode()?;
+        }
+        if json {
+            println!("{text}");
+        }
+    }
+    if !json {
+        document.print();
+    }
+    Ok(ExitCode::from(document.exit_code()))
 }
 
 fn print_measurement(report: &dspr::probe::Report) {
@@ -371,6 +449,7 @@ mod tests {
         let text = serde_json::to_string(&Document {
             version: 1,
             report: Report::Measure(Box::new(report)),
+            artifacts: None,
         })
         .unwrap();
         let doc: Value = serde_json::from_str(&text).unwrap();

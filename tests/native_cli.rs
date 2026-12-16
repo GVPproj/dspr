@@ -9,6 +9,8 @@ use std::process::Output;
 use std::sync::LazyLock;
 use std::time::Duration;
 
+#[path = "native_cli/artifacts.rs"]
+mod artifacts;
 #[path = "support/contract.rs"]
 mod contract;
 #[path = "native_cli/curves.rs"]

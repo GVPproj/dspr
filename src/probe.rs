@@ -345,8 +345,27 @@ pub fn run(
     probe: Probe,
     controls: crate::controls::Overrides,
 ) -> Result<Report, Diagnostic> {
+    run_with_artifacts(
+        path,
+        class_id,
+        settings,
+        probe,
+        controls,
+        &mut Default::default(),
+    )
+}
+
+pub fn run_with_artifacts(
+    path: &Path,
+    class_id: Option<&str>,
+    settings: Settings,
+    probe: Probe,
+    controls: crate::controls::Overrides,
+    artifacts: &mut crate::artifacts::Artifacts,
+) -> Result<Report, Diagnostic> {
     let plan = Plan::new(settings, probe)?;
-    let (report, _) = render(path, class_id, plan, &controls.requests()?)?;
+    let (report, audio) = render(path, class_id, plan, &controls.requests()?)?;
+    artifacts.invalid_audio(1, &report, audio.as_ref());
     Ok(report)
 }
 
