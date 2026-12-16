@@ -1,12 +1,30 @@
 # Install dspr
 
-You need an Apple Silicon Mac running macOS 15 or later. Choose a download
-or build from source. Neither requires `sudo`.
+You need an Apple Silicon Mac running macOS 15 or later. No `sudo` required.
+
+## From source
+
+Build from `main` for the latest changes. Install [stable Rust](https://rustup.rs/)
+and Xcode Command Line Tools, then run:
+
+```sh
+git clone https://github.com/GVPproj/dspr.git
+cd dspr
+cargo build --locked --features hosting --bin dspr
+export PATH="$PWD/target/debug:$PATH"
+dspr --help
+```
+
+Already have a checkout? Start at `cargo build`. Keep `--features hosting`
+to load plugins. The `PATH` change lasts for this terminal session.
 
 ## From a download
 
-For version 0.1.0, save these two files from the **same**
-[GitHub release](https://github.com/GVPproj/dspr/releases) in an empty folder:
+GitHub releases are occasional snapshots. **v0.1.0 isn’t notarized.** If
+Gatekeeper blocks it, leave protections enabled and build from source instead.
+
+Save both files from the [v0.1.0 release](https://github.com/GVPproj/dspr/releases/tag/v0.1.0)
+in an empty folder:
 
 - `dspr-0.1.0-macos-arm64.tar.gz`
 - `SHA256SUMS`
@@ -27,8 +45,7 @@ cd dspr-0.1.0-macos-arm64
 ./bin/dspr --version
 ```
 
-Expect `dspr 0.1.0`. **This build isn’t notarized.** If macOS blocks it,
-leave Gatekeeper enabled and build from trusted source instead.
+Expect `dspr 0.1.0`.
 
 To use `dspr` from any folder in this Terminal session:
 
@@ -39,19 +56,6 @@ dspr --help
 
 For offline help, run `man -M "$PWD/share/man" 1 dspr` from the extracted
 folder. Bash and Zsh completions are under `share/` too.
-
-## From source
-
-Install [stable Rust](https://rustup.rs/) and Xcode Command Line Tools.
-From the root of a trusted copy of the [source](https://github.com/GVPproj/dspr):
-
-```sh
-cargo build --locked --features hosting --bin dspr
-export PATH="$PWD/target/debug:$PATH"
-dspr --help
-```
-
-Keep `--features hosting` to load plugins.
 
 ## Find an effect
 

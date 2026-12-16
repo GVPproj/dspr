@@ -11,7 +11,7 @@ Inspect the checkout. State the observable change and how to verify it. For [tic
 
 - Reproduce the failure or establish a known answer. Test the caller's interface, including failure. For DSP, specify stimulus, units, window and tolerance. Never relax expectations to pass.
 - Isolate platform code in the host adapter. Use synthetic buffers and redistributable native fixtures. No DAW or private plugins required.
-- Run focused tests, then relevant formatting, lint and feature-matrix checks. Exercise changed commands, including help, text, JSON, diagnostics and exit codes. Report skips separately.
+- Run focused tests and relevant formatting, lint and feature checks. Exercise affected CLI output and exit codes. Report gaps. Reserve full release checks for snapshots or changes to packaging itself.
 
 ## Keep in sync
 
@@ -20,4 +20,4 @@ Inspect the checkout. State the observable change and how to verify it. For [tic
 - Workflows: edit `docs/src/`. Include real examples, explain the result and flag pitfalls. Keep readings out of the README. Run `cargo xtask docs check` ([setup](../../../docs/contributing.md#documentation)) and check affected `skills/` against the build.
 - Internals: document changed assumptions in Rustdoc or contributor skills, not user guides.
 
-Check acceptance criteria. Report results and gaps. Comment on tickets and move ready work to In Review, not Done. Don't commit, publish or release without approval.
+For ticket work, record the outcome and move ready work to In Review, not Done. Don’t commit, publish or release without approval.

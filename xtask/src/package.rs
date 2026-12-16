@@ -155,21 +155,35 @@ pub fn build(destination: Option<PathBuf>) -> Result<()> {
     if dest.try_exists()? {
         return Err(format!("{} already exists; use a new directory", dest.display()).into());
     }
+    verify::check(None, Some(&dest))
+}
+
+fn retain(dist: &Path, archive: &str, dest: &Path) -> Result<()> {
+    fs::create_dir(dest)?;
+    for file in [archive, "SHA256SUMS"] {
+        fs::copy(dist.join(file), dest.join(file))?;
+    }
+    run(Command::new("shasum")
+        .current_dir(dest)
+        .args(["-a", "256", "-c", "SHA256SUMS"]))?;
+    println!("Archive and SHA256SUMS verified: {}", dest.display());
+    Ok(())
+}
+
+fn create_archive(work: &Path, version: &str) -> Result<()> {
     println!("Building dspr {version} for Apple Silicon…");
-    let temp = tempfile::tempdir()?;
-    let work = temp.path().canonicalize()?;
     let name = format!("dspr-{version}-macos-arm64");
     let prefix = work.join(&name);
     let home = env::home_dir().ok_or("missing home directory")?;
     let root = env::current_dir()?;
-    let paths = [home.as_path(), root.as_path(), work.as_path()];
-    stage(&work, &prefix, &version, &paths)?;
+    let paths = [home.as_path(), root.as_path(), work];
+    stage(work, &prefix, version, &paths)?;
     check_files(&prefix, &paths, true)?;
 
     // Use macOS bsdtar without Finder metadata or the builder's account.
     let archive = format!("{name}.tar.gz");
     run(Command::new("/usr/bin/tar")
-        .current_dir(&work)
+        .current_dir(work)
         .env("COPYFILE_DISABLE", "1")
         .args([
             "-czf",
@@ -190,14 +204,6 @@ pub fn build(destination: Option<PathBuf>) -> Result<()> {
         ]))?;
     let digest = Sha256::digest(fs::read(work.join(&archive))?);
     fs::write(work.join("SHA256SUMS"), format!("{digest:x}  {archive}\n"))?;
-    fs::create_dir(&dest)?;
-    for file in [archive.as_str(), "SHA256SUMS"] {
-        fs::copy(work.join(file), dest.join(file))?;
-    }
-    run(Command::new("shasum")
-        .current_dir(&dest)
-        .args(["-a", "256", "-c", "SHA256SUMS"]))?;
-    println!("Archive and SHA256SUMS verified: {}", dest.display());
     Ok(())
 }
 

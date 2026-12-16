@@ -1,7 +1,7 @@
 # Contributing to dspr
 
-Run from the repository root with [stable Rust](https://rustup.rs/).
-These checks need no plugins or audio device:
+Develop against `main`. Run the checks relevant to your change with
+[stable Rust](https://rustup.rs/). These need no plugins or audio device:
 
 ```sh
 cargo xtask lint
@@ -9,7 +9,17 @@ cargo test --locked --no-default-features
 cargo run --locked --example reference_tone
 ```
 
-For packaging and verification, follow the [release skill](../.agents/skills/dspr-release/SKILL.md).
+Use the [native smoke test](#native-smoke-test) for hosting changes and
+[check the handbook](#documentation) for docs. Routine changes don’t need a release.
+
+## Occasional snapshots
+
+When there’s a version worth sharing, run `cargo xtask package` from clean
+`main` on Apple Silicon. It runs the [release checks](../.agents/skills/dspr-release/SKILL.md)
+and keeps the tested archive and `SHA256SUMS` in `target/dist-<version>/`.
+No second rehearsal or separate tickets per step. With one approval for the
+revision and assets, a maintainer can publish those files as a GitHub Release.
+Check the public download against the retained checksum.
 
 ## Native smoke test
 
@@ -167,7 +177,5 @@ cargo xtask docs serve
 `DSPR_LOCAL=1 cargo xtask docs serve` for `http://127.0.0.1:4530/`. The public
 site uses `/dspr/` and serves expanded `.md` chapters beside their `.html` pages.
 
-**GitHub Pages:** After approval, select **Settings → Pages → Source → GitHub
-Actions** and enable the **Documentation** workflow. Run it manually from
-`main` with **Publish verified documentation** checked. Only that run can
-deploy after checks pass. Pushes and pull requests only verify.
+**GitHub Pages:** To publish approved docs, run **Documentation** manually on
+`main` with **Publish verified documentation** checked. Pushes and PRs only verify.

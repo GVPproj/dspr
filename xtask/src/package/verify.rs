@@ -1,4 +1,4 @@
-use super::{build, check_binary, check_files, run, version, write_support};
+use super::{check_binary, check_files, create_archive, run, version, write_support};
 use crate::{Result, docs, lint, output};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -9,6 +9,10 @@ use std::process::{Command, Stdio};
 use walkdir::WalkDir;
 
 pub fn verify(dist: Option<PathBuf>) -> Result<()> {
+    check(dist, None)
+}
+
+pub(super) fn check(dist: Option<PathBuf>, destination: Option<&Path>) -> Result<()> {
     let temp = tempfile::tempdir()?;
     let work = temp.path().canonicalize()?;
     if work.starts_with(std::env::current_dir()?) {
@@ -41,20 +45,25 @@ pub fn verify(dist: Option<PathBuf>) -> Result<()> {
     );
     lint::check()?;
     docs::run(Some(docs::Action::Check))?;
+    let version = version()?;
     let dist = match dist {
         Some(path) => path,
         None => {
             let path = work.join("dist");
-            build(Some(path.clone()))?;
+            fs::create_dir(&path)?;
+            create_archive(&path, &version)?;
             path
         }
     };
-    install(&dist, &work, &version()?)?;
+    let archive = install(&dist, &work, &version)?;
     project_checks(&work)?;
     if output(Command::new("git").args(["rev-parse", "HEAD"]))? != revision
         || output(Command::new("git").args(["status", "--porcelain"]))? != changes
     {
         return Err("checkout changed during rehearsal".into());
+    }
+    if let Some(dest) = destination {
+        super::retain(&dist, &archive, dest)?;
     }
     temp.close()?;
     if !changes.is_empty() {
@@ -64,7 +73,7 @@ pub fn verify(dist: Option<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-fn install(dist: &Path, work: &Path, version: &str) -> Result<()> {
+fn install(dist: &Path, work: &Path, version: &str) -> Result<String> {
     let name = format!("dspr-{version}-macos-arm64");
     let archive = format!("{name}.tar.gz");
     println!("Verifying {}", dist.join(&archive).display());
@@ -144,7 +153,7 @@ fn install(dist: &Path, work: &Path, version: &str) -> Result<()> {
         "Installed CLI SHA-256: {:x}",
         Sha256::digest(fs::read(prefix.join("bin/dspr"))?)
     );
-    Ok(())
+    Ok(archive)
 }
 
 fn project_checks(work: &Path) -> Result<()> {

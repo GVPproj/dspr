@@ -34,12 +34,12 @@ enum Task {
     Lint,
     /// Print third-party notices for the locked Apple Silicon hosting build.
     Notices,
-    /// Build and verify an archive locally on Apple Silicon macOS. Never publish.
+    /// Build an Apple Silicon snapshot, run all release checks and keep the archive locally.
     Package {
         /// New output directory (default: target/dist-<version>).
         destination: Option<PathBuf>,
     },
-    /// Rehearse a temporary Apple Silicon release, including native fixtures and docs.
+    /// Run the same checks without keeping a new archive (Apple Silicon macOS).
     VerifyRelease {
         /// Verify this trusted local package directory instead of building a fresh archive.
         #[arg(long)]
