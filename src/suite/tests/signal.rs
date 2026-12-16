@@ -1,0 +1,128 @@
+use super::*;
+
+// A cropped FFT deliberately makes the selected bin number (100) different
+// from the array index (5). The fixture below is exact unity on the left.
+const SIGNAL: &str = r#"version: 1
+plugin: not-loaded.vst3
+tests:
+  - id: shared
+    settle_ms: 0
+    measure_ms: 100
+    signal: {type: noise, color: pink, seed: 42, from_hz: 20, to_hz: 20000, level_dbfs_rms: -18}
+    analyze: [rms, peak, dc, response]
+    fft: {fft_length: 480, window: hann, overlap_frames: 240, band_from_hz: 9500, band_to_hz: 10500}
+    expect: {rms_dbfs: {max: -17}, peak: {max: 1}, dc_offset: {max: 0.001}}
+    expect_bins:
+      - frequency_hz: 10000
+        response_gain_db: {min: 0}
+        coherence: {min: 0.99}
+"#;
+
+#[test]
+fn one_render_drives_levels_exact_response_verdict_svg_and_failure_wavs() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut artifacts = Artifacts::new(dir.path().into());
+    let mut calls = 0;
+    let report = parse(SIGNAL).execute(
+        |_, _, plan, _| {
+            calls += 1;
+            Ok(synthetic(plan, 0.99999994))
+        },
+        &mut artifacts,
+    );
+    assert_eq!(calls, 1);
+    let files = serde_json::to_value(&artifacts).unwrap();
+    assert_eq!(
+        files["plots"],
+        json!([{"case_index":1,"svg":"case-1-spectrum.svg"}])
+    );
+    assert_eq!(files["audio"].as_array().unwrap().len(), 1);
+    let doc = document(report, 1);
+    let result = &doc["results"][0];
+    let checks = result["assertions"].as_array().unwrap();
+    assert_eq!(checks.len(), 10);
+    assert_eq!(checks.iter().filter(|c| c["status"] == "fail").count(), 1);
+    for (i, name) in ["left", "right"].iter().enumerate() {
+        let check = &checks[6 + i];
+        assert_eq!(check["channel"], *name);
+        assert_eq!(check["metric"], "response_gain_db");
+        assert_eq!(check["bin"], 100);
+        assert_eq!(check["frequency_hz"], 10000.0);
+        assert_eq!(check["expected"], json!({"min":0.0}));
+        let bin = &result["observation"]["spectrum"]["outputs"][i]["response"][5];
+        assert_eq!(check["actual"], bin["gain_db"]);
+    }
+    assert_eq!(checks[6]["actual"], 0.0);
+    assert_eq!(checks[6]["status"], "pass");
+    assert!((-0.000001..0.0).contains(&checks[7]["actual"].as_f64().unwrap()));
+    assert_eq!(checks[7]["status"], "fail");
+}
+
+#[test]
+fn one_segment_cannot_pass_either_response_or_coherence_checks() {
+    let yaml = SIGNAL.replace("measure_ms: 100", "measure_ms: 10");
+    let report = parse(&yaml).simulate(|plan| Ok(synthetic(plan, 1.0)));
+    let doc = document(report, 2);
+    let result = &doc["results"][0];
+    assert_eq!(result["status"], "unavailable");
+    for check in &result["assertions"].as_array().unwrap()[6..] {
+        assert_eq!(check["status"], "unavailable");
+        assert!(check["actual"].is_null());
+    }
+    assert_eq!(
+        result["observation"]["spectrum"]["outputs"][0]["response"][5]["unavailable"],
+        "too_few_segments"
+    );
+}
+
+#[test]
+fn invalid_signal_cases_identify_the_test_and_field_during_preflight() {
+    let signal = SIGNAL.lines().find(|l| l.contains("signal:")).unwrap();
+    for (old, new, path) in [
+        (
+            "signal:",
+            "probe: tone\n    signal:",
+            "either probe or signal",
+        ),
+        ("    analyze: [rms, peak, dc, response]", "", "analyze"),
+        ("[rms, peak, dc, response]", "[]", "analyze"),
+        ("rms, peak", "rms, rms, peak", "analyze[1]"),
+        ("rms, peak", "peak", "expect.rms_dbfs"),
+        (signal, "    signal: {type: silence}", "analyze"),
+        ("window: hann", "window: hann, smooth: true", "smooth"),
+        ("rms_dbfs:", "gain_db:", "expect.gain_db"),
+        ("response_gain_db:", "gain_db:", "gain_db"),
+        (
+            "frequency_hz: 10000",
+            "frequency_hz: 10000.000000001",
+            "expect_bins[0].frequency_hz",
+        ),
+        (
+            "frequency_hz: 10000",
+            "frequency_hz: 11000",
+            "expect_bins[0].frequency_hz",
+        ),
+        ("to_hz: 20000", "to_hz: 9900", "expect_bins[0].frequency_hz"),
+        ("min: 0.99", "min: 1, max: 0", "expect_bins[0].coherence"),
+        (
+            "response_gain_db: {min: 0}",
+            "response_gain_db: {min: 0}\n      - frequency_hz: 10000",
+            "duplicate bin",
+        ),
+    ] {
+        let yaml = SIGNAL.replace(old, new);
+        let error = Suite::parse(&yaml, Path::new("."), None)
+            .err()
+            .expect("accepted invalid suite");
+        assert_eq!(error.kind, "invalid_suite");
+        assert!(
+            error.message.contains("tests[0] shared") && error.message.contains(path),
+            "{yaml}: {}",
+            error.message
+        );
+    }
+    let empty = SIGNAL.split_once("    expect:").unwrap().0;
+    for checks in ["", "    expect: {}\n", "    expect_bins: []\n"] {
+        assert!(Suite::parse(&format!("{empty}{checks}"), Path::new("."), None).is_err());
+    }
+}

@@ -21,6 +21,17 @@ read it if it doesn’t discover skills automatically.
 If you see `no_host`, nothing was measured. You can give the agent a saved
 JSON report instead. Ask it to label those readings as captured, not reproduced.
 
+## Ask for a filter regression
+
+With the [example suite](noise.md#assert-two-bins-without-replaying-the-filter)
+and trusted fixtures built, try:
+
+> Run examples/noise.yaml on the low-pass fixture, then override the plugin
+> with the flat delay. Keep both exit codes. Compare build hashes, Gain
+> readback, seeds and stimulus fingerprints. Show the gain and coherence
+> on each channel at 10 kHz, locate failures in JSON and cross-check the
+> low-pass gain with stepped sines. Don't edit the limits.
+
 ## Check the answer
 
 Match the resolved bundle, format, class ID, plugin version and `binary_sha256`

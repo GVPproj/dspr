@@ -12,6 +12,7 @@
 - [Measure your effect](measure.md)
 - [Test a build](test.md)
 - [Plot a curve](curves.md)
+- [Check a filter with noise](noise.md)
 - [Ask an agent](agent.md)
 
 # Reference

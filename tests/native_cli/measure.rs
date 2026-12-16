@@ -6,10 +6,10 @@ fn measure(bundle: &str, probe: &str) -> Command {
     cmd
 }
 
-static MEASURE: LazyLock<Validator> =
-    LazyLock::new(|| schema(include_str!("../../docs/src/measure-v1.schema.json")));
+const MEASURE_SCHEMA: &str = include_str!("../../docs/src/measure-v1.schema.json");
+static MEASURE: LazyLock<Validator> = LazyLock::new(|| schema(MEASURE_SCHEMA));
 
-fn json_report(cmd: &mut Command, exit: i32) -> Value {
+pub(super) fn json_report(cmd: &mut Command, exit: i32) -> Value {
     let doc: Value = serde_json::from_str(&run(cmd.arg("--json"), exit)).unwrap();
     MEASURE.validate(&doc).unwrap();
     assert_eq!(doc.get("error").is_some(), exit >= 2);
@@ -24,6 +24,68 @@ fn close(value: &Value, expected: f64) {
         (value.as_f64().unwrap() - expected).abs() < 0.01,
         "{value} vs {expected}"
     );
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn pink_noise_replays_the_default_seed_and_spectrum_through_unity() {
+    let mut cmd = measure(VST, "noise");
+    cmd.args([
+        "--color",
+        "pink",
+        "--level-dbfs-rms",
+        "-18",
+        "--settle-ms",
+        "0",
+        "--measure-ms",
+        "10000",
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    let (report, settings) = artifacts::capture(&mut cmd, dir.path(), 0, MEASURE_SCHEMA);
+    let stimulus = &report["stimulus"];
+    assert_eq!(settings["points"][0]["stimulus"], *stimulus);
+    assert_eq!(stimulus["normalization"], json!({"start":0,"end":480000}));
+    let levels = &stimulus["levels"];
+    close(&levels["rms_dbfs"], -18.0);
+    close(&levels["peak_dbfs"], -2.9886);
+    let crest = 20.0 * (levels["peak"].as_f64().unwrap() / levels["rms"].as_f64().unwrap()).log10();
+    close(&stimulus["crest_db"], crest);
+    for i in 0..2 {
+        assert_eq!(report["channels"][i]["output"], *levels);
+        assert_eq!(
+            report["spectrum"]["outputs"][i]["spectrum"],
+            report["spectrum"]["input"]
+        );
+    }
+    assert_eq!(report["probe"]["seed"], 42);
+    let replay = json_report(
+        measure(VST, "noise").args([
+            "--color",
+            "pink",
+            "--seed",
+            "42",
+            "--block-frames",
+            "127",
+            "--settle-ms",
+            "0",
+            "--measure-ms",
+            "10000",
+        ]),
+        0,
+    );
+    assert_eq!(replay["stimulus"], *stimulus);
+    let svg = std::fs::read_to_string(dir.path().join("case-1-spectrum.svg")).unwrap();
+    for label in ["coherence", "gain", "dB"] {
+        assert!(svg.to_lowercase().contains(&label.to_lowercase()));
+    }
+    let mut invalid = report.clone();
+    invalid["spectrum"]["outputs"][0]["response"][1000]["coherence"] = json!(0.1);
+    assert!(!MEASURE.is_valid(&invalid));
+    let mut invalid = report;
+    invalid["stimulus"]["sample_sha256"] = json!("unknown");
+    assert!(!MEASURE.is_valid(&invalid));
+    let unsafe_level = json_report(measure(VST, "noise").args(["--level-dbfs-rms", "-1"]), 2);
+    assert_eq!(unsafe_level["error"]["kind"], "invalid_level");
 }
 
 #[test]
@@ -64,6 +126,221 @@ fn default_tone_has_matching_windows_and_independent_channels() {
         assert!(!MEASURE.is_valid(&invalid));
         assert_eq!(dir.path().read_dir().unwrap().count(), 0);
     }
+}
+
+fn spectrum(bundle: &str) -> Command {
+    let mut cmd = measure(bundle, "spectrum");
+    cmd.args([
+        "--fft-length",
+        "4800",
+        "--overlap-frames",
+        "0",
+        "--window",
+        "rectangular",
+        "--settle-ms",
+        "0",
+        "--measure-ms",
+        "1000",
+    ]);
+    cmd
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn spectrum_calibrates_the_default_tone_and_both_half_gain_outputs() {
+    let mut cmd = spectrum(VST);
+    cmd.args(["--set-normalized", "Gain=0.5"]);
+    let human = run(&mut cmd, 0);
+    for unit in ["dBFS peak", "dBFS/Hz", "dBFS RMS"] {
+        assert!(human.contains(unit), "{human}");
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let (doc, settings) = artifacts::capture(&mut cmd, dir.path(), 0, MEASURE_SCHEMA);
+    assert_eq!(
+        doc["probe"],
+        json!({"type":"tone", "frequency_hz":1000.0, "level_dbfs_peak":-18.0})
+    );
+    assert_eq!(
+        doc["fft"],
+        json!({
+            "sample_rate_hz":48000, "frames":{"start":0, "end":48000}, "window":"rectangular",
+            "fft_length":4800, "bin_spacing_hz":10.0, "overlap_frames":0, "segments":10,
+            "band_hz":[0.0,24000.0], "edge_policy":"inclusive_centers", "coherent_gain":1.0,
+            "noise_bandwidth_hz":10.0
+        })
+    );
+    let points = settings["points"].as_array().unwrap();
+    assert_eq!(points.len(), 1);
+    assert_eq!(points[0]["rendered"], true);
+    assert_eq!(points[0]["probe"], doc["probe"]);
+    assert_eq!(points[0]["fft"], doc["fft"]);
+
+    // The sine occupies bin 100. Mean square is half its squared peak, spread over 10 Hz.
+    let input = &doc["spectrum"]["input"];
+    assert_eq!(input["bins"].as_array().unwrap().len(), 2401);
+    let tone = &input["bins"][100];
+    assert_eq!(tone["bin"], 100);
+    assert_eq!(tone["frequency_hz"], 1000.0);
+    close(&tone["peak_dbfs"], -18.0);
+    close(&tone["density_dbfs_per_hz"], -31.0103);
+    close(&input["band_rms_dbfs"], -21.0103);
+    for (i, channel) in ["left", "right"].into_iter().enumerate() {
+        let output = &doc["spectrum"]["outputs"][i];
+        assert_eq!(output["channel"], channel);
+        let trace = &output["spectrum"];
+        for key in ["peak_dbfs", "density_dbfs_per_hz"] {
+            close(
+                &trace["bins"][100][key],
+                tone[key].as_f64().unwrap() - 6.0206,
+            );
+        }
+        close(
+            &trace["band_rms_dbfs"],
+            input["band_rms_dbfs"].as_f64().unwrap() - 6.0206,
+        );
+    }
+
+    assert_eq!(
+        doc["artifacts"]["plots"],
+        json!([{"case_index":1, "svg":"case-1-spectrum.svg"}])
+    );
+    let svg = std::fs::read_to_string(dir.path().join("case-1-spectrum.svg")).unwrap();
+    let plot = roxmltree::Document::parse(&svg).unwrap();
+    let labels = plot
+        .descendants()
+        .filter(|node| node.has_tag_name("text"))
+        .filter_map(|node| node.text())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(labels.contains("dBFS/Hz"), "{labels}");
+    assert!(labels.replace("dBFS/Hz", "").contains("Hz"), "{labels}");
+    let labels = labels.to_ascii_lowercase();
+    for label in ["input", "output"] {
+        assert!(labels.contains(label), "{labels}");
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn spectrum_includes_both_band_edges_and_rejects_malformed_artifacts() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut doc, mut settings) = artifacts::capture(
+        spectrum(VST).args([
+            "--band-from-hz",
+            "990",
+            "--band-to-hz",
+            "1010",
+            "--set-normalized",
+            "Gain=0",
+        ]),
+        dir.path(),
+        0,
+        MEASURE_SCHEMA,
+    );
+    assert_eq!(doc["fft"]["band_hz"], json!([990.0, 1010.0]));
+    let bins = doc["spectrum"]["input"]["bins"].as_array().unwrap();
+    assert_eq!(bins.len(), 3);
+    for (bin, index) in bins.iter().zip(99..=101) {
+        assert_eq!(bin["bin"], index);
+        assert_eq!(bin["frequency_hz"], f64::from(index * 10));
+    }
+    let muted = &doc["spectrum"]["outputs"][0]["spectrum"];
+    assert!(muted["band_rms_dbfs"].is_null());
+    let muted_bins = muted["bins"].as_array().unwrap();
+    assert_eq!(muted_bins.len(), bins.len());
+    for bin in muted_bins {
+        assert!(bin["peak_dbfs"].is_null() && bin["density_dbfs_per_hz"].is_null());
+    }
+
+    settings["points"][0]["fft"]["fft_length"] = json!(4799);
+    let schema = contract::validator(include_str!("../../docs/src/settings-v1.schema.json"));
+    assert!(!schema.is_valid(&settings));
+    for (path, value) in [
+        ("/probe", json!({"type":"silence"})),
+        ("/fft/segments", json!(0)),
+        ("/fft/band_hz", json!([990.0])),
+        ("/spectrum/input/bins/0/density_dbfs_per_hz", json!("-inf")),
+        ("/spectrum/outputs/0/channel", json!("center")),
+        ("/spectrum/outputs/0/spectrum", Value::Null),
+        ("/artifacts/plots/0/svg", json!("case-1-transfer.svg")),
+    ] {
+        let mut bad = doc.clone();
+        *bad.pointer_mut(path).unwrap() = value;
+        assert!(!MEASURE.is_valid(&bad), "{path}");
+    }
+    let mut bad = doc.clone();
+    bad["spectrum"]["input"]["bins"][0]["extra"] = json!(true);
+    assert!(!MEASURE.is_valid(&bad));
+
+    // Check the pairing independently of the plot link.
+    doc.as_object_mut().unwrap().remove("artifacts");
+    MEASURE.validate(&doc).unwrap();
+    for key in ["fft", "spectrum"] {
+        let mut bad = doc.clone();
+        bad.as_object_mut().unwrap().remove(key);
+        assert!(!MEASURE.is_valid(&bad), "missing {key}");
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn spectrum_plot_does_not_belong_to_plain_tones_or_curves() {
+    let curve = include_str!("../../docs/src/curve-v1.schema.json");
+    for (args, schema) in [
+        (&["tone"][..], MEASURE_SCHEMA),
+        (&["response", "--frequencies-hz=1000"], curve),
+        (&["transfer", "--levels-dbfs-peak=-18"], curve),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut doc, _) = artifacts::capture(
+            Command::new(DSPR).args(["measure", VST]).args(args),
+            dir.path(),
+            0,
+            schema,
+        );
+        doc["artifacts"]["plots"] = json!([{"case_index":1, "svg":"case-1-spectrum.svg"}]);
+        assert!(!contract::validator(schema).is_valid(&doc), "{args:?}");
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn spectrum_omits_only_the_non_finite_channel_trace() {
+    let mut doc = json_report(
+        spectrum("target/fixtures/infinity/plughost-test-delay.vst3").args([
+            "--band-from-hz",
+            "990",
+            "--band-to-hz",
+            "1010",
+        ]),
+        1,
+    );
+    assert_eq!(doc["first_non_finite"]["channel"], "right");
+    let outputs = &doc["spectrum"]["outputs"];
+    assert_eq!(outputs[0]["channel"], "left");
+    assert_eq!(outputs[0]["spectrum"], doc["spectrum"]["input"]);
+    assert_eq!(outputs[1], json!({"channel":"right", "spectrum":null}));
+    doc["spectrum"]["outputs"][1]["spectrum"] = outputs[0]["spectrum"].clone();
+    assert!(!MEASURE.is_valid(&doc));
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn spectrum_rejected_before_render_has_no_traces_or_plot() {
+    let dir = tempfile::tempdir().unwrap();
+    let (doc, settings) = artifacts::capture(
+        spectrum(VST).args(["--set-normalized", "0=0.5", "--set-normalized", "6=0.5"]),
+        dir.path(),
+        2,
+        MEASURE_SCHEMA,
+    );
+    assert_eq!(doc["error"]["kind"], "readback_mismatch");
+    assert_eq!(settings["points"][0]["rendered"], false);
+    assert_eq!(settings["points"][0].get("fft"), doc.get("fft"));
+    assert!(doc.get("channels").is_none());
+    assert!(doc.get("spectrum").is_none());
+    assert!(doc["artifacts"].get("plots").is_none());
 }
 
 #[test]

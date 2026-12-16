@@ -57,20 +57,90 @@ pub struct Settings {
     pub measure_ms: f64,
 }
 
-#[derive(Subcommand, Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Probe {
+    Silence,
+    Tone {
+        frequency_hz: f64,
+        level_dbfs_peak: f64,
+    },
+    Noise(crate::noise::Noise),
+}
+
+#[derive(Args, Clone, Copy, Debug)]
+pub struct Tone {
+    /// Sine frequency, strictly between zero and half the sample rate.
+    #[arg(long, default_value_t = DEFAULT_FREQUENCY_HZ)]
+    frequency_hz: f64,
+    /// Sine peak relative to full scale, at most 0 dBFS.
+    #[arg(long, allow_hyphen_values = true, default_value_t = DEFAULT_LEVEL_DBFS_PEAK)]
+    level_dbfs_peak: f64,
+}
+
+#[derive(Subcommand, Clone, Copy, Debug)]
+pub enum Single {
     /// Render zeros and measure output peak, RMS and signed DC without gain.
     Silence,
     /// Measure peak, RMS, signed DC and RMS gain over at least ten sine cycles.
-    Tone {
-        /// Sine frequency, strictly between zero and half the sample rate.
-        #[arg(long, default_value_t = DEFAULT_FREQUENCY_HZ)]
-        frequency_hz: f64,
-        /// Sine peak relative to full scale, at most 0 dBFS.
-        #[arg(long, allow_hyphen_values = true, default_value_t = DEFAULT_LEVEL_DBFS_PEAK)]
-        level_dbfs_peak: f64,
+    Tone(Tone),
+    /// Measure input and output spectra on one tone render.
+    ///
+    /// Average power across complete segments. Report bin-centered sine
+    /// amplitude (dBFS peak), one-sided density (dBFS/Hz) and band RMS
+    /// (dBFS RMS), referenced to sample magnitude 1. Not filter gain.
+    #[command(
+        after_help = "Example: dspr measure ./Filter.vst3 spectrum --fft-length 4800 --window rectangular --json"
+    )]
+    Spectrum {
+        #[command(flatten)]
+        tone: Tone,
+        #[command(flatten)]
+        fft: crate::spectrum::Options,
     },
+    /// Measure levels, spectra, H1 response (dB) and coherence on one noise render.
+    ///
+    /// Source limits (--from-hz, --to-hz) control generation, not the
+    /// analysis band. Compare density (dBFS/Hz) or integrated RMS (dBFS).
+    /// Gain requires ≥4 segments, input ≥−120 dBFS/Hz and coherence ≥0.9.
+    #[command(
+        after_help = "Example: dspr measure ./Filter.vst3 noise --color pink --seed 42 --level-dbfs-rms -18 --measure-ms 10000 --json"
+    )]
+    Noise {
+        #[command(flatten)]
+        noise: crate::noise::Noise,
+        #[command(flatten)]
+        fft: crate::spectrum::Options,
+    },
+}
+
+impl Single {
+    pub fn plan(self, settings: Settings) -> Result<Plan, Diagnostic> {
+        let sine = |tone: Tone| {
+            Plan::new(
+                settings,
+                Probe::Tone {
+                    frequency_hz: tone.frequency_hz,
+                    level_dbfs_peak: tone.level_dbfs_peak,
+                },
+            )
+        };
+        match self {
+            Self::Silence => Plan::new(settings, Probe::Silence),
+            Self::Tone(tone) => sine(tone),
+            Self::Spectrum { tone, fft } => sine(tone)?.with_fft(fft),
+            Self::Noise { noise, fft } => Plan::new(settings, Probe::Noise(noise))?.with_fft(fft),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Analyzer {
+    Rms,
+    Peak,
+    Dc,
+    Response,
 }
 
 #[derive(Debug, Serialize)]
@@ -79,6 +149,10 @@ pub struct Plan {
     pub probe: Probe,
     pub settling: Range<usize>,
     pub measurement: Range<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fft: Option<Box<crate::spectrum::Grid>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub analyze: Vec<Analyzer>,
 }
 
 fn budget_error() -> Diagnostic {
@@ -110,7 +184,7 @@ impl Plan {
             ));
         }
         let minimum = match probe {
-            Probe::Silence => 1.0,
+            Probe::Silence | Probe::Noise(_) => 1.0,
             Probe::Tone {
                 frequency_hz,
                 level_dbfs_peak,
@@ -138,12 +212,23 @@ impl Plan {
         if end > FRAME_BUDGET as f64 {
             return Err(budget_error());
         }
+        if let Probe::Noise(noise) = probe {
+            noise.validate(end as usize, settings.sample_rate_hz)?;
+        }
         Ok(Self {
             settings,
             probe,
             settling: 0..start as usize,
             measurement: start as usize..end as usize,
+            fft: None,
+            analyze: Vec::new(),
         })
+    }
+
+    pub fn with_fft(mut self, options: crate::spectrum::Options) -> Result<Self, Diagnostic> {
+        let grid = options.grid(self.settings.sample_rate_hz, self.measurement.clone())?;
+        self.fft = Some(Box::new(grid));
+        Ok(self)
     }
 
     pub(crate) fn output_window(&self, latency: usize) -> Range<usize> {
@@ -158,6 +243,7 @@ impl Plan {
         }
         match self.probe {
             Probe::Silence => Ok(vec![0.0; frames]),
+            Probe::Noise(noise) => noise.generate(frames, self.settings.sample_rate_hz),
             Probe::Tone {
                 frequency_hz,
                 level_dbfs_peak,
@@ -240,6 +326,10 @@ pub struct SampleFault {
 pub struct Analysis {
     pub channels: Vec<Channel>,
     pub first_non_finite: Option<SampleFault>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spectrum: Option<crate::spectrum::Spectrum>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stimulus: Option<crate::noise::Stimulus>,
 }
 
 /// Analyze one render. The input never includes latency flush or tail. The
@@ -272,10 +362,16 @@ pub fn analyze(
     if output.iter().any(|samples| samples.len() != raw_frames) {
         return Err(missing());
     }
-    let input = input
-        .get(plan.measurement.clone())
-        .and_then(measure)
-        .ok_or_else(missing)?;
+    let noise = if matches!(plan.probe, Probe::Noise(_)) {
+        Some(crate::noise::Stimulus::measure(
+            input.get(..plan.measurement.end).ok_or_else(missing)?,
+            plan.settings.layout,
+        )?)
+    } else {
+        None
+    };
+    let stimulus = input.get(plan.measurement.clone()).ok_or_else(missing)?;
+    let input = measure(stimulus).ok_or_else(missing)?;
     let window = plan.output_window(latency);
     let mut channels = Vec::new();
     let mut first_non_finite: Option<SampleFault> = None;
@@ -313,9 +409,22 @@ pub fn analyze(
             gain_db,
         });
     }
+    let spectrum = plan.fft.as_ref().map(|grid| {
+        let aligned = channels
+            .iter()
+            .zip(output)
+            .map(|(row, samples)| (row.channel, row.output.map(|_| &samples[window.clone()])));
+        let source = match plan.probe {
+            Probe::Noise(n) => Some([n.from_hz, n.to_hz]),
+            _ => None,
+        };
+        grid.analyze(stimulus, aligned, source)
+    });
     Ok(Analysis {
         channels,
         first_non_finite,
+        spectrum,
+        stimulus: noise,
     })
 }
 
@@ -363,9 +472,25 @@ pub fn run_with_artifacts(
     controls: crate::controls::Overrides,
     artifacts: &mut crate::artifacts::Artifacts,
 ) -> Result<Report, Diagnostic> {
-    let plan = Plan::new(settings, probe)?;
+    run_plan(
+        path,
+        class_id,
+        Plan::new(settings, probe)?,
+        controls,
+        artifacts,
+    )
+}
+
+pub fn run_plan(
+    path: &Path,
+    class_id: Option<&str>,
+    plan: Plan,
+    controls: crate::controls::Overrides,
+    artifacts: &mut crate::artifacts::Artifacts,
+) -> Result<Report, Diagnostic> {
     let (report, audio) = render(path, class_id, plan, &controls.requests()?)?;
     artifacts.invalid_audio(1, &report, audio.as_ref());
+    artifacts.spectrum(1, &report);
     Ok(report)
 }
 

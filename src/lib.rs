@@ -4,6 +4,8 @@ pub mod controls;
 pub mod curve;
 pub mod host;
 pub mod measurement;
+pub mod noise;
 pub mod probe;
 pub mod signal;
+pub mod spectrum;
 pub mod suite;

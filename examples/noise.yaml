@@ -1,0 +1,28 @@
+version: 1
+plugin: ../target/fixtures/lowpass/plughost-test-delay.vst3
+sample_rate_hz: 48000
+block_frames: 512
+layout: stereo
+tests:
+  - id: pink-lowpass
+    settle_ms: 0
+    measure_ms: 10000
+    signal:
+      type: noise
+      color: pink
+      seed: 42
+      from_hz: 20
+      to_hz: 20000
+      level_dbfs_rms: -18
+    analyze: [rms, peak, dc, response]
+    fft: {fft_length: 4800, window: hann, overlap_frames: 2400}
+    expect:
+      rms_dbfs: {max: -17}
+      peak_dbfs: {max: 0}
+      dc_offset: {min: -0.00001, max: 0.00001}
+    expect_bins:
+      - frequency_hz: 100
+        response_gain_db: {target: 0, tolerance: 0.05}
+      - frequency_hz: 10000
+        response_gain_db: {max: -12.6}
+        coherence: {min: 0.99}

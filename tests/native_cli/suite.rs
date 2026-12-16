@@ -14,6 +14,61 @@ fn suite(cmd: &mut Command, exit: i32) -> Value {
 
 #[test]
 #[ignore = "requires native fixtures"]
+fn pink_noise_suite_detects_only_the_flat_replacements_high_frequency_gain() {
+    use sha2::{Digest, Sha256};
+
+    let root = tempfile::tempdir().unwrap();
+    let mut hashes = Vec::new();
+    for exit in [0, 1] {
+        let dir = root.path().join(exit.to_string());
+        let mut cmd = Command::new(DSPR);
+        cmd.args(["test", "examples/noise.yaml"]);
+        if exit == 1 {
+            cmd.args(["--plugin", VST]);
+        }
+        let (report, settings) = artifacts::capture(&mut cmd, &dir, exit, artifacts::TEST);
+        assert_eq!(report["exit_code"], exit);
+        let result = &report["results"][0];
+        let observed = &result["observation"];
+        assert_eq!(settings["points"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            settings["points"][0]["analyze"],
+            json!(["rms", "peak", "dc", "response"])
+        );
+        assert_eq!(observed["fft"]["segments"], 199);
+        assert_eq!(observed["parameters"][0]["effective_normalized"], 1.0);
+        let hash = observed["stimulus"]["sample_sha256"].as_str().unwrap();
+        hashes.push(hash.to_owned());
+        let checks = result["assertions"].as_array().unwrap();
+        assert_eq!(checks.len(), 12);
+        let mut selected = vec![];
+        for check in checks {
+            if check["metric"] == "response_gain_db" && check["frequency_hz"] == 10000.0 {
+                selected.push(check["channel"].as_str().unwrap());
+                assert_eq!(check["bin"], 1000);
+                assert_eq!(check["expected"]["max"], -12.6);
+                assert_eq!(check["status"], if exit == 0 { "pass" } else { "fail" });
+                let expected = if exit == 0 { -12.73888 } else { 0.0 };
+                assert!((check["actual"].as_f64().unwrap() - expected).abs() < 0.01);
+            } else {
+                assert_eq!(check["status"], "pass");
+            }
+        }
+        assert_eq!(selected, ["left", "right"]);
+        if exit == 1 {
+            let wav = dir.join(report["artifacts"]["audio"][0]["input"].as_str().unwrap());
+            let mut digest = Sha256::new();
+            for sample in hound::WavReader::open(wav).unwrap().into_samples::<f32>() {
+                digest.update(sample.unwrap().to_le_bytes());
+            }
+            assert_eq!(hash, format!("{:x}", digest.finalize()));
+        }
+    }
+    assert_eq!(hashes[0], hashes[1]);
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
 fn gain_suite_and_deliberate_failure_match_the_published_results() {
     let dir = tempfile::tempdir().unwrap();
     let path = Path::new("examples/gain.yaml").canonicalize().unwrap();
@@ -264,7 +319,15 @@ fn preflight_checks_later_cases_before_loading_and_host_errors_are_not_assertion
     let (_, curve) = include_str!("../../examples/response.yaml")
         .split_once("tests:\n")
         .unwrap();
+    let (_, noise) = include_str!("../../examples/noise.yaml")
+        .split_once("tests:\n")
+        .unwrap();
     for source in [
+        format!(
+            "{GAIN}{}",
+            noise.replace("frequency_hz: 10000", "frequency_hz: 9999.99")
+        ),
+        format!("{GAIN}{}", noise.replace("rms, peak", "rms, rms")),
         GAIN.replace("rms:", "typo:"),
         format!(
             "{GAIN}{}",

@@ -1,6 +1,8 @@
 //! Read and validate the entire suite before starting the first helper.
 
-use super::{Assertion, Case, Curve, Expected, Metric, Point, Suite};
+mod signal;
+
+use super::{Assertion, Case, Curve, Expected, Metric, Point, Selector, Suite};
 use crate::controls::{Mode, Overrides, Request};
 use crate::curve::Measurement;
 use crate::host::Diagnostic;
@@ -32,7 +34,7 @@ struct Test {
     settle_ms: Option<f64>,
     measure_ms: Option<f64>,
     #[serde(flatten)]
-    probe: TestProbe,
+    request: Mapping,
 }
 
 #[derive(Deserialize)]
@@ -124,7 +126,12 @@ fn controls(parameters: Mapping) -> Result<Vec<Request>, Diagnostic> {
 }
 
 impl Rule {
-    fn expand(self, metric: Metric, layout: Layout) -> Result<Vec<Assertion>, Diagnostic> {
+    fn expand(
+        self,
+        metric: Metric,
+        layout: Layout,
+        selector: Option<Selector>,
+    ) -> Result<Vec<Assertion>, Diagnostic> {
         let expected = match (self.target, self.tolerance, self.min, self.max) {
             (Some(target), Some(tolerance), None, None)
                 if tolerance >= 0.0
@@ -160,6 +167,7 @@ impl Rule {
             .map(|channel| Assertion {
                 channel,
                 metric,
+                selector,
                 expected,
             })
             .collect())
@@ -169,7 +177,13 @@ impl Rule {
 impl Test {
     fn prepare(self, settings: Settings) -> Result<Case, Diagnostic> {
         let id = self.id;
-        match self.probe {
+        if self.request.contains_key("signal") {
+            if self.request.contains_key("probe") {
+                return Err(invalid("supply either probe or signal, not both"));
+            }
+            return signal::prepare(id, settings, self.request);
+        }
+        match yaml_serde::from_value(Value::Mapping(self.request)).map_err(invalid)? {
             TestProbe::Tone {
                 frequency_hz,
                 level_dbfs_peak,
@@ -218,22 +232,48 @@ fn single(
     expect: Mapping,
 ) -> Result<Case, Diagnostic> {
     let plan = Plan::new(settings, probe)?;
-    let mut assertions = Vec::new();
-    for (name, value) in expect {
-        let metric: Metric = yaml_serde::from_value(name).map_err(invalid)?;
-        if matches!((probe, metric), (Probe::Silence, Metric::GainDb)) {
-            return Err(invalid("gain_db requires a tone reference"));
-        }
-        let rule: Rule = yaml_serde::from_value(value).map_err(invalid)?;
-        assertions.extend(rule.expand(metric, settings.layout)?);
-    }
-    if assertions.is_empty() {
-        return Err(invalid("expect must contain at least one assertion"));
-    }
+    let assertions = levels(&plan, expect)?;
     Ok(Case::Single {
         id,
         point: Point { plan, assertions },
     })
+}
+
+fn levels(plan: &Plan, expect: Mapping) -> Result<Vec<Assertion>, Diagnostic> {
+    use crate::probe::Analyzer;
+
+    if expect.is_empty() {
+        return Err(invalid("expect must contain at least one assertion"));
+    }
+    let mut assertions = Vec::new();
+    for (name, value) in expect {
+        let metric: Metric =
+            yaml_serde::from_value(name).map_err(|e| invalid(format!("expect: {e}")))?;
+        if matches!((plan.probe, metric), (Probe::Silence, Metric::GainDb)) {
+            return Err(invalid("gain_db requires a tone reference"));
+        }
+        if !plan.analyze.is_empty() {
+            let required = match metric {
+                Metric::Rms | Metric::RmsDbfs => Analyzer::Rms,
+                Metric::Peak | Metric::PeakDbfs => Analyzer::Peak,
+                Metric::DcOffset => Analyzer::Dc,
+                _ => {
+                    return Err(invalid(format!(
+                        "expect.{metric}: use expect_bins for noise response"
+                    )));
+                }
+            };
+            if !plan.analyze.contains(&required) {
+                return Err(invalid(format!(
+                    "expect.{metric}: missing analyzer in analyze"
+                )));
+            }
+        }
+        let rule: Rule =
+            yaml_serde::from_value(value).map_err(|e| invalid(format!("expect.{metric}: {e}")))?;
+        assertions.extend(rule.expand(metric, plan.settings.layout, None)?);
+    }
+    Ok(assertions)
 }
 
 fn curve(
@@ -290,7 +330,7 @@ fn curve(
                 "duplicate selector for curve point {value}"
             )));
         }
-        point.assertions = rule.gain_db.expand(Metric::GainDb, settings.layout)?;
+        point.assertions = rule.gain_db.expand(Metric::GainDb, settings.layout, None)?;
     }
     Ok(Case::Curve { id, curve, points })
 }
@@ -319,7 +359,7 @@ impl Suite {
         let requests = controls(doc.parameters)?;
         let mut ids = HashSet::new();
         let mut cases = Vec::new();
-        for test in doc.tests {
+        for (index, test) in doc.tests.into_iter().enumerate() {
             let id = test.id.clone();
             if id.trim().is_empty() || ids.contains(&id) {
                 return Err(invalid(format!("empty or duplicate test ID: {id:?}")));
@@ -333,7 +373,7 @@ impl Suite {
                 measure_ms: test.measure_ms.unwrap_or(defaults.measure_ms),
             };
             cases.push(test.prepare(settings).map_err(|mut error| {
-                error.message = format!("{id}: {}", error.message);
+                error.message = format!("tests[{index}] {id}: {}", error.message);
                 error
             })?);
             ids.insert(id);

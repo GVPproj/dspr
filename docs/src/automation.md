@@ -45,7 +45,7 @@ WAV numbers start at one in report order, not failure order.
 ## Version 1 schemas
 
 - [Scan and inspect](catalog-v1.schema.json)
-- [Tone and silence](measure-v1.schema.json)
+- [Tone, silence, spectrum and noise](measure-v1.schema.json)
 - [Response and transfer](curve-v1.schema.json)
 - [Suite input](suite-v1.schema.json) and [test report](test-v1.schema.json)
 - [Resolved settings](settings-v1.schema.json)

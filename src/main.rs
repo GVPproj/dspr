@@ -53,10 +53,10 @@ fn execute(command: Command, artifacts: &mut Artifacts) -> Result<Report, Diagno
         } => {
             let class_id = class_id.as_deref();
             match probe {
-                curve::Measurement::Single(probe) => {
-                    let report = dspr::probe::run_with_artifacts(
-                        &plugin, class_id, settings, probe, controls, artifacts,
-                    )?;
+                curve::Measurement::Single(single) => {
+                    let plan = single.plan(settings)?;
+                    let report =
+                        dspr::probe::run_plan(&plugin, class_id, plan, controls, artifacts)?;
                     if report.rejection.is_none() && report.analysis.is_none() {
                         return Err(Diagnostic::invalid(
                             "unavailable_window",
@@ -187,6 +187,10 @@ fn print_measurement(report: &dspr::probe::Report) {
             level_dbfs_peak,
         } => println!("tone {frequency_hz} Hz at {level_dbfs_peak} dBFS peak"),
         dspr::probe::Probe::Silence => println!("silence"),
+        dspr::probe::Probe::Noise(n) => println!(
+            "{:?} noise {}–{} Hz seed {} at {} dBFS RMS",
+            n.color, n.from_hz, n.to_hz, n.seed, n.level_dbfs_rms
+        ),
     }
     if let Some(error) = &report.rejection {
         eprintln!("{}: {}", error.kind, error.message);
@@ -231,6 +235,18 @@ fn print_measurement(report: &dspr::probe::Report) {
     let Some(analysis) = &report.analysis else {
         return;
     };
+    if let Some(input) = &analysis.stimulus {
+        println!(
+            "  stimulus [0, {}) RMS {:.3} dBFS, peak {:.3} dBFS, crest {}  sha256 {}",
+            input.normalization.end,
+            input.levels.rms_dbfs,
+            input.levels.peak_dbfs,
+            input
+                .crest_db
+                .map_or_else(|| "unavailable".into(), |v| format!("{v:.3} dB")),
+            input.sample_sha256
+        );
+    }
     if let Some(fault) = &analysis.first_non_finite {
         eprintln!(
             "non_finite_output: first invalid sample on {} at frame {} (raw frame {})",
@@ -260,6 +276,9 @@ fn print_measurement(report: &dspr::probe::Report) {
             print!("  gain {gain:+.3} dB");
         }
         println!();
+    }
+    if let (Some(fft), Some(spectrum)) = (&report.plan.fft, &analysis.spectrum) {
+        spectrum.print(fft);
     }
 }
 

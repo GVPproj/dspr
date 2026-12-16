@@ -2,6 +2,7 @@
 //! directory. Only one-based ordinals, never plugin or suite text, form names.
 
 pub(crate) mod plot;
+mod spectrum;
 
 use crate::curve::Curve;
 use crate::host::Diagnostic;
@@ -42,6 +43,8 @@ pub struct Resolved<'a> {
     plan: &'a Plan,
     latency_frames: u32,
     rendered: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stimulus: Option<&'a crate::noise::Stimulus>,
 }
 
 impl<'a> Resolved<'a> {
@@ -55,6 +58,7 @@ impl<'a> Resolved<'a> {
             plan: &report.plan,
             latency_frames: report.latency_frames,
             rendered: report.analysis.is_some(),
+            stimulus: report.analysis.as_ref().and_then(|a| a.stimulus.as_ref()),
         }
     }
 }
@@ -182,10 +186,34 @@ impl Artifacts {
             // A host error on the first attempt leaves no observations to plot.
             return;
         };
-        let svg = format!("case-{case_index}-{curve}.svg");
-        match write_new(&self.dir.join(&svg), |writer| {
+        self.save_plot(case_index, curve, |writer| {
             plot::write(writer, case_index, curve, tone, &points)
-        }) {
+        });
+    }
+
+    pub(crate) fn spectrum(&mut self, case_index: usize, report: &Report) {
+        if self.reserved.is_none() || self.error.is_some() || report.rejection.is_some() {
+            return;
+        }
+        let (Some(grid), Some(spectrum)) = (
+            report.plan.fft.as_deref(),
+            report.analysis.as_ref().and_then(|a| a.spectrum.as_ref()),
+        ) else {
+            return;
+        };
+        self.save_plot(case_index, "spectrum", |writer| {
+            spectrum::write(writer, case_index, &report.plugin.name, grid, spectrum)
+        });
+    }
+
+    fn save_plot(
+        &mut self,
+        case_index: usize,
+        kind: impl std::fmt::Display,
+        write: impl FnOnce(&mut BufWriter<File>) -> io::Result<()>,
+    ) {
+        let svg = format!("case-{case_index}-{kind}.svg");
+        match write_new(&self.dir.join(&svg), write) {
             Ok(()) => self.plots.push(Plot { case_index, svg }),
             Err(e) => self.record_error(e),
         }

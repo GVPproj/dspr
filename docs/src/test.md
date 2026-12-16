@@ -67,4 +67,33 @@ Open `$tmp/evidence/report.json` and `settings.json`. Only the failed point
 has WAVs. Compare input frames `[24000, 48000)` with raw output frames
 `[24480, 48480)` for this delay’s 480-frame latency. Don’t shift JSON readings.
 
+## Share a render
+
+Use either a named `probe` or a `signal` with a nonempty `analyze` list
+in each v1 test. The [noise suite](noise.md#assert-two-bins-without-replaying-the-filter)
+shows all four analyzers. Specify the signal explicitly:
+
+- `{type: silence}`
+- `{type: tone, frequency_hz: 1000, level_dbfs_peak: -18}`
+- `{type: noise, color: pink, seed: 42, from_hz: 20, to_hz: 20000, level_dbfs_rms: -18}`
+
+Choose each analyzer at most once. Only request metrics from that list:
+
+| Analyzer | Signals | Where to check | Output metrics |
+| --- | --- | --- | --- |
+| `rms` | all | `expect` | `rms` or `rms_dbfs` |
+| `peak` | all | `expect` | `peak` or `peak_dbfs` |
+| `dc` | all | `expect` | `dc_offset` (signed sample mean) |
+| `response` | noise | `expect_bins` | `response_gain_db`, `coherence` |
+
+Each test needs at least one assertion. By default each applies to all
+channels. Add e.g. `channel: left` inside the rule to narrow it.
+
+Only `response` takes `fft`. Supply `fft_length`, `window` and `overlap_frames`;
+optionally limit `band_from_hz` and `band_to_hz`. List each selected
+`frequency_hz` once. It must equal **bin × sample rate / FFT length** and be
+inside both source and analysis bands. At 48 kHz with length 4800, 10,001 Hz
+is invalid, not rounded to 10,000 Hz. A valid selector with no reliable
+reading is `unavailable` (exit 2), never a pass.
+
 Next, [test a curve](curves.md) or [run the suite in CI](automation.md).

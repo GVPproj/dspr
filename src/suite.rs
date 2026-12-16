@@ -47,6 +47,10 @@ enum Metric {
     Rms,
     Peak,
     DcOffset,
+    #[serde(skip_deserializing)]
+    ResponseGainDb,
+    #[serde(skip_deserializing)]
+    Coherence,
 }
 
 impl Metric {
@@ -59,6 +63,7 @@ impl Metric {
             Self::Rms => levels.rms,
             Self::Peak => levels.peak,
             Self::DcOffset => levels.dc_offset,
+            Self::ResponseGainDb | Self::Coherence => return None,
         };
         value.is_finite().then_some(value)
     }
@@ -73,6 +78,8 @@ impl Display for Metric {
             Self::Rms => "rms",
             Self::Peak => "peak",
             Self::DcOffset => "dc_offset",
+            Self::ResponseGainDb => "response_gain_db",
+            Self::Coherence => "coherence",
         })
     }
 }
@@ -159,10 +166,18 @@ impl Status {
     }
 }
 
+#[derive(Clone, Copy, Serialize)]
+struct Selector {
+    frequency_hz: f64,
+    bin: usize,
+}
+
 #[derive(Serialize)]
 struct Assertion {
     channel: &'static str,
     metric: Metric,
+    #[serde(flatten)]
+    selector: Option<Selector>,
     expected: Expected,
 }
 
@@ -189,14 +204,27 @@ impl Assertion {
         fundamental: Option<&[Fundamental]>,
     ) -> Check {
         let channel = analysis.and_then(|a| a.channels.iter().find(|c| c.channel == self.channel));
-        // A response checks the fitted fundamental, never the broadband RMS gain.
-        let actual = channel.and_then(|c| match fundamental {
-            Some(fits) => {
-                fits.iter()
-                    .find(|f| f.channel == c.channel)?
-                    .fundamental_gain_db
+        // A bin selector reads only the matched estimate. A stepped response
+        // reads only the fitted fundamental. Neither can fall back to RMS gain.
+        let actual = channel.and_then(|c| {
+            if let Some(selector) = self.selector {
+                let spectrum = analysis?.spectrum.as_ref()?;
+                let output = spectrum.outputs.iter().find(|o| o.channel == c.channel)?;
+                let bins = output.response.as_ref()?;
+                let index = bins.binary_search_by_key(&selector.bin, |b| b.bin).ok()?;
+                return match self.metric {
+                    Metric::ResponseGainDb => bins[index].gain_db,
+                    Metric::Coherence => bins[index].coherence,
+                    _ => unreachable!("only response metrics have bin selectors"),
+                };
             }
-            None => self.metric.read(c),
+            if let Some(fits) = fundamental {
+                return fits
+                    .iter()
+                    .find(|f| f.channel == c.channel)?
+                    .fundamental_gain_db;
+            }
+            self.metric.read(c)
         });
         let (status, signed_error) = match actual {
             Some(value) => {
@@ -477,6 +505,13 @@ impl Suite {
                 |plan| render(&self.path, self.class_id.as_deref(), plan, &self.requests),
                 |point, report, audio| artifacts.failure(i + 1, point, report, audio),
             );
+            if let Detail::Single(Reading {
+                observation: Observation::Measured { data, .. },
+                ..
+            }) = &result.detail
+            {
+                artifacts.spectrum(i + 1, data);
+            }
             if let Detail::Curve { curve, points, .. } = &result.detail {
                 artifacts.plot(
                     i + 1,
@@ -593,6 +628,10 @@ impl Reading {
                         level_dbfs_peak,
                     } => print!("  tone {frequency_hz} Hz at {level_dbfs_peak} dBFS peak"),
                     Probe::Silence => print!("  silence"),
+                    Probe::Noise(n) => print!(
+                        "  {:?} noise seed {} at {} dBFS RMS",
+                        n.color, n.seed, n.level_dbfs_rms
+                    ),
                 }
                 if let Some([start, end]) = self.window_frames {
                     print!("  frames [{start}, {end})");
@@ -620,9 +659,14 @@ impl Reading {
         for check in &self.assertions {
             let a = &check.assertion;
             print!("  {:?}  {} {}", check.status, a.channel, a.metric);
+            if let Some(selector) = a.selector {
+                print!(" at {} Hz (bin {})", selector.frequency_hz, selector.bin);
+            }
             if let (Some(actual), Some(delta)) = (check.actual, check.signed_error) {
                 match a.metric {
-                    Metric::GainDb => print!(" {actual:.6} dB (error {delta:+.6} dB)"),
+                    Metric::GainDb | Metric::ResponseGainDb => {
+                        print!(" {actual:.6} dB (error {delta:+.6} dB)")
+                    }
                     Metric::RmsDbfs | Metric::PeakDbfs => {
                         print!(" {actual:.6} dBFS (error {delta:+.6} dB)")
                     }

@@ -9,6 +9,13 @@
       "type": "array", "items": {
         "type": "object", "additionalProperties": false,
         "required": ["case_index", "point_index", "plugin", "parameters", "sample_format", "settings", "probe", "settling", "measurement", "latency_frames", "rendered"],
+        "if": { "properties": { "probe": { "properties": { "type": { "const": "noise" } } }, "rendered": { "const": true } } },
+        "then": { "required": ["stimulus"] },
+        "else": { "properties": { "stimulus": false } },
+        "dependentSchemas": {
+          "analyze": { "$ref": "measure-v1.schema.json#analysis_fft" },
+          "fft": { "properties": { "probe": { "properties": { "type": { "enum": ["tone", "noise"] } } } } }
+        },
         "properties": {
           "case_index": { "type": "integer", "minimum": 1 },
           "point_index": { "type": "integer", "minimum": 1 },
@@ -17,6 +24,9 @@
           "sample_format": { "const": "float32" },
           "settings": { "$ref": "measure-v1.schema.json#settings" },
           "probe": { "$ref": "measure-v1.schema.json#probe" },
+          "analyze": { "$ref": "measure-v1.schema.json#analyze" },
+          "fft": { "$ref": "measure-v1.schema.json#/$defs/fft" },
+          "stimulus": { "$ref": "measure-v1.schema.json#/$defs/stimulus" },
           "settling": { "$ref": "measure-v1.schema.json#/$defs/window" },
           "measurement": { "$ref": "measure-v1.schema.json#/$defs/window" },
           "latency_frames": { "type": "integer", "minimum": 0 },

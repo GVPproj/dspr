@@ -191,6 +191,61 @@ fn tone_help_and_request_validation_do_not_need_a_host() {
 }
 
 #[test]
+fn spectrum_help_and_validation_precede_plugin_loading() {
+    let help = run(&["measure", "local.vst3", "spectrum", "--help"], 0);
+    for unit in ["dBFS peak", "dBFS/Hz", "dBFS RMS"] {
+        assert!(help.contains(unit), "{help}");
+    }
+    for (flag, value, kind) in [
+        ("--fft-length", "3", "invalid_fft"),
+        ("--fft-length", "4801", "invalid_fft"),
+        ("--fft-length", "65538", "invalid_fft"),
+        ("--measure-ms", "50", "unavailable_window"),
+        ("--overlap-frames", "4800", "invalid_overlap"),
+        ("--overlap-frames", "3601", "invalid_overlap"),
+        ("--band-from-hz", "NaN", "invalid_band"),
+        ("--band-to-hz", "24001", "invalid_band"),
+        ("--band-to-hz", "0", "invalid_band"),
+    ] {
+        error(
+            &["measure", "local.vst3", "spectrum", flag, value, "--json"],
+            kind,
+        );
+    }
+    error(
+        &[
+            "measure",
+            "local.vst3",
+            "spectrum",
+            "--band-from-hz",
+            "1",
+            "--band-to-hz",
+            "9",
+            "--json",
+        ],
+        "invalid_band",
+    );
+}
+
+#[test]
+fn noise_input_bounds_are_checked_before_loading() {
+    for (flag, value, kind) in [
+        ("--from-hz", "0", "invalid_band"),
+        ("--from-hz", "20000", "invalid_band"),
+        ("--to-hz", "24000", "invalid_band"),
+        ("--to-hz", "NaN", "invalid_band"),
+        ("--measure-ms", "60000", "frame_budget"),
+        ("--level-dbfs-rms", "0", "invalid_level"),
+        ("--level-dbfs-rms", "-1000", "invalid_level"),
+    ] {
+        error(
+            &["measure", "local.vst3", "noise", flag, value, "--json"],
+            kind,
+        );
+    }
+}
+
+#[test]
 fn rejects_bad_requests_as_one_json_document() {
     error(&["test", "--json"], "usage");
     error(&["test", "missing-suite.yaml", "--json"], "invalid_suite");

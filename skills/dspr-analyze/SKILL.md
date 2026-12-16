@@ -1,6 +1,6 @@
 ---
 name: dspr-analyze
-description: Inspect a trusted VST3 or Audio Unit build with dspr, verify control settings and explain tone gain per channel. Also works with captured dspr JSON.
+description: Inspect a trusted VST3 or Audio Unit build with dspr, verify controls, explain levels and check a filter with a seeded-noise suite. Also works with captured dspr JSON.
 ---
 
 # Analyze an effect
@@ -33,6 +33,20 @@ dspr measure "$plugin" tone --class-id "$class_id" --json
 Use a steady tone with headroom (e.g. 1 kHz at −18 dBFS peak). For EQ, probe
 its band. Allow settling time. Change one variable per comparison.
 
+For frequency content, check `dspr measure "$plugin" spectrum --help`.
+On one tone render compare input and output `peak_dbfs` for a bin-centered
+sine, `density_dbfs_per_hz` for power density, or `band_rms_dbfs` across
+a band. Report FFT length, window, bin spacing, band and `fft.frames`.
+A quiet output bin alone doesn't establish filter gain. Use `response`
+for a separate stepped-sine measurement.
+
+With `noise`, record the color, source band, seed, RMS, actual peak and
+`stimulus.sample_sha256`. Verify identical input including settling before
+comparing builds. A noise level request is RMS, not a peak limit. For gain,
+use `spectrum.outputs[].response` by exact `bin` and `frequency_hz`. Report
+coherence and check `unavailable` and `spectrum.estimator` before quoting
+`gain_db`. Don't infer gain from a quiet bin or assume linearity.
+
 Use editable controls from this class. Prefer unique choices in a complete
 list. Quote `--set 'CONTROL=TEXT'` with units and an exact title or `id:ID`.
 Set programs first. Use `--set-normalized` only for known positions.
@@ -56,3 +70,28 @@ Resolve links there. Report `artifacts.error` separately. Never play invalid aud
    input/output RMS in dBFS, then `gain_db` in dB. Compare RMS to RMS.
 4. Explain what changed at this frequency and level. Label possible causes
    as hypotheses and suggest one controlled comparison.
+
+## Check a noise suite
+
+Use the supplied trusted suite; don't change limits or substitute builds.
+Check `dspr test --help`. Set `suite` and `plugin` to the approved paths:
+
+```sh
+out=$(mktemp -d)
+rc=0
+dspr test "$suite" --plugin "$plugin" --artifacts "$out/run" --json > "$out/report.json" || rc=$?
+echo "$rc"
+jq '.results[] | .test_id as $id | .assertions[] | select(.status != "pass") |
+    {test_id: $id, status, channel, metric, frequency_hz, bin, actual, expected, signed_error}' "$out/report.json"
+```
+
+For v1 single-render cases, check top-level errors and each `observation`
+as above. Report `plugin.binary_sha256`, class, effective settings, seed,
+`stimulus.sample_sha256`, `fft` and `spectrum.estimator`. Match a selected
+bin in the same channel's `spectrum.outputs[].response` by **bin number**,
+not array offset. Quote coherence with gain and the unrounded limit.
+An unavailable reading isn't a pass. Exit 1 can also mean invalid audio;
+2 means invalid or unavailable, 3 execution failure. For an independent
+check run `dspr measure "$plugin" response --frequencies-hz 100,10000 --json`
+with the same class, rate and controls. Compare `points[].fundamental`,
+not broadband RMS gain. State any differences in signal level and spectrum.

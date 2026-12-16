@@ -5,13 +5,7 @@
   "required": ["version"],
   "properties": {
     "version": { "const": 1 },
-    "artifacts": {
-      "$ref": "measure-v1.schema.json#/$defs/artifacts",
-      "properties": { "plots": {
-        "maxItems": 1,
-        "items": { "properties": { "case_index": { "const": 1 } } }
-      } }
-    },
+    "artifacts": { "$ref": "measure-v1.schema.json#/$defs/artifacts" },
     "error": { "$ref": "measure-v1.schema.json#/properties/error" },
     "curve": { "enum": ["response", "transfer"] },
     "floor_dbfs_peak": { "const": -120 },
@@ -34,12 +28,14 @@
           "required": ["floor_dbfs_peak"],
           "properties": {
             "curve": { "const": "response" },
+            "artifacts": { "properties": { "plots": { "const": [{ "case_index": 1, "svg": "case-1-response.svg" }] } } },
             "points": { "items": { "dependentRequired": { "channels": ["fundamental"] } } }
           }
         },
         {
           "properties": {
             "curve": { "const": "transfer" }, "floor_dbfs_peak": false,
+            "artifacts": { "properties": { "plots": { "const": [{ "case_index": 1, "svg": "case-1-transfer.svg" }] } } },
             "points": { "items": { "properties": { "fundamental": false } } }
           }
         }
