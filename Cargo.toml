@@ -24,7 +24,10 @@ plughost = { version = "=0.4.2", optional = true }
 plughost-helper = { version = "=0.4.2", optional = true }
 
 [dev-dependencies]
+clap_complete = "4"
+clap_mangen = "0.3.4"
 tempfile = "3"
+roxmltree = "0.21"
 jsonschema = { version = "0.66", default-features = false }
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dev-dependencies]

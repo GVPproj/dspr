@@ -74,6 +74,14 @@ case**: a host failure can mask an assertion failure in the process exit code.
 If you also save artifacts, check `artifacts.error` separately. A write
 failure raises the exit code to 3 even if all assertions passed.
 
+For curves, read the optional `artifacts.plots` array. Each entry links one
+case to its [SVG](/guides/curves/#save-an-svg), for example
+`{"case_index":1,"svg":"case-1-response.svg"}`. Resolve `svg` relative to
+the requested directory. Case 1 means the first suite result or the entire
+`measure` run. A [numbered failure](/guides/test/#trace-a-failed-marker)
+identifies a point in that case, counting from 1 in **report order**. Never
+reconstruct measurements from pixels. If no plot was saved, the field is absent.
+
 Try this [jq](https://jqlang.org/) filter without a plugin on the checked-in
 [deliberate failure](/guides/test/#see-a-failure-without-changing-the-plugin).
 Replace the input with `examples/gain-pass.json` or your `report.json` to

@@ -5,9 +5,9 @@ mod spec;
 #[cfg(test)]
 mod tests;
 
-use crate::artifacts::Artifacts;
+use crate::artifacts::{Artifacts, plot};
 use crate::controls::Request;
-use crate::curve::{self, Fundamental};
+use crate::curve::{self, Curve, Fundamental};
 use crate::host::Diagnostic;
 use crate::probe::{self, Channel, Plan, Probe};
 use serde::{Deserialize, Serialize};
@@ -31,13 +31,6 @@ enum Case {
         curve: Curve,
         points: Vec<Point>,
     },
-}
-
-#[derive(Clone, Copy, Serialize)]
-#[serde(rename_all = "lowercase")]
-enum Curve {
-    Response,
-    Transfer,
 }
 
 struct Point {
@@ -86,7 +79,7 @@ impl Display for Metric {
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(untagged)]
-enum Expected {
+pub(crate) enum Expected {
     Target {
         target: f64,
         tolerance: f64,
@@ -100,18 +93,26 @@ enum Expected {
 }
 
 impl Expected {
+    pub(crate) fn bounds(self) -> (Option<f64>, Option<f64>) {
+        match self {
+            Self::Target { target, tolerance } => {
+                (Some(target - tolerance), Some(target + tolerance))
+            }
+            Self::Bounds { min, max } => (min, max),
+        }
+    }
+
     // For bounds, the reference is the nearest allowed value, so a passing
     // point has zero error. For targets, retain the error even within tolerance.
     fn compare(self, actual: f64) -> (bool, f64) {
-        match self {
-            Self::Target { target, tolerance } => (
-                (target - tolerance..=target + tolerance).contains(&actual),
-                actual - target,
-            ),
-            Self::Bounds { min: Some(lo), .. } if actual < lo => (false, actual - lo),
-            Self::Bounds { max: Some(hi), .. } if actual > hi => (false, actual - hi),
-            Self::Bounds { .. } => (true, 0.0),
-        }
+        let (min, max) = self.bounds();
+        let lo = min.unwrap_or(f64::NEG_INFINITY);
+        let hi = max.unwrap_or(f64::INFINITY);
+        let reference = match self {
+            Self::Target { target, .. } => target,
+            Self::Bounds { .. } => actual.clamp(lo, hi),
+        };
+        ((lo..=hi).contains(&actual), actual - reference)
     }
 }
 
@@ -166,12 +167,19 @@ struct Assertion {
 }
 
 #[derive(Serialize)]
-struct Check {
+pub(crate) struct Check {
     #[serde(flatten)]
     assertion: Assertion,
     status: Status,
     actual: Option<f64>,
     signed_error: Option<f64>,
+}
+
+impl Check {
+    pub(crate) fn marker(&self, channel: &str) -> Option<(Expected, bool)> {
+        (self.assertion.channel == channel && self.actual.is_some())
+            .then_some((self.assertion.expected, self.status == Status::Pass))
+    }
 }
 
 impl Assertion {
@@ -460,15 +468,32 @@ impl Suite {
     fn execute(
         self,
         mut render: impl FnMut(&Path, Option<&str>, Plan, &[Request]) -> Render,
-        mut failure: impl FnMut(usize, usize, &probe::Report, &probe::Audio),
+        artifacts: &mut Artifacts,
     ) -> Report {
         let mut exit_code = 0;
         let mut results = Vec::new();
         for (i, case) in self.cases.into_iter().enumerate() {
             let result = case.run(
                 |plan| render(&self.path, self.class_id.as_deref(), plan, &self.requests),
-                |point, report, audio| failure(i + 1, point, report, audio),
+                |point, report, audio| artifacts.failure(i + 1, point, report, audio),
             );
+            if let Detail::Curve { curve, points, .. } = &result.detail {
+                artifacts.plot(
+                    i + 1,
+                    *curve,
+                    points.iter().map(|p| match &p.reading.observation {
+                        Observation::Measured { data, .. } => plot::Point::Measured {
+                            tone: data,
+                            fundamental: p.reading.fundamental.as_deref(),
+                            checks: &p.reading.assertions,
+                        },
+                        Observation::Error { .. } => plot::Point::Gap(Probe::Tone {
+                            frequency_hz: p.frequency_hz,
+                            level_dbfs_peak: p.level_dbfs_peak,
+                        }),
+                    }),
+                );
+            }
             exit_code = exit_code.max(result.status.exit_code());
             results.push(result);
         }
@@ -493,9 +518,7 @@ pub fn run_with_artifacts(
     let source = std::fs::read_to_string(path)
         .map_err(|e| Diagnostic::invalid("invalid_suite", format!("{}: {e}", path.display())))?;
     let suite = Suite::parse(&source, path.parent().unwrap_or(Path::new("")), plugin)?;
-    Ok(suite.execute(probe::render, |case, point, report, audio| {
-        artifacts.failure(case, point, report, audio);
-    }))
+    Ok(suite.execute(probe::render, artifacts))
 }
 
 impl Report {

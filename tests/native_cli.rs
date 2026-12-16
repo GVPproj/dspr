@@ -17,6 +17,8 @@ mod contract;
 mod curves;
 #[path = "native_cli/measure.rs"]
 mod measure;
+#[path = "native_cli/regression.rs"]
+mod regression;
 #[path = "native_cli/smoke.rs"]
 mod smoke;
 #[path = "native_cli/suite.rs"]

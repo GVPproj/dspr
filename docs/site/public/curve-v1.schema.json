@@ -5,7 +5,13 @@
   "required": ["version"],
   "properties": {
     "version": { "const": 1 },
-    "artifacts": { "$ref": "measure-v1.schema.json#/$defs/artifacts" },
+    "artifacts": {
+      "$ref": "measure-v1.schema.json#/$defs/artifacts",
+      "properties": { "plots": {
+        "maxItems": 1,
+        "items": { "properties": { "case_index": { "const": 1 } } }
+      } }
+    },
     "error": { "$ref": "measure-v1.schema.json#/properties/error" },
     "curve": { "enum": ["response", "transfer"] },
     "floor_dbfs_peak": { "const": -120 },
@@ -17,7 +23,7 @@
   "oneOf": [
     {
       "required": ["error"], "additionalProperties": false,
-      "properties": { "version": true, "error": true, "artifacts": true }
+      "properties": { "version": true, "error": true, "artifacts": { "properties": { "plots": false } } }
     },
     {
       "required": ["curve", "points"],

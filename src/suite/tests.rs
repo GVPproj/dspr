@@ -30,7 +30,7 @@ fn document(report: Report, exit: u8) -> Value {
 
 impl Suite {
     fn simulate(self, mut render: impl FnMut(Plan) -> Render) -> Report {
-        self.execute(|_, _, plan, _| render(plan), |_, _, _, _| {})
+        self.execute(|_, _, plan, _| render(plan), &mut Artifacts::default())
     }
 }
 
@@ -247,7 +247,8 @@ fn artifacts_are_one_based_once_per_failed_render_even_with_multiple_bad_channel
     suite.cases.extend(parse(RESPONSE).cases);
     suite.cases.extend(parse(TRANSFER).cases);
     let mut renders = 0;
-    let mut captured = Vec::new();
+    let dir = tempfile::tempdir().unwrap();
+    let mut artifacts = Artifacts::new(dir.path().into());
     let report = suite.execute(
         |_, _, plan, _| {
             renders += 1;
@@ -257,16 +258,34 @@ fn artifacts_are_one_based_once_per_failed_render_even_with_multiple_bad_channel
             // Non-finite output at the unasserted 1 kHz response point.
             Ok(synthetic(plan, if renders == 4 { f32::NAN } else { 1.0 }))
         },
-        |case, point, report, audio| {
-            assert_eq!(report.plan.measurement.end, audio.input.len());
-            captured.push((case, point));
-        },
+        &mut artifacts,
     );
     assert_eq!(renders, 9);
+    let files = serde_json::to_value(artifacts).unwrap();
+    let captured: Vec<_> = files["audio"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| {
+            (
+                a["case_index"].as_u64().unwrap(),
+                a["point_index"].as_u64().unwrap(),
+            )
+        })
+        .collect();
     assert_eq!(captured, [(1, 1), (3, 2), (3, 3), (4, 3), (4, 4)]);
+    assert_eq!(
+        files["plots"],
+        json!([
+            {"case_index":3,"svg":"case-3-response.svg"},
+            {"case_index":4,"svg":"case-4-transfer.svg"}
+        ])
+    );
     let doc = document(report, 2);
     assert_eq!(doc["results"][2]["points"][1]["status"], "invalid_audio");
 }
+
+mod plots;
 
 #[test]
 fn reject_malformed_and_incompatible_requests_before_hosting() {

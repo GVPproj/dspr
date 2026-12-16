@@ -26,3 +26,32 @@ jobs:
       - if: runner.os != 'macOS'
         run: cargo test --locked --features hosting --test hosting
       - run: cargo run --example reference_tone
+      - name: Check the offline reference generator
+        shell: bash
+        run: |
+          prefix=$(mktemp -d)
+          trap 'rm -rf "$prefix"' EXIT
+          offline_reference() {
+            cargo run --locked --no-default-features --example offline_reference -- "$@"
+          }
+
+          if offline_reference --check 2>"$prefix/stderr"; then
+            echo 'Expected --check to require --prefix' >&2
+            exit 1
+          fi
+          grep -F -- '--prefix' "$prefix/stderr"
+
+          offline_reference --prefix "$prefix"
+          page="$prefix/share/man/man1/dspr.1"
+          test -s "$page"
+          test -s "$prefix/share/bash-completion/completions/dspr"
+          test -s "$prefix/share/zsh/site-functions/_dspr"
+          offline_reference --prefix "$prefix" --check
+
+          printf 'stale\n' > "$page"
+          if offline_reference --prefix "$prefix" --check 2>"$prefix/stderr"; then
+            echo 'Expected --check to reject the stale man page' >&2
+            exit 1
+          fi
+          grep -F 'dspr.1' "$prefix/stderr"
+          printf 'stale\n' | diff -u - "$page"

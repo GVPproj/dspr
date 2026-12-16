@@ -1,0 +1,23 @@
+version: 1
+plugin: ../target/regression/plughost-test-delay.vst3
+sample_rate_hz: 48000
+block_frames: 512
+layout: stereo
+parameters:
+  # Both regression fixtures use linear gain from 0 to 1: 10^(-6/20).
+  Gain: { normalized: 0.5011872336272722 }
+tests:
+  - id: minus-six
+    probe: tone
+    frequency_hz: 1000
+    level_dbfs_peak: -18
+    settle_ms: 500
+    measure_ms: 500
+    expect:
+      gain_db: { target: -6, tolerance: 0.01 }
+  - id: silence
+    probe: silence
+    settle_ms: 500
+    measure_ms: 500
+    expect:
+      rms: { max: 0 }

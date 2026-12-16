@@ -24,7 +24,7 @@ Options:
           Write one versioned JSON document to stdout
 
       --artifacts <DIR>
-          Save the report, settings and any non-finite audio WAVs in a new or empty directory
+          Save the report, settings, curve SVGs and any non-finite audio WAVs in a new or empty directory
 
       --from-hz <FROM_HZ>
           First frequency in Hz (positive, inclusive)
