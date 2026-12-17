@@ -14,6 +14,7 @@
         "else": { "properties": { "stimulus": false } },
         "dependentSchemas": {
           "analyze": { "$ref": "measure-v1.schema.json#analysis_fft" },
+          "distortion_plan": { "$ref": "measure-v1.schema.json#/$defs/distortion_tone" },
           "fft": { "properties": { "probe": { "properties": { "type": { "enum": ["tone", "noise"] } } } } }
         },
         "properties": {
@@ -26,6 +27,7 @@
           "probe": { "$ref": "measure-v1.schema.json#probe" },
           "analyze": { "$ref": "measure-v1.schema.json#analyze" },
           "fft": { "$ref": "measure-v1.schema.json#/$defs/fft" },
+          "distortion_plan": { "$ref": "measure-v1.schema.json#/$defs/distortion_plan" },
           "stimulus": { "$ref": "measure-v1.schema.json#/$defs/stimulus" },
           "settling": { "$ref": "measure-v1.schema.json#/$defs/window" },
           "measurement": { "$ref": "measure-v1.schema.json#/$defs/window" },

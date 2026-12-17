@@ -1,0 +1,428 @@
+{
+  "version": 1,
+  "points": [
+    {
+      "case_index": 1,
+      "point_index": 1,
+      "plugin": {
+        "bundle": "target/fixtures/cubic/plughost-test-delay.vst3",
+        "format": "vst3",
+        "class_id": "706C7567686F737444656C6179000001",
+        "name": "plughost test delay",
+        "plugin_version": "0.0.0",
+        "binary_sha256": "16d2f613d232e484cdd5290d5b47937947b1e0257689bd192db28b443ecb108e"
+      },
+      "parameters": [
+        {
+          "id": 0,
+          "title": "Gain",
+          "effective_normalized": 1.0,
+          "display": "100.000 units",
+          "setting": {
+            "mode": "normalized",
+            "request": "Gain=1",
+            "resolved_normalized": 1.0,
+            "quantized": false
+          }
+        },
+        {
+          "id": 1,
+          "title": "Project State",
+          "effective_normalized": 0.0,
+          "display": null
+        },
+        {
+          "id": 2,
+          "title": "Gain Controller",
+          "effective_normalized": 0.0,
+          "display": "Volume"
+        },
+        {
+          "id": 3,
+          "title": "dspr",
+          "effective_normalized": 0.0,
+          "display": null
+        },
+        {
+          "id": 4,
+          "title": "Transport probe",
+          "effective_normalized": 0.0,
+          "display": null
+        },
+        {
+          "id": 5,
+          "title": "Processed frames",
+          "effective_normalized": 0.028799999999999968,
+          "display": null
+        },
+        {
+          "id": 6,
+          "title": "Program",
+          "effective_normalized": 0.0,
+          "display": "Unity"
+        },
+        {
+          "id": 7,
+          "title": "Event probe",
+          "effective_normalized": 0.0,
+          "display": null
+        },
+        {
+          "id": 8,
+          "title": "Restart probe",
+          "effective_normalized": 0.0,
+          "display": null
+        },
+        {
+          "id": 9,
+          "title": "Tail samples",
+          "effective_normalized": 0.0,
+          "display": null
+        },
+        {
+          "id": 10,
+          "title": "Concurrent mapping",
+          "effective_normalized": 0.0,
+          "display": null
+        }
+      ],
+      "sample_format": "float32",
+      "settings": {
+        "sample_rate_hz": 48000,
+        "block_frames": 512,
+        "layout": "stereo",
+        "settle_ms": 100.0,
+        "measure_ms": 500.0
+      },
+      "probe": {
+        "type": "tone",
+        "frequency_hz": 1000.0,
+        "level_dbfs_peak": -18.0
+      },
+      "settling": {
+        "start": 0,
+        "end": 4800
+      },
+      "measurement": {
+        "start": 4800,
+        "end": 28800
+      },
+      "distortion_plan": {
+        "grid": {
+          "sample_rate_hz": 48000,
+          "frames": {
+            "start": 4800,
+            "end": 28800
+          },
+          "window": "rectangular",
+          "fft_length": 24000,
+          "bin_spacing_hz": 2.0,
+          "overlap_frames": 0,
+          "segments": 1,
+          "band_hz": [
+            20.0,
+            20000.0
+          ],
+          "edge_policy": "inclusive_centers",
+          "coherent_gain": 1.0,
+          "noise_bandwidth_hz": 2.0
+        },
+        "carrier_bin": 500,
+        "max_order": 5,
+        "last_order": 5,
+        "floor_dbfs_peak": -120.0,
+        "reference": "output_fundamental",
+        "leakage_policy": "coherent_4x_neighbors_foldback_through_h32",
+        "residual_method": "in_band_rms_excluding_dc_and_carrier_bin",
+        "effective_band_hz": [
+          20.0,
+          20000.0
+        ]
+      },
+      "latency_frames": 0,
+      "rendered": true
+    },
+    {
+      "case_index": 1,
+      "point_index": 2,
+      "plugin": {
+        "bundle": "target/fixtures/cubic/plughost-test-delay.vst3",
+        "format": "vst3",
+        "class_id": "706C7567686F737444656C6179000001",
+        "name": "plughost test delay",
+        "plugin_version": "0.0.0",
+        "binary_sha256": "16d2f613d232e484cdd5290d5b47937947b1e0257689bd192db28b443ecb108e"
+      },
+      "parameters": [
+        {
+          "id": 0,
+          "title": "Gain",
+          "effective_normalized": 1.0,
+          "display": "100.000 units",
+          "setting": {
+            "mode": "normalized",
+            "request": "Gain=1",
+            "resolved_normalized": 1.0,
+            "quantized": false
+          }
+        },
+        {
+          "id": 1,
+          "title": "Project State",
+          "effective_normalized": 0.0,
+          "display": null
+        },
+        {
+          "id": 2,
+          "title": "Gain Controller",
+          "effective_normalized": 0.0,
+          "display": "Volume"
+        },
+        {
+          "id": 3,
+          "title": "dspr",
+          "effective_normalized": 0.0,
+          "display": null
+        },
+        {
+          "id": 4,
+          "title": "Transport probe",
+          "effective_normalized": 0.0,
+          "display": null
+        },
+        {
+          "id": 5,
+          "title": "Processed frames",
+          "effective_normalized": 0.028799999999999968,
+          "display": null
+        },
+        {
+          "id": 6,
+          "title": "Program",
+          "effective_normalized": 0.0,
+          "display": "Unity"
+        },
+        {
+          "id": 7,
+          "title": "Event probe",
+          "effective_normalized": 0.0,
+          "display": null
+        },
+        {
+          "id": 8,
+          "title": "Restart probe",
+          "effective_normalized": 0.0,
+          "display": null
+        },
+        {
+          "id": 9,
+          "title": "Tail samples",
+          "effective_normalized": 0.0,
+          "display": null
+        },
+        {
+          "id": 10,
+          "title": "Concurrent mapping",
+          "effective_normalized": 0.0,
+          "display": null
+        }
+      ],
+      "sample_format": "float32",
+      "settings": {
+        "sample_rate_hz": 48000,
+        "block_frames": 512,
+        "layout": "stereo",
+        "settle_ms": 100.0,
+        "measure_ms": 500.0
+      },
+      "probe": {
+        "type": "tone",
+        "frequency_hz": 1000.0,
+        "level_dbfs_peak": -12.0412
+      },
+      "settling": {
+        "start": 0,
+        "end": 4800
+      },
+      "measurement": {
+        "start": 4800,
+        "end": 28800
+      },
+      "distortion_plan": {
+        "grid": {
+          "sample_rate_hz": 48000,
+          "frames": {
+            "start": 4800,
+            "end": 28800
+          },
+          "window": "rectangular",
+          "fft_length": 24000,
+          "bin_spacing_hz": 2.0,
+          "overlap_frames": 0,
+          "segments": 1,
+          "band_hz": [
+            20.0,
+            20000.0
+          ],
+          "edge_policy": "inclusive_centers",
+          "coherent_gain": 1.0,
+          "noise_bandwidth_hz": 2.0
+        },
+        "carrier_bin": 500,
+        "max_order": 5,
+        "last_order": 5,
+        "floor_dbfs_peak": -120.0,
+        "reference": "output_fundamental",
+        "leakage_policy": "coherent_4x_neighbors_foldback_through_h32",
+        "residual_method": "in_band_rms_excluding_dc_and_carrier_bin",
+        "effective_band_hz": [
+          20.0,
+          20000.0
+        ]
+      },
+      "latency_frames": 0,
+      "rendered": true
+    },
+    {
+      "case_index": 1,
+      "point_index": 3,
+      "plugin": {
+        "bundle": "target/fixtures/cubic/plughost-test-delay.vst3",
+        "format": "vst3",
+        "class_id": "706C7567686F737444656C6179000001",
+        "name": "plughost test delay",
+        "plugin_version": "0.0.0",
+        "binary_sha256": "16d2f613d232e484cdd5290d5b47937947b1e0257689bd192db28b443ecb108e"
+      },
+      "parameters": [
+        {
+          "id": 0,
+          "title": "Gain",
+          "effective_normalized": 1.0,
+          "display": "100.000 units",
+          "setting": {
+            "mode": "normalized",
+            "request": "Gain=1",
+            "resolved_normalized": 1.0,
+            "quantized": false
+          }
+        },
+        {
+          "id": 1,
+          "title": "Project State",
+          "effective_normalized": 0.0,
+          "display": null
+        },
+        {
+          "id": 2,
+          "title": "Gain Controller",
+          "effective_normalized": 0.0,
+          "display": "Volume"
+        },
+        {
+          "id": 3,
+          "title": "dspr",
+          "effective_normalized": 0.0,
+          "display": null
+        },
+        {
+          "id": 4,
+          "title": "Transport probe",
+          "effective_normalized": 0.0,
+          "display": null
+        },
+        {
+          "id": 5,
+          "title": "Processed frames",
+          "effective_normalized": 0.028799999999999968,
+          "display": null
+        },
+        {
+          "id": 6,
+          "title": "Program",
+          "effective_normalized": 0.0,
+          "display": "Unity"
+        },
+        {
+          "id": 7,
+          "title": "Event probe",
+          "effective_normalized": 0.0,
+          "display": null
+        },
+        {
+          "id": 8,
+          "title": "Restart probe",
+          "effective_normalized": 0.0,
+          "display": null
+        },
+        {
+          "id": 9,
+          "title": "Tail samples",
+          "effective_normalized": 0.0,
+          "display": null
+        },
+        {
+          "id": 10,
+          "title": "Concurrent mapping",
+          "effective_normalized": 0.0,
+          "display": null
+        }
+      ],
+      "sample_format": "float32",
+      "settings": {
+        "sample_rate_hz": 48000,
+        "block_frames": 512,
+        "layout": "stereo",
+        "settle_ms": 100.0,
+        "measure_ms": 500.0
+      },
+      "probe": {
+        "type": "tone",
+        "frequency_hz": 1000.0,
+        "level_dbfs_peak": -6.0206
+      },
+      "settling": {
+        "start": 0,
+        "end": 4800
+      },
+      "measurement": {
+        "start": 4800,
+        "end": 28800
+      },
+      "distortion_plan": {
+        "grid": {
+          "sample_rate_hz": 48000,
+          "frames": {
+            "start": 4800,
+            "end": 28800
+          },
+          "window": "rectangular",
+          "fft_length": 24000,
+          "bin_spacing_hz": 2.0,
+          "overlap_frames": 0,
+          "segments": 1,
+          "band_hz": [
+            20.0,
+            20000.0
+          ],
+          "edge_policy": "inclusive_centers",
+          "coherent_gain": 1.0,
+          "noise_bandwidth_hz": 2.0
+        },
+        "carrier_bin": 500,
+        "max_order": 5,
+        "last_order": 5,
+        "floor_dbfs_peak": -120.0,
+        "reference": "output_fundamental",
+        "leakage_policy": "coherent_4x_neighbors_foldback_through_h32",
+        "residual_method": "in_band_rms_excluding_dc_and_carrier_bin",
+        "effective_band_hz": [
+          20.0,
+          20000.0
+        ]
+      },
+      "latency_frames": 0,
+      "rendered": true
+    }
+  ]
+}

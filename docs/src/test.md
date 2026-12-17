@@ -106,4 +106,8 @@ inside both source and analysis bands. At 48 kHz with length 4800, 10,001 Hz
 is invalid, not rounded to 10,000 Hz. A valid selector with no reliable
 reading is `unavailable` (exit 2), never a pass.
 
+For [distortion](distortion.md), use the named `probe: distortion` with
+`expect_points`. Select the exact drive and, for harmonic levels, the order.
+THD and THD+N use the same output fundamental and measurement window.
+
 Next, [test a curve](curves.md) or [run the suite in CI](automation.md).

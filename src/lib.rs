@@ -2,6 +2,7 @@ pub mod artifacts;
 pub mod cli;
 pub mod controls;
 pub mod curve;
+pub mod distortion;
 pub mod envelope;
 pub mod host;
 pub mod impulse;

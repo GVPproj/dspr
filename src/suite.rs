@@ -39,9 +39,9 @@ struct Point {
     assertions: Vec<Assertion>,
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Metric {
+pub(crate) enum Metric {
     GainDb,
     RmsDbfs,
     PeakDbfs,
@@ -62,6 +62,14 @@ enum Metric {
     ResponseGainDb,
     #[serde(skip_deserializing)]
     Coherence,
+    #[serde(skip_deserializing)]
+    HarmonicDbfsPeak,
+    #[serde(skip_deserializing)]
+    HarmonicDbc,
+    #[serde(skip_deserializing)]
+    ThdPercent,
+    #[serde(skip_deserializing)]
+    ThdnPercent,
 }
 
 impl Metric {
@@ -82,12 +90,31 @@ impl Metric {
             Self::Overshoot => step()?.overshoot?,
             Self::Change => step()?.change?,
             Self::Steady => step()?.steady?,
-            Self::ResponseGainDb | Self::Coherence | Self::DurationMs | Self::OvershootDb => {
-                return None;
-            }
+            Self::ThdPercent => return distortion(analysis, channel.channel)?.thd_percent,
+            Self::ThdnPercent => return distortion(analysis, channel.channel)?.thdn_percent,
+            Self::ResponseGainDb
+            | Self::Coherence
+            | Self::DurationMs
+            | Self::OvershootDb
+            | Self::HarmonicDbfsPeak
+            | Self::HarmonicDbc => return None,
         };
         value.is_finite().then_some(value)
     }
+}
+
+fn distortion<'a>(
+    analysis: &'a probe::Analysis,
+    channel: &str,
+) -> Option<&'a crate::distortion::Output> {
+    let output = analysis
+        .distortion
+        .as_ref()?
+        .iter()
+        .find(|o| o.channel == channel)?;
+    // Even an absolute harmonic assertion requires a usable carrier.
+    output.fundamental_dbfs_peak?;
+    Some(output)
 }
 
 impl Display for Metric {
@@ -109,6 +136,10 @@ impl Display for Metric {
             Self::Steady => "steady",
             Self::DurationMs => "duration_ms",
             Self::OvershootDb => "overshoot_db",
+            Self::HarmonicDbfsPeak => "harmonic_dbfs_peak",
+            Self::HarmonicDbc => "harmonic_dbc",
+            Self::ThdPercent => "thd_percent",
+            Self::ThdnPercent => "thdn_percent",
         })
     }
 }
@@ -150,31 +181,37 @@ impl Expected {
         };
         ((lo..=hi).contains(&actual), actual - reference)
     }
+
+    pub(crate) fn format_with<T: Display>(self, number: impl Fn(f64) -> T) -> String {
+        match self {
+            Self::Target { target, tolerance } => {
+                format!("{} ± {}", number(target), number(tolerance))
+            }
+            Self::Bounds {
+                min: Some(lo),
+                max: Some(hi),
+            } => {
+                format!("min {}, max {}", number(lo), number(hi))
+            }
+            Self::Bounds { min: Some(lo), .. } => format!("min {}", number(lo)),
+            Self::Bounds { max: Some(hi), .. } => format!("max {}", number(hi)),
+            Self::Bounds {
+                min: None,
+                max: None,
+            } => unreachable!("at least one bound"),
+        }
+    }
 }
 
 impl Display for Expected {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Target { target, tolerance } => write!(f, "{target} ± {tolerance}"),
-            Self::Bounds { min, max } => {
-                if let Some(min) = min {
-                    write!(f, "min {min}")?;
-                }
-                if min.is_some() && max.is_some() {
-                    f.write_str(", ")?;
-                }
-                if let Some(max) = max {
-                    write!(f, "max {max}")?;
-                }
-                Ok(())
-            }
-        }
+        f.write_str(&self.format_with(|value| value))
     }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-enum Status {
+pub(crate) enum Status {
     Pass,
     Fail,
     InvalidAudio,
@@ -195,9 +232,10 @@ impl Status {
     }
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, PartialEq, Serialize)]
 #[serde(untagged)]
 enum Selector {
+    Harmonic { order: usize },
     Bin { frequency_hz: f64, bin: usize },
     Timing { repetition: usize, transition: Edge },
 }
@@ -220,7 +258,33 @@ pub(crate) struct Check {
     signed_error: Option<f64>,
 }
 
+pub(crate) struct DistortionCheck {
+    pub channel: &'static str,
+    pub metric: Metric,
+    pub order: Option<usize>,
+    pub actual: Option<f64>,
+    pub expected: Expected,
+    pub status: Status,
+}
+
 impl Check {
+    pub(crate) fn distortion(&self) -> Option<DistortionCheck> {
+        let a = &self.assertion;
+        let order = match (a.metric, a.selector) {
+            (_, Some(Selector::Harmonic { order })) => Some(order),
+            (Metric::ThdPercent | Metric::ThdnPercent, None) => None,
+            _ => return None,
+        };
+        Some(DistortionCheck {
+            channel: a.channel,
+            metric: a.metric,
+            order,
+            actual: self.actual,
+            expected: a.expected,
+            status: self.status,
+        })
+    }
+
     pub(crate) fn marker(&self, channel: &str) -> Option<(Expected, bool)> {
         (self.assertion.channel == channel && self.actual.is_some())
             .then_some((self.assertion.expected, self.status == Status::Pass))
@@ -237,6 +301,17 @@ impl Assertion {
         // A bin selector reads only the matched estimate. A stepped response
         // reads only the fitted fundamental. Neither can fall back to RMS gain.
         let actual = channel.and_then(|c| {
+            if let Some(Selector::Harmonic { order }) = self.selector {
+                let line = distortion(analysis?, c.channel)?
+                    .harmonics
+                    .iter()
+                    .find(|h| h.order == order)?;
+                return match self.metric {
+                    Metric::HarmonicDbfsPeak => line.dbfs_peak,
+                    Metric::HarmonicDbc => line.dbc,
+                    _ => unreachable!("only harmonic metrics have orders"),
+                };
+            }
             if let Some(Selector::Timing {
                 repetition,
                 transition,
@@ -406,7 +481,7 @@ impl Point {
             Some(e) if e.exit == 3 => Status::ExecutionError,
             Some(_) => Status::EnvironmentError,
             None if curve.is_some()
-                && curve::unavailable_gain(&data, fundamental.as_deref()).is_some() =>
+                && curve::unavailable_channel(&data, fundamental.as_deref()).is_some() =>
             {
                 Status::Unavailable
             }
@@ -487,7 +562,9 @@ impl Case {
                 unreachable!()
             };
             for check in &reading.assertions {
-                if let Some(signed_error) = check.signed_error
+                // Don't rank dB, dBc and percentage-point errors together.
+                if !matches!(curve, Curve::Distortion)
+                    && let Some(signed_error) = check.signed_error
                     && worst_error
                         .as_ref()
                         .is_none_or(|w| signed_error.abs() > w.signed_error.abs())
@@ -635,6 +712,7 @@ impl Report {
                         match curve {
                             Curve::Response => "response (fundamental gain)",
                             Curve::Transfer => "transfer (RMS gain)",
+                            Curve::Distortion => "distortion (output fundamental reference)",
                         }
                     );
                     for point in points {
@@ -689,6 +767,11 @@ impl Reading {
                     && let Some(analysis) = &data.analysis
                 {
                     analysis.print_timing();
+                    if let (Some(plan), Some(outputs)) =
+                        (&data.plan.distortion, &analysis.distortion)
+                    {
+                        plan.print(outputs);
+                    }
                 }
                 if let Some(fault) = data
                     .analysis
@@ -710,6 +793,7 @@ impl Reading {
             let a = &check.assertion;
             print!("  {:?}  {} {}", check.status, a.channel, a.metric);
             match a.selector {
+                Some(Selector::Harmonic { order }) => print!(" H{order}"),
                 Some(Selector::Bin { frequency_hz, bin }) => {
                     print!(" at {frequency_hz} Hz (bin {bin})")
                 }
@@ -721,6 +805,13 @@ impl Reading {
             }
             if let (Some(actual), Some(delta)) = (check.actual, check.signed_error) {
                 match a.metric {
+                    Metric::HarmonicDbfsPeak => {
+                        print!(" {actual:.6} dBFS peak (error {delta:+.6} dB)")
+                    }
+                    Metric::HarmonicDbc => print!(" {actual:.6} dBc (error {delta:+.6} dB)"),
+                    Metric::ThdPercent | Metric::ThdnPercent => {
+                        print!(" {actual:.6} % (error {delta:+.6} percentage points)")
+                    }
                     Metric::DurationMs => print!(" {actual:.6} ms (error {delta:+.6} ms)"),
                     Metric::GainDb | Metric::ResponseGainDb | Metric::OvershootDb => {
                         print!(" {actual:.6} dB (error {delta:+.6} dB)")

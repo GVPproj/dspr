@@ -48,6 +48,23 @@ exits 2 with:
 {"version":1,"error":{"kind":"unsupported_format","message":"expected a .vst3 or .component bundle"}}
 ```
 
+### Waveshaper fixtures
+
+`scripts/build-fixtures.sh` also builds three zero-latency stereo VST3s at
+`target/fixtures/<mode>/plughost-test-delay.vst3`. They keep the delay fixture’s
+class ID, title and parameters. Leave the defaults (Gain 1.0 normalized, Program
+Unity) and use input peaks at or below −6 dBFS for headroom. Neither channel
+is clipped or normalized.
+
+| Mode | Output per input sample `x` |
+| --- | --- |
+| `cubic` | `x + x³` |
+| `cubic-strong` | `x + 2x³` |
+| `cubic-noise` | `x + x³` plus white noise, about 0.01 RMS (−40 dBFS) per channel |
+
+The noise restarts on activation. SplitMix64 (seed 42) uses the frame and
+channel index, so changing the block size doesn’t change the samples.
+
 ## Scan and inspect
 
 `scan` reads metadata without loading the plugin. Inspect the multi-effect
@@ -111,16 +128,16 @@ Match each report’s `binary_sha256` to the printed hash. The class ID and
 
 ## Refresh recipe samples
 
-Use the native build above and `jq`. All three suites must pass. Strip only the
+Use the native build above and `jq`. All four suites must pass. Strip only the
 checkout prefix:
 
 ```sh
 out=$(mktemp -d)
-for recipe in response transfer timing; do
+for recipe in response transfer timing distortion; do
   dir="$out/$recipe"
   target/debug/dspr test "examples/$recipe.yaml" --artifacts "$dir" || break
   compact=
-  if [ "$recipe" = timing ]; then compact=-c; fi
+  case "$recipe" in timing|distortion) compact=-c ;; esac
   jq $compact --arg root "$(pwd -P)/" \
     '(.results[] | (.points[]?, .) | .observation.plugin.bundle | select(type == "string")) |= ltrimstr($root)' \
     "$dir/report.json" > "$dir/public-report.json" || break
@@ -135,7 +152,7 @@ paths, compare unrounded gains and windows, and explain changed fingerprints.
 Never loosen the YAML limits to match a run.
 
 ```sh
-for recipe in response transfer timing; do
+for recipe in response transfer timing distortion; do
   dir="$out/$recipe"
   dest="docs/src/recipes/$recipe"
   cp "$dir/public-report.json" "$dest/report.json"

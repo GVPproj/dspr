@@ -45,6 +45,39 @@ pub enum Measurement {
         #[arg(long, allow_hyphen_values = true, default_value_t = probe::DEFAULT_LEVEL_DBFS_PEAK)]
         level_dbfs_peak: f64,
     },
+    /// Measure harmonics, THD and THD+N at each drive relative to the output fundamental.
+    ///
+    /// Use a coherent carrier: one even rectangular FFT of the complete
+    /// measurement (up to 65536 frames). Include H2 below Nyquist.
+    /// H1 and resolved harmonics must reach −120 dBFS peak and have
+    /// at least 4× the magnitude of both adjacent FFT bins.
+    /// Reject foldback onto measured lines from any order through H32.
+    /// Up to 256 points and 28,800,000 stimulus frames including settling.
+    #[command(
+        after_help = "Example: dspr measure ./Shaper.vst3 distortion --levels-dbfs-peak=-24,-12,-6 --band-to-hz 20000 --json"
+    )]
+    Distortion {
+        /// Comma-separated sine peaks in dBFS (at most 0), in measurement order.
+        #[arg(
+            long,
+            required = true,
+            value_delimiter = ',',
+            allow_hyphen_values = true
+        )]
+        levels_dbfs_peak: Vec<f64>,
+        /// Fixed sine frequency at an exact in-band bin center.
+        #[arg(long, default_value_t = probe::DEFAULT_FREQUENCY_HZ)]
+        frequency_hz: f64,
+        /// Include bin centers from this frequency in Hz (DC always excluded).
+        #[arg(long, default_value_t = 20.0)]
+        band_from_hz: f64,
+        /// Include bin centers through this frequency in Hz (default: Nyquist).
+        #[arg(long)]
+        band_to_hz: Option<f64>,
+        /// Highest candidate order (2–32). Exclude lines outside the band or at/above Nyquist.
+        #[arg(long, default_value_t = 5)]
+        max_order: usize,
+    },
     /// Measure settled RMS gain at a fixed frequency, one fresh tone per level.
     ///
     /// Increase --settle-ms for slow controls. At most 256 points and
@@ -133,14 +166,36 @@ impl Measurement {
             Self::Transfer {
                 levels_dbfs_peak,
                 frequency_hz,
+            }
+            | Self::Distortion {
+                levels_dbfs_peak,
+                frequency_hz,
+                ..
             } => {
                 if !(1..=MAX_POINTS).contains(&levels_dbfs_peak.len()) {
                     return Err(invalid());
                 }
                 levels_dbfs_peak
                     .iter()
-                    .map(|&level| tone(*frequency_hz, level))
-                    .collect::<Result<Vec<_>, _>>()?
+                    .map(|&level| {
+                        let mut plan = tone(*frequency_hz, level)?;
+                        if let Self::Distortion {
+                            band_from_hz,
+                            band_to_hz,
+                            max_order,
+                            ..
+                        } = self
+                        {
+                            plan.distortion = Some(Box::new(crate::distortion::AnalysisPlan::new(
+                                &plan,
+                                *band_from_hz,
+                                *band_to_hz,
+                                *max_order,
+                            )?));
+                        }
+                        Ok(plan)
+                    })
+                    .collect::<Result<Vec<_>, Diagnostic>>()?
             }
         };
         if plans.iter().map(|p| p.measurement.end).sum::<usize>() > STIMULUS_BUDGET {
@@ -209,6 +264,7 @@ pub(crate) fn fit_channels(tone: &probe::Report, audio: &probe::Audio) -> Vec<Fu
 pub(crate) enum Curve {
     Response,
     Transfer,
+    Distortion,
 }
 
 impl std::fmt::Display for Curve {
@@ -216,6 +272,7 @@ impl std::fmt::Display for Curve {
         f.write_str(match self {
             Self::Response => "response",
             Self::Transfer => "transfer",
+            Self::Distortion => "distortion",
         })
     }
 }
@@ -280,11 +337,20 @@ pub(crate) fn verify_point(
     Ok(())
 }
 
-// Non-finite samples are reported separately as invalid audio, not a missing gain.
-pub(crate) fn unavailable_gain(
+// Non-finite samples are reported separately as invalid audio. A clean
+// distortion point needs a reference but need not have any resolved harmonics.
+pub(crate) fn unavailable_channel(
     tone: &probe::Report,
     fundamental: Option<&[Fundamental]>,
 ) -> Option<&'static str> {
+    let analysis = tone.analysis.as_ref()?;
+    if let Some(outputs) = &analysis.distortion {
+        return outputs
+            .iter()
+            .zip(&analysis.channels)
+            .find(|(o, row)| row.output.is_some() && o.fundamental_dbfs_peak.is_none())
+            .map(|(o, _)| o.channel);
+    }
     match fundamental {
         Some(fits) => fits
             .iter()
@@ -295,9 +361,7 @@ pub(crate) fn unavailable_gain(
                 )
             })
             .map(|fit| fit.channel),
-        None => tone
-            .analysis
-            .as_ref()?
+        None => analysis
             .channels
             .iter()
             .find(|row| row.non_finite_count == 0 && row.gain_db.is_none())
@@ -335,6 +399,7 @@ pub fn run_with_artifacts(
     let (curve, floor_dbfs_peak) = match measurement {
         Measurement::Response { .. } => (Curve::Response, Some(FLOOR_DBFS_PEAK)),
         Measurement::Transfer { .. } => (Curve::Transfer, None),
+        Measurement::Distortion { .. } => (Curve::Distortion, None),
         Measurement::Single(_) => return Err(Diagnostic::invalid("usage", "expected a curve")),
     };
     let mut report = Report {
@@ -380,10 +445,18 @@ pub fn run_with_artifacts(
     // the grid, but never report success for an unavailable primary metric.
     if report.error.is_none() {
         for (index, point) in report.points.iter().enumerate() {
-            if let Some(channel) = unavailable_gain(&point.tone, point.fundamental.as_deref()) {
+            if let Some(channel) = unavailable_channel(&point.tone, point.fundamental.as_deref()) {
+                let (kind, reason) = match curve {
+                    Curve::Distortion => (
+                        "unavailable_fundamental",
+                        "output fundamental unresolved or below floor",
+                    ),
+                    Curve::Response => ("unavailable_gain", "response gain unavailable"),
+                    Curve::Transfer => ("unavailable_gain", "transfer gain unavailable"),
+                };
                 report.error = Some(Diagnostic::invalid(
-                    "unavailable_gain",
-                    format!("point {}: {channel} {curve} gain unavailable", index + 1),
+                    kind,
+                    format!("point {}: {channel} {reason}", index + 1),
                 ));
                 break;
             }
@@ -479,6 +552,9 @@ impl Report {
                     "non_finite_output: {} at frame {} (raw frame {})",
                     fault.channel, fault.frame, fault.raw_frame
                 );
+            }
+            if let (Some(plan), Some(outputs)) = (&tone.plan.distortion, &analysis.distortion) {
+                plan.print(outputs);
             }
             for (i, row) in analysis.channels.iter().enumerate() {
                 print!(

@@ -15,6 +15,8 @@ mod artifacts;
 mod contract;
 #[path = "native_cli/curves.rs"]
 mod curves;
+#[path = "native_cli/distortion.rs"]
+mod distortion;
 #[path = "native_cli/dynamics.rs"]
 mod dynamics;
 #[path = "native_cli/measure.rs"]

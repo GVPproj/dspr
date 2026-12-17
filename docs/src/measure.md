@@ -41,6 +41,9 @@ before individual controls.
 Check `error` and `first_mismatch` even if final readback looks right.
 A control can drift and return. Readings from a rejected edit are diagnostic only.
 
+For a waveshaper, [compare harmonics across drive](distortion.md).
+RMS gain alone can’t distinguish a stronger third harmonic from added noise.
+
 ## Read a spectrum
 
 What frequencies are in the output? [Prepare the example plugins](gain.md#try-the-example-plugins)

@@ -17,7 +17,7 @@ pub(crate) enum Point<'a> {
 }
 
 impl Point<'_> {
-    fn stimulus(&self) -> (f64, f64) {
+    pub(super) fn stimulus(&self) -> (f64, f64) {
         let probe = match self {
             Self::Measured { tone, .. } => tone.plan.probe,
             Self::Gap(probe) => *probe,
@@ -45,10 +45,11 @@ impl Point<'_> {
         match curve {
             Curve::Response => fundamental?[channel].fundamental_gain_db,
             Curve::Transfer => tone.analysis.as_ref()?.channels[channel].gain_db,
+            Curve::Distortion => unreachable!("distortion plots levels, not gain"),
         }
     }
 
-    fn checks(&self) -> &[Check] {
+    pub(super) fn checks(&self) -> &[Check] {
         match self {
             Self::Measured { checks, .. } => checks,
             Self::Gap(_) => &[],
@@ -125,31 +126,15 @@ pub(super) fn x_tick(out: &mut impl Write, x: f64, value: f64) -> io::Result<()>
     )
 }
 
-pub(super) fn write(
+pub(super) fn header(
     out: &mut impl Write,
     case: usize,
-    curve: Curve,
     first: &Report,
-    points: &[Point<'_>],
+    title: &str,
+    fixed: &str,
+    height: usize,
 ) -> io::Result<()> {
     let settings = first.plan.settings;
-    let channels = settings.layout.channels();
-    let (hz, peak) = points[0].stimulus();
-    let (title, fixed, x_label, y_label) = match curve {
-        Curve::Response => (
-            "Response",
-            format!("{peak} dBFS peak"),
-            "Frequency (Hz, logarithmic)",
-            "Fundamental gain (dB)",
-        ),
-        Curve::Transfer => (
-            "Transfer",
-            format!("{hz} Hz"),
-            "Sine input peak (dBFS)",
-            "RMS gain (dB) = output RMS − input RMS (dBFS)",
-        ),
-    };
-    let height = 158 + 242 * channels.len();
     let name = label(&first.plugin.name);
     let controls = first
         .parameters
@@ -176,8 +161,35 @@ pub(super) fn write(
 <text x="28" y="58">Sine at {fixed} · {} Hz sample rate · {} frames/block · {} ms settle · {} ms requested window</text>
 <text x="28" y="81">{controls}</text>"##,
         settings.sample_rate_hz, settings.block_frames, settings.settle_ms, settings.measure_ms
-    )?;
+    )
+}
 
+pub(super) fn write(
+    out: &mut impl Write,
+    case: usize,
+    curve: Curve,
+    first: &Report,
+    points: &[Point<'_>],
+) -> io::Result<()> {
+    let channels = first.plan.settings.layout.channels();
+    let (hz, peak) = points[0].stimulus();
+    let (title, fixed, x_label, y_label) = match curve {
+        Curve::Response => (
+            "Response",
+            format!("{peak} dBFS peak"),
+            "Frequency (Hz, logarithmic)",
+            "Fundamental gain (dB)",
+        ),
+        Curve::Transfer => (
+            "Transfer",
+            format!("{hz} Hz"),
+            "Sine input peak (dBFS)",
+            "RMS gain (dB) = output RMS − input RMS (dBFS)",
+        ),
+        Curve::Distortion => return super::distortion::write(out, case, first, points),
+    };
+    let height = 158 + 242 * channels.len();
+    header(out, case, first, title, &fixed, height)?;
     let grid = grid(curve, points);
     let scale = Scale::new(curve, points, channels);
     for (ch, channel) in channels.iter().enumerate() {
@@ -264,7 +276,7 @@ fn grid(curve: Curve, points: &[Point<'_>]) -> Vec<GridPoint> {
             let (hz, peak) = p.stimulus();
             let (stimulus, x) = match curve {
                 Curve::Response => (hz, hz.log10()),
-                Curve::Transfer => (peak, peak),
+                Curve::Transfer | Curve::Distortion => (peak, peak),
             };
             GridPoint { index, stimulus, x }
         })
@@ -280,6 +292,24 @@ fn grid(curve: Curve, points: &[Point<'_>]) -> Vec<GridPoint> {
         };
     }
     grid
+}
+
+pub(super) fn expected_attributes(out: &mut impl Write, expected: Expected) -> io::Result<()> {
+    match expected {
+        Expected::Target { target, tolerance } => write!(
+            out,
+            r#" data-target="{target}" data-tolerance="{tolerance}""#
+        )?,
+        Expected::Bounds { min, max } => {
+            if let Some(v) = min {
+                write!(out, r#" data-min="{v}""#)?;
+            }
+            if let Some(v) = max {
+                write!(out, r#" data-max="{v}""#)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 struct Sample {
@@ -312,20 +342,7 @@ impl Sample {
                 r#" data-status="{}""#,
                 if pass { "pass" } else { "fail" }
             )?;
-            match expected {
-                Expected::Target { target, tolerance } => write!(
-                    out,
-                    r#" data-target="{target}" data-tolerance="{tolerance}""#
-                )?,
-                Expected::Bounds { min, max } => {
-                    if let Some(v) = min {
-                        write!(out, r#" data-min="{v}""#)?;
-                    }
-                    if let Some(v) = max {
-                        write!(out, r#" data-max="{v}""#)?;
-                    }
-                }
-            }
+            expected_attributes(out, expected)?;
         }
         write!(out, "><title>#{index} · {channel} · {stimulus} · {gain} dB")?;
         if let Some((expected, _)) = marker {

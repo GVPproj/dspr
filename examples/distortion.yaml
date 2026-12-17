@@ -1,0 +1,31 @@
+version: 1
+plugin: ../target/fixtures/cubic/plughost-test-delay.vst3
+sample_rate_hz: 48000
+layout: stereo
+parameters:
+  Gain: {normalized: 1}
+tests:
+  - id: cubic-at-two-drives
+    probe: distortion
+    frequency_hz: 1000
+    levels_dbfs_peak: [-18, -12.0412, -6.0206]
+    settle_ms: 100
+    measure_ms: 500
+    band_from_hz: 20
+    band_to_hz: 20000
+    max_order: 5
+    expect_points:
+      - level_dbfs_peak: -12.0412
+        thd_percent: {max: 1.75}
+      - level_dbfs_peak: -12.0412
+        thdn_percent: {max: 1.75}
+      - level_dbfs_peak: -6.0206
+        order: 3
+        harmonic_dbfs_peak: {target: -30.103, tolerance: 0.25}
+      - level_dbfs_peak: -6.0206
+        order: 3
+        harmonic_dbc: {target: -25.575, tolerance: 0.25}
+      - level_dbfs_peak: -6.0206
+        thd_percent: {max: 5.42}
+      - level_dbfs_peak: -6.0206
+        thdn_percent: {max: 5.42}
