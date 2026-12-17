@@ -127,15 +127,19 @@ candidate 0.25 times. Subtracting leaves **−0.25 times the input**.
 The left pulse becomes −0.125, the right +0.0625. Over four frames each
 RMS is half the pulse magnitude.
 
-- Repeat `--map REFERENCE CANDIDATE` in edit order (programs first).
+- Repeat `--map REFERENCE CANDIDATE` in edit order.
   Use exact titles, `title:NAME` or `id:ID`. Cover **every editable control
   exactly once**, even if its default looks right. Pin a side-only control
   with `-` on the other side. Don’t combine a map with shared edits.
+- Set programs and modes before the controls they affect. dspr resolves
+  each edit against the current controls. If a later edit changes a mapped
+  control’s units or makes it read-only, the comparison stops with an error.
 - Use `CONTROL=TEXT` for a verified display request, or prefix either
   request with `normalized:` for a known position in [0, 1]. Even then,
   paired controls need equivalent display readings. Bare numbers use the
-  plugin’s declared units. `1 kHz` and `1000 Hz` match; missing displays
-  cannot establish equivalence. A normalized pin needs no display.
+  plugin’s declared units: `1e3` in Hz matches `1 kHz`, not `1e3` in dB.
+  Missing displays cannot establish equivalence. A normalized pin needs
+  no display.
 - Try `normalized:id:1=0.5` instead. Level now reads **50 units**, not
   25. Expect exit 2 and an error naming row 1, not a residual. Matching
   displays alone cannot prove two controls serve the same purpose.
@@ -148,10 +152,10 @@ multiple effects select each class with `--reference-class-id` and
 `--candidate-class-id`. Use the same tone flags or WAV arguments and
 measurement settings as `dspr measure`. In strict mode (no `--map`), each
 `--set` or `--set-normalized` applies to **both** sides. The requested
-controls and all editable parameter
-IDs, titles, effective normalized values and display readings must match,
-even for untouched knobs. Equivalent numbers such as `1 kHz` and `1000 Hz`
-match. Missing displays must be missing on both sides. In JSON, use each
+controls and all editable parameter IDs, titles, effective normalized
+values and display readings must match, even for untouched knobs. Equivalent
+numbers such as `1 kHz` and `1000 Hz` match. Missing displays must be missing
+on both sides. In JSON, use each
 side’s `editable_ids` to exclude read-only meters. A knob that moves at a
 block boundary invalidates the comparison even if it returns to its original
 position by the end.

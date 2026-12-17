@@ -1,7 +1,7 @@
 //! One prepared input, two independent host lifetimes. A failed side remains
 //! visible, but only a complete, compatible pair can produce differences.
 
-use super::mapping::{self, Mapping, Row};
+use super::mapping::{self, Mapping, Role, Row};
 use super::{Channel, ChannelComparison, Observation, compare};
 use crate::artifacts::{Artifacts, Resolved};
 use crate::controls::Overrides;
@@ -120,19 +120,19 @@ impl Comparison {
             input.pair(self.settings),
             self.mapping.prepare(mapping, self.controls),
         )?;
-        let mut render = |index: usize, path: &Path, class: Option<&str>, plan: probe::Plan| {
+        let mut render = |role: Role, path: &Path, class: Option<&str>, plan: probe::Plan| {
             let frames = plan
                 .source
                 .as_ref()
                 .map_or(plan.measurement.end, |s| s.frames);
-            match probe::render(path, class, plan, &requests[index - 1]) {
+            match probe::render(path, class, plan, &requests[role as usize]) {
                 Err(error) => Attempt {
                     side: Side::Failed { error },
                     output: None,
                 },
                 Ok((report, audio)) => {
-                    artifacts.invalid_audio(index, &report, audio.as_ref());
-                    mapping::record(&mut control_map, index == 1, &report.parameters);
+                    artifacts.invalid_audio(role.point(), &report, audio.as_ref());
+                    mapping::record(&mut control_map, role, &report.parameters);
                     let side = Side::Observed {
                         sample_sha256: digest.clone(),
                         frames,
@@ -151,8 +151,18 @@ impl Comparison {
                 }
             }
         };
-        let reference = render(1, &self.reference, self.reference_class_id.as_deref(), a);
-        let candidate = render(2, &self.candidate, self.candidate_class_id.as_deref(), b);
+        let reference = render(
+            Role::Reference,
+            &self.reference,
+            self.reference_class_id.as_deref(),
+            a,
+        );
+        let candidate = render(
+            Role::Candidate,
+            &self.candidate,
+            self.candidate_class_id.as_deref(),
+            b,
+        );
         let result = both(
             reference.observation("reference"),
             candidate.observation("candidate"),

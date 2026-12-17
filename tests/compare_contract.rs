@@ -16,6 +16,14 @@ fn artifacts() -> Value {
     json!({"report": "report.json", "settings": "settings.json", "audio": []})
 }
 
+fn reject_mutations(report: &Value, mutations: &[(&str, Value)]) {
+    for (path, value) in mutations {
+        let mut bad = report.clone();
+        *bad.pointer_mut(path).unwrap() = value.clone();
+        assert!(!COMPARE.is_valid(&bad), "accepted invalid {path}");
+    }
+}
+
 fn tone() -> Value {
     let mut report: Value =
         serde_json::from_str(include_str!("../docs/src/recipes/response/report.json")).unwrap();
@@ -44,30 +52,29 @@ fn tone() -> Value {
 fn stereo_null_requires_complete_observations_and_ordered_results() {
     let report = tone();
     COMPARE.validate(&report).unwrap();
-    for (path, value) in [
-        ("/version", json!(2)),
-        ("/reference/probe", json!({"type": "silence"})),
-        ("/reference/sample_sha256", json!("AB".repeat(32))),
-        ("/candidate/sample_sha256", json!("abc")),
-        ("/candidate/frames", json!(0)),
-        ("/candidate/editable_ids", json!([0, 0])),
-        ("/reference/editable_ids", json!(["0"])),
-        ("/channels/0/deltas/0/value", Value::Null),
-        ("/channels/0/deltas/1/value", Value::Null),
-        ("/channels/0/deltas/4/value", Value::Null),
-        ("/candidate/settings/layout", json!("mono")),
-        ("/reference/channels/1/channel", json!("left")),
-        ("/channels/0/channel", json!("right")),
-        ("/channels/0/residual/peak_dbfs", json!(0)),
-        ("/channels/0/residual/rms", json!(0.01)),
-        ("/channels/1/deltas/2/unit", json!("dBFS")),
-        ("/channels/1/deltas/4/metric", json!("rms")),
-        ("/channels/1/deltas/5/value", json!("0")),
-    ] {
-        let mut bad = report.clone();
-        *bad.pointer_mut(path).unwrap() = value;
-        assert!(!COMPARE.is_valid(&bad), "accepted invalid {path}");
-    }
+    reject_mutations(
+        &report,
+        &[
+            ("/version", json!(2)),
+            ("/reference/probe", json!({"type": "silence"})),
+            ("/reference/sample_sha256", json!("AB".repeat(32))),
+            ("/candidate/sample_sha256", json!("abc")),
+            ("/candidate/frames", json!(0)),
+            ("/candidate/editable_ids", json!([0, 0])),
+            ("/reference/editable_ids", json!(["0"])),
+            ("/channels/0/deltas/0/value", Value::Null),
+            ("/channels/0/deltas/1/value", Value::Null),
+            ("/channels/0/deltas/4/value", Value::Null),
+            ("/candidate/settings/layout", json!("mono")),
+            ("/reference/channels/1/channel", json!("left")),
+            ("/channels/0/channel", json!("right")),
+            ("/channels/0/residual/peak_dbfs", json!(0)),
+            ("/channels/0/residual/rms", json!(0.01)),
+            ("/channels/1/deltas/2/unit", json!("dBFS")),
+            ("/channels/1/deltas/4/metric", json!("rms")),
+            ("/channels/1/deltas/5/value", json!("0")),
+        ],
+    );
     for (key, value) in [("version", json!(1)), ("artifacts", artifacts())] {
         let mut bad = report.clone();
         bad["candidate"][key] = value;
@@ -96,25 +103,29 @@ fn stereo_null_requires_complete_observations_and_ordered_results() {
 #[test]
 fn mapped_reports_distinguish_pins_from_unresolved_edits() {
     let mut report = tone();
-    let gain = json!({"mode":"display", "request":"Gain=25 units", "id":0, "units":"units"});
+    let gain = json!({"mode":"normalized", "request":"Gain=1", "id":0, "units":"units"});
+    report["candidate"]["editable_ids"] = json!([0, 1]);
+    report["candidate"]["parameters"].as_array_mut().unwrap().push(json!({
+        "id":1, "title":"Trim", "effective_normalized":1.0, "display":null,
+        "setting":{"mode":"normalized", "request":"Trim=1", "resolved_normalized":1.0, "quantized":false}
+    }));
     let trim = json!({"mode":"normalized", "request":"Trim=1", "id":1, "units":null});
     report["control_map"] = json!([
         {"reference":gain, "candidate":gain},
         {"reference":null, "candidate":trim}
     ]);
     COMPARE.validate(&report).unwrap();
-    for (path, value) in [
-        ("/control_map", json!([])),
-        ("/control_map/0/reference/id", json!(-1)),
-        ("/control_map/0/reference/mode", json!("auto")),
-        ("/control_map/0/reference/units", json!(1)),
-        ("/control_map/1/candidate", Value::Null),
-        ("/control_map/1/candidate/request", json!("")),
-    ] {
-        let mut bad = report.clone();
-        *bad.pointer_mut(path).unwrap() = value;
-        assert!(!COMPARE.is_valid(&bad), "accepted invalid {path}");
-    }
+    reject_mutations(
+        &report,
+        &[
+            ("/control_map", json!([])),
+            ("/control_map/0/reference/id", json!(-1)),
+            ("/control_map/0/reference/mode", json!("auto")),
+            ("/control_map/0/reference/units", json!(1)),
+            ("/control_map/1/candidate", Value::Null),
+            ("/control_map/1/candidate/request", json!("")),
+        ],
+    );
     report["control_map"][1]["candidate"]["id"] = Value::Null;
     assert!(!COMPARE.is_valid(&report));
     remove(&mut report, "channels");

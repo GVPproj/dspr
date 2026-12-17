@@ -3,7 +3,7 @@ use crate::controls::{Mode, Request, Setting};
 use crate::host::{Diagnostic, Parameter};
 use crate::probe::{Audio, EffectiveParameter, Layout, Plan, Plugin, ReadbackMismatch, Rendered};
 use objc2_foundation::{NSBundle, NSString};
-use plughost::{BlockContext, Chain, Events, Process};
+use plughost::{BlockContext, Chain, Events, ParameterInfo, Process};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -67,7 +67,7 @@ pub(in crate::host) fn render(
                 binary_sha256,
             };
             if plan.comparison && edits.rejection.is_none() {
-                let mut parameters = read_parameters(chain)?;
+                let mut parameters = read_parameters(chain, &mut edits)?;
                 for p in &mut parameters {
                     p.setting = edits.by_id.get(&p.id).map(|edit| edit.setting.clone());
                 }
@@ -196,18 +196,28 @@ fn check_controls(
             format!("{reason} after {frames} processed frames"),
         ))
     };
-    let mut count = 0;
+    let mut remaining = initial.clone();
     for (info, value) in chain.parameters(0)? {
-        if info.flags.read_only {
+        if info.flags.read_only && !initial.contains_key(&info.id) {
             continue;
         }
-        count += 1;
-        let Some(p) = initial.get(&info.id).filter(|p| p.title == info.title) else {
+        let Some(p) = remaining.remove(&info.id) else {
             return Ok(mismatch(format!(
                 "unexpected control #{} {}",
                 info.id, info.title
             )));
         };
+        if let Some(setting) = &p.setting
+            && let Some(error) = metadata_mismatch(setting, &p.title, &info, frames)
+        {
+            return Ok(Some(error));
+        }
+        if info.flags.read_only || p.title != info.title {
+            return Ok(mismatch(format!(
+                "changed editable control #{} {}",
+                p.id, p.title
+            )));
+        }
         if p.setting.is_none() && p.effective_normalized != value {
             let position = |v: Option<f64>| v.map_or_else(|| "unknown".into(), |x| x.to_string());
             return Ok(mismatch(format!(
@@ -219,11 +229,46 @@ fn check_controls(
             )));
         }
     }
-    Ok(if count == initial.len() {
-        None
+    if let Some(p) = remaining.values().next() {
+        let request = p
+            .setting
+            .as_ref()
+            .map_or(String::new(), |s| format!("{}: ", s.original.description()));
+        return Ok(mismatch(format!(
+            "{request}missing editable control #{} {}",
+            p.id, p.title
+        )));
+    }
+    Ok(None)
+}
+
+// Bare numeric displays only mean the same thing while the control and its
+// declared unit remain stable. Check at setup, every block and final readback.
+fn metadata_mismatch(
+    setting: &Setting,
+    title: &str,
+    info: &ParameterInfo,
+    frames: usize,
+) -> Option<Diagnostic> {
+    setting.original.map_row?;
+    let units = setting.units.as_deref().unwrap_or("");
+    let reason = if info.flags.read_only {
+        "became read-only".into()
+    } else if title != info.title {
+        format!("title changed to {}", info.title)
+    } else if units.trim() != info.units.trim() {
+        format!("units changed from {units:?} to {:?}", info.units)
     } else {
-        mismatch("editable control count changed".into())
-    })
+        return None;
+    };
+    Some(Diagnostic::invalid(
+        "readback_mismatch",
+        format!(
+            "{}: #{} {title} {reason} after {frames} processed frames",
+            setting.original.description(),
+            info.id
+        ),
+    ))
 }
 
 struct Edit {
@@ -302,8 +347,13 @@ fn configure(chain: &mut Chain, controls: &[Request], edits: &mut Edits) -> Resu
     if controls.is_empty() {
         return Ok(());
     }
-    let parameters = chain.parameters(0)?;
-    for request in controls {
+    let mut parameters = chain.parameters(0)?;
+    for (index, request) in controls.iter().enumerate() {
+        // A preceding mapped edit (notably a program) can change selectors,
+        // units and available choices before this request is resolved.
+        if index > 0 && request.map_row.is_some() {
+            parameters = chain.parameters(0)?;
+        }
         let id = request.select(parameters.iter().map(|(p, _)| (p.id, p.title.as_str())))?;
         if edits.by_id.contains_key(&id) {
             return Err(Diagnostic::invalid(
@@ -344,9 +394,26 @@ fn configure(chain: &mut Chain, controls: &[Request], edits: &mut Edits) -> Resu
     edits.check_boundary(chain, 0)
 }
 
-fn read_parameters(chain: &mut Chain) -> Result<Vec<EffectiveParameter>, Diagnostic> {
+fn read_parameters(
+    chain: &mut Chain,
+    edits: &mut Edits,
+) -> Result<Vec<EffectiveParameter>, Diagnostic> {
     let mut parameters = Vec::new();
     for (info, effective_normalized) in chain.parameters(0)? {
+        if let Some(edit) = edits.by_id.get_mut(&info.id)
+            && edit.setting.original.map_row.is_some()
+        {
+            if let Some(error) = metadata_mismatch(
+                &edit.setting,
+                &edit.parameter.title,
+                &info,
+                edits.processed_frames,
+            ) {
+                edits.rejection.get_or_insert(error);
+            }
+            // Even failed observations must report the observed unit.
+            edit.setting.units = (!info.units.is_empty()).then_some(info.units);
+        }
         let display = match effective_normalized {
             Some(value) => inspection::display(chain, info.id, value)?.0,
             None => None,
@@ -365,7 +432,7 @@ fn read_parameters(chain: &mut Chain) -> Result<Vec<EffectiveParameter>, Diagnos
 }
 
 fn snapshot(chain: &mut Chain, edits: &mut Edits) -> Result<Vec<EffectiveParameter>, Diagnostic> {
-    let mut parameters = read_parameters(chain)?;
+    let mut parameters = read_parameters(chain, edits)?;
     for p in &mut parameters {
         if let Some(mut edit) = edits.by_id.remove(&p.id) {
             edit.observe(

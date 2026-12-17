@@ -308,6 +308,86 @@ fn invalid_maps_keep_both_observations_and_never_subtract() {
 
 #[test]
 #[ignore = "requires native fixtures"]
+fn mapped_normalized_edits_reject_display_or_editability_drift_even_if_position_is_stable() {
+    for (fixture, reason) in [
+        ("level-display-drift", "50.000 units"),
+        ("level-readonly", "read-only"),
+    ] {
+        let doc = read(
+            builds("gain", fixture).arg("tone").args(UNITY).args([
+                "--map",
+                "Gain=25 units",
+                "normalized:Level=0.25",
+            ]),
+            2,
+        );
+        let message = doc["error"]["message"].as_str().unwrap();
+        for fragment in [
+            "candidate: map row 2",
+            "Level",
+            "512 processed frames",
+            reason,
+        ] {
+            assert!(message.contains(fragment), "{message}");
+        }
+        let level = &doc["candidate"]["parameters"][1];
+        assert_eq!(level["effective_normalized"], 0.25);
+        assert_eq!(level["display"], "25.000 units");
+        if fixture == "level-display-drift" {
+            assert_eq!(level["first_mismatch"]["effective_normalized"], 0.25);
+            assert_eq!(level["first_mismatch"]["display"], reason);
+        }
+        assert!(doc["reference"]["channels"].is_array());
+        assert!(doc["candidate"]["channels"].is_array());
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn mapped_controls_use_current_units_and_detect_changes_from_later_edits() {
+    let pair = ["--map", "Gain=25 units", "normalized:Level=0.25"];
+    for (first, second, row, reason) in [
+        (HALF, pair, 1, "incompatible displays"),
+        (pair, HALF, 0, "units changed"),
+    ] {
+        let doc = read(
+            builds("gain", "level-units")
+                .arg("tone")
+                .args(first)
+                .args(second),
+            2,
+        );
+        assert_eq!(doc["control_map"][row]["candidate"]["units"], "dB");
+        assert_eq!(doc["candidate"]["parameters"][1]["display"], "25.000");
+        assert_eq!(doc["reference"]["parameters"][0]["display"], "25.000 units");
+        let message = doc["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains(&format!("map row {}", row + 1)),
+            "{message}"
+        );
+        assert!(message.contains(reason), "{message}");
+    }
+    // The second edit must resolve against the new unit, not the startup unit.
+    let doc = read(
+        builds("level-units", "level-units").arg("tone").args([
+            "--map",
+            "normalized:Output Trim=0.5",
+            "-",
+            "--map",
+            "-",
+            "normalized:Output Trim=0.5",
+            "--map",
+            "normalized:Level=0.25",
+            "normalized:Level=0.25",
+        ]),
+        0,
+    );
+    assert_eq!(doc["control_map"][2]["reference"]["units"], "dB");
+    assert_eq!(doc["control_map"][2]["candidate"]["units"], "dB");
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
 fn explicit_classes_and_shared_controls_are_visible_on_both_sides() {
     let mut cmd = Command::new(DSPR);
     let doc = read(

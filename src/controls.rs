@@ -243,7 +243,15 @@ impl Setting {
         let correct = value.is_some_and(|v| self.matches_position(p, v));
         let display_matches = match &self.original.value {
             Value::Normalized(_) => {
-                self.original.map_row.is_none() || same_display(p.display.as_deref(), display)
+                let initial = p.display.as_deref();
+                let units = p.units.as_deref();
+                self.original.map_row.is_none()
+                    || initial == display
+                    || Readback {
+                        display: initial,
+                        units,
+                    }
+                    .equivalent(Readback { display, units })
             }
             Value::Display(request) => {
                 display.is_some_and(|label| request.equivalent(label, p.units.as_deref()))
@@ -267,9 +275,18 @@ impl Setting {
 }
 
 fn quantity(text: &str) -> Option<(f64, &str)> {
-    let boundary = text
+    let mut boundary = text
         .find(|c: char| !c.is_ascii_digit() && !matches!(c, '-' | '+' | '.'))
         .unwrap_or(text.len());
+    // Consume an exponent only when it has digits. "1e3" is a bare
+    // number, not a reading with the inline unit "e3".
+    if let Some(rest) = text[boundary..].strip_prefix(['e', 'E']) {
+        let digits = rest.strip_prefix(['+', '-']).unwrap_or(rest);
+        let suffix = digits.trim_start_matches(|c: char| c.is_ascii_digit());
+        if digits.len() != suffix.len() {
+            boundary = text.len() - suffix.len();
+        }
+    }
     let value = text[..boundary].parse::<f64>().ok()?;
     value.is_finite().then(|| (value, text[boundary..].trim()))
 }
@@ -283,22 +300,27 @@ pub(crate) fn same_display(a: Option<&str>, b: Option<&str>) -> bool {
     }
 }
 
-/// Independently qualified displays are the evidence of equivalence in a map.
-/// Never infer a match from two absent displays or equal knob positions.
-pub(crate) fn mapped_displays(
-    a: Option<&str>,
-    units_a: Option<&str>,
-    b: Option<&str>,
-    units_b: Option<&str>,
-) -> bool {
-    let Some((a, b)) = a.zip(b) else { return false };
-    let mut expected = DisplayText::new(a.trim());
-    if let Some((_, unit)) = &mut expected.quantity
-        && unit.is_empty()
-    {
-        *unit = units_a.unwrap_or("").trim().to_owned();
+/// An effective label and its plugin's separately declared unit.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Readback<'a> {
+    pub display: Option<&'a str>,
+    pub units: Option<&'a str>,
+}
+
+impl Readback<'_> {
+    /// A pair needs positive evidence: absent labels cannot establish equivalence.
+    pub fn equivalent(self, other: Self) -> bool {
+        let Some((a, b)) = self.display.zip(other.display) else {
+            return false;
+        };
+        let mut expected = DisplayText::new(a.trim());
+        if let Some((_, unit)) = &mut expected.quantity
+            && unit.is_empty()
+        {
+            *unit = self.units.unwrap_or("").trim().to_owned();
+        }
+        !expected.text.is_empty() && expected.equivalent(b, other.units)
     }
-    !expected.text.is_empty() && expected.equivalent(b, units_b)
 }
 
 impl DisplayText {
