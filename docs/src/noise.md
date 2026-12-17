@@ -58,6 +58,10 @@ input and output segments. For input FFT `X` and output `Y`, it averages
 `gain_db` is 20 log₁₀ of its magnitude. Magnitude-squared coherence is
 `|Sxy|² / (Sxx × Syy)`.
 
+The same complex bins give [phase and group delay](sweep.md#read-phase-and-group-delay).
+Check `timing_unavailable` as well as `unavailable`: a gain can be valid
+at a band edge without enough neighbors to estimate delay.
+
 Gain requires at least four segments, a bin inside the source band, input
 density at least −120 dBFS/Hz, nonzero output power and coherence at least
 0.9. A single segment can give a misleading perfect score. Check

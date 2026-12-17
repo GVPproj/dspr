@@ -260,6 +260,33 @@ fn spectrum_help_and_validation_precede_plugin_loading() {
 }
 
 #[test]
+fn sweep_validates_the_source_capture_and_inverse_before_loading() {
+    let help = run(&["measure", "local.vst3", "sweep", "--help"], 0);
+    assert!(help.contains("--law") && help.contains("--regularization-db"));
+    for (flag, value, kind) in [
+        ("--from-hz", "0", "invalid_band"),
+        ("--from-hz", "20000", "invalid_band"),
+        ("--to-hz", "24000", "invalid_band"),
+        ("--to-hz", "NaN", "invalid_band"),
+        ("--level-dbfs-peak", "1", "invalid_level"),
+        ("--measure-ms", "50", "invalid_duration"),
+        ("--measure-ms", "2000", "invalid_duration"),
+        ("--to-hz", "21", "invalid_duration"),
+        ("--tail-frames", "0", "invalid_duration"),
+        ("--fade-frames", "0", "invalid_duration"),
+        ("--fade-frames", "9999999", "invalid_duration"),
+        ("--regularization-db", "-150", "invalid_inverse"),
+        ("--regularization-db", "NaN", "invalid_inverse"),
+        ("--regularization-db", "0", "invalid_inverse"),
+    ] {
+        error(
+            &["measure", "missing.vst3", "sweep", flag, value, "--json"],
+            kind,
+        );
+    }
+}
+
+#[test]
 fn impulse_settings_are_checked_before_loading() {
     let help = run(&["measure", "local.vst3", "impulse", "--help"], 0);
     for flag in ["--offset-frames", "--amplitude", "--threshold"] {

@@ -47,6 +47,20 @@ use `spectrum.outputs[].response` by exact `bin` and `frequency_hz`. Report
 coherence and check `unavailable` and `spectrum.estimator` before quoting
 `gain_db`. Don't infer gain from a quiet bin or assume linearity.
 
+For a linear filter, check `dspr measure "$plugin" sweep --help`. Keep
+law, endpoints, fades, level, rate, tail and inverse regularization fixed.
+Check `sweep.valid_bands_hz` and each output’s `unavailable` before reading
+the signed `impulse` by lag from `sweep.origin_frame`. A band-limited pulse
+can ring even through unity. Don't interpret a truncated trace or assume a
+nonlinear plugin has a single impulse response.
+
+For sweep or noise, use the same channel’s `response` in `sweep.outputs`
+or `spectrum.outputs`. Match frequency and check both `unavailable` and
+`timing_unavailable`. Quote unwrapped `phase_rad` only within one reliable
+region. Multiply `group_delay_seconds` by 1000 for ms. Compare with
+declared latency but don't subtract it again. Check grid spacing and
+repeat on a finer grid for steep slopes. Stepped gain has no phase.
+
 For timing, check `dspr measure "$plugin" impulse --help`. Record the
 amplitude, threshold, stimulus frame and capture window. Compare each
 `impulse.outputs[].arrival` with its signed peak. Delays are relative to

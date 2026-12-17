@@ -8,6 +8,7 @@ mod lines;
 pub(crate) mod plot;
 mod spectrum;
 mod step;
+mod sweep;
 
 use crate::curve::Curve;
 use crate::host::Diagnostic;
@@ -232,6 +233,13 @@ impl Artifacts {
                 .collect::<Vec<_>>()
         };
         match report.plan.probe {
+            Probe::Sweep(probe) => {
+                if let Some(capture) = &analysis.sweep {
+                    self.save_plot(case_index, "sweep", |writer| {
+                        sweep::write(writer, case_index, name, probe, capture)
+                    });
+                }
+            }
             Probe::Impulse(probe) => {
                 if let Some(capture) = &analysis.impulse {
                     self.save_plot(case_index, "impulse", |writer| {

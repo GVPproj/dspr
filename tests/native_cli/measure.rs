@@ -153,9 +153,21 @@ fn pink_noise_replays_the_default_seed_and_spectrum_through_unity() {
     );
     assert_eq!(replay["stimulus"], *stimulus);
     let svg = std::fs::read_to_string(dir.path().join("case-1-spectrum.svg")).unwrap();
-    for label in ["coherence", "gain", "dB"] {
+    for label in ["coherence", "gain", "dB", "Phase (rad)", "Group delay (ms)"] {
         assert!(svg.to_lowercase().contains(&label.to_lowercase()));
     }
+    let spectrum = &report["spectrum"];
+    assert_eq!(
+        spectrum["estimator"]["phase"]["latency_removed_frames"],
+        480
+    );
+    let bins = &spectrum["outputs"][0]["response"];
+    assert_eq!(bins[0]["timing_unavailable"], "no_transfer");
+    assert_eq!(bins[1000]["phase_rad"], 0.);
+    assert_eq!(bins[1000]["group_delay_seconds"], 0.);
+    let mut invalid = report.clone();
+    invalid["spectrum"]["outputs"][0]["response"][0]["phase_rad"] = json!(0);
+    assert!(!MEASURE.is_valid(&invalid));
     let mut invalid = report.clone();
     invalid["spectrum"]["outputs"][0]["response"][1000]["coherence"] = json!(0.1);
     assert!(!MEASURE.is_valid(&invalid));
