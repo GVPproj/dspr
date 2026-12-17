@@ -165,7 +165,7 @@
         "distortion": ["distortion_plan", "channels"]
       },
       "dependentSchemas": {
-        "probe": { "$ref": "#/$defs/fft_plan" },
+        "probe": { "$ref": "#/$defs/fft_plan", "allOf": [{ "$ref": "#/$defs/wav_plan" }] },
         "distortion_plan": {
           "$ref": "#/$defs/distortion_tone",
           "if": { "required": ["channels"] },
@@ -214,6 +214,7 @@
               }
             },
             { "const": { "type": "silence" } },
+            { "const": { "type": "wav" } },
             { "$ref": "#/$defs/noise" },
             { "$ref": "#/$defs/imd" },
             { "$ref": "#/$defs/foldback" },
@@ -223,6 +224,7 @@
             { "$ref": "#/$defs/envelope" }
           ]
         },
+        "source": { "$ref": "#/$defs/source" },
         "analyze": {
           "$anchor": "analyze",
           "type": "array", "minItems": 1, "uniqueItems": true,
@@ -686,6 +688,28 @@
         "coherent_gain": { "type": "number", "exclusiveMinimum": 0 },
         "noise_bandwidth_hz": { "type": "number", "exclusiveMinimum": 0 }
       }
+    },
+    "source": {
+      "type": "object", "additionalProperties": false,
+      "required": ["format", "frames", "file_sha256", "encoding", "sample_sha256"],
+      "properties": {
+        "format": { "enum": ["pcm16", "float32"] },
+        "frames": { "type": "integer", "minimum": 1, "maximum": 2880000 },
+        "file_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "encoding": { "const": "float32_le_interleaved" },
+        "sample_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+      }
+    },
+    "wav_plan": {
+      "if": { "properties": { "probe": { "properties": { "type": { "const": "wav" } } } } },
+      "then": {
+        "required": ["source"],
+        "properties": { "analyze": false },
+        "if": { "properties": { "settings": { "properties": { "layout": { "const": "mono" } } } } },
+        "then": { "properties": { "channels": { "$ref": "#/$defs/mono_capture/properties/outputs" } } },
+        "else": { "properties": { "channels": { "$ref": "#/$defs/stereo_capture/properties/outputs" } } }
+      },
+      "else": { "properties": { "source": false } }
     },
     "fft_plan": {
       "if": { "properties": { "probe": { "properties": { "type": { "enum": ["imd", "foldback"] } } } } },

@@ -156,13 +156,9 @@ impl Artifacts {
         let input = format!("{prefix}-input.wav");
         let output = format!("{prefix}-output.wav");
         let input_path = self.dir.join(&input);
-        let inputs = [audio.input.as_slice(); 2];
+        let inputs: Vec<_> = audio.input.iter().map(Vec::as_slice).collect();
         let outputs: Vec<_> = audio.output.iter().map(Vec::as_slice).collect();
-        if let Err(e) = wav(
-            &input_path,
-            settings.sample_rate_hz,
-            &inputs[..channels.len()],
-        ) {
+        if let Err(e) = wav(&input_path, settings.sample_rate_hz, &inputs) {
             self.record_error(e);
         } else if let Err(e) = wav(&self.dir.join(&output), settings.sample_rate_hz, &outputs) {
             let _ = fs::remove_file(input_path);

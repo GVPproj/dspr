@@ -46,6 +46,11 @@ dspr measure "$plugin" tone --class-id "$class_id" --json
 
 ## Choose evidence
 
+- **Supplied WAV:** use `dspr measure "$plugin" wav "$input" --json` for
+  levels. Verify `source.sample_sha256`, rate, layout, `source.frames` and
+  measurement window; `source.file_sha256` identifies the file bytes.
+  Check each input channel separately. Never convert a mismatched file.
+  Ask before using `--artifacts`: failed renders can save the entire input.
 - **Spectrum:** match FFT length, window, spacing, band and `fft.frames`.
   Distinguish sine peak, power density and integrated band RMS. A quiet
   output bin alone doesn’t establish gain.

@@ -23,7 +23,7 @@ fn suite_plots_exclude_measure_only_sweeps() {
 
 #[test]
 #[ignore = "requires native fixtures"]
-fn suite_rejects_a_valid_standalone_sweep_observation() {
+fn suite_rejects_valid_standalone_sweep_and_wav_observations() {
     let mut report = suite(Command::new(DSPR).args(["test", "examples/gain.yaml"]), 0);
     let sweep = measure::json_report(
         Command::new(DSPR).args(["measure", VST, "sweep", "--measure-ms", "80"]),
@@ -31,6 +31,17 @@ fn suite_rejects_a_valid_standalone_sweep_observation() {
     );
     assert_eq!(sweep["probe"]["type"], "sweep");
     report["results"][0]["observation"] = sweep;
+    assert!(!REPORT.is_valid(&report));
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pulses.wav");
+    wav_fixture::pcm(&path, 2, &wav_fixture::PULSES);
+    let wav = measure::json_report(
+        Command::new(DSPR).args(["measure", VST, "wav"]).arg(path),
+        0,
+    );
+    assert_eq!(wav["probe"]["type"], "wav");
+    report["results"][0]["observation"] = wav;
     assert!(!REPORT.is_valid(&report));
 }
 

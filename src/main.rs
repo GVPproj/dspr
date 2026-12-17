@@ -66,7 +66,12 @@ fn execute(command: Command, artifacts: &mut Artifacts) -> Result<Report, Diagno
                     Report::Measure(Box::new(report))
                 }
                 other => Report::Curve(curve::run_with_artifacts(
-                    &plugin, class_id, settings, other, controls, artifacts,
+                    &plugin,
+                    class_id,
+                    settings.generated(),
+                    other,
+                    controls,
+                    artifacts,
                 )?),
             }
         }
@@ -186,6 +191,17 @@ fn print_measurement(report: &dspr::probe::Report) {
             frequency_hz,
             level_dbfs_peak,
         } => println!("tone {frequency_hz} Hz at {level_dbfs_peak} dBFS peak"),
+        dspr::probe::Probe::Wav => {
+            let source = report.plan.source.as_ref().unwrap();
+            println!(
+                "WAV {} {:?} {} frames  sample sha256 {}  file sha256 {}",
+                source.format,
+                settings.layout,
+                source.frames,
+                source.sample_sha256,
+                source.file_sha256
+            );
+        }
         dspr::probe::Probe::Silence => println!("silence"),
         dspr::probe::Probe::Imd(p) => {
             println!("{}-style IMD", p.preset);

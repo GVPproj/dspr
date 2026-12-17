@@ -220,7 +220,7 @@
         "assertions": { "type": "array" },
         "observation": {
           "$ref": "measure-v1.schema.json",
-          "properties": { "line_source": false, "probe": { "properties": { "type": { "not": { "const": "sweep" } } } } }
+          "properties": { "line_source": false, "probe": { "properties": { "type": { "not": { "enum": ["sweep", "wav"] } } } } }
         }
       },
       "allOf": [

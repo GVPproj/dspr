@@ -120,6 +120,54 @@ same band. Pink noise already has less energy at high frequencies: a
 quiet output bin alone doesn't show attenuation. [Check gain and coherence](noise.md)
 from that same noise render.
 
+## Measure a local WAV
+
+To check channel routing, make a four-frame file with a positive pulse on
+the first left frame and a negative pulse on the last right frame. Run it
+through the [example delay](gain.md#try-the-example-plugins) at unity:
+
+```sh
+out=$(mktemp -d)
+python3 - "$out/pulses.wav" <<'PY'
+import struct, sys, wave
+with wave.open(sys.argv[1], "wb") as w:
+    w.setparams((2, 2, 48000, 0, "NONE", ""))
+    w.writeframes(struct.pack("<8h", 16384, 0, 0, 0, 0, 0, 0, -8192))
+PY
+dspr measure target/fixtures/delay37/plughost-test-delay.vst3 wav "$out/pulses.wav" \
+  --block-frames 3 --json
+```
+
+In `channels`, the input and output agree over `[0, 4)`. The left peak,
+RMS and signed DC are **0.5, 0.25, +0.125** in linear units. The right reads
+**0.25, 0.125, −0.0625**. The 37 zeros sent to flush declared latency
+aren’t source frames. Add `--settle-ms 0.0625` to measure just frame 3:
+the left is silent (gain unavailable) and the right reads −0.25 DC.
+
+Use a regular little-endian RIFF/WAVE file with just a `fmt ` chunk and
+one `data` chunk. Supported samples are signed PCM16 (divide by 32768)
+or finite IEEE float32 (unchanged, even above full scale). The file sets
+the rate (8000–384000 Hz) and layout (mono or left then right). Explicit
+`--sample-rate-hz` and `--layout` must match. There’s no resampling,
+mixing, normalization, looping or gap filling.
+
+Playback starts at frame zero on a fresh instance and sends the whole file
+once, even for a shorter measurement. File plus latency must fit in
+2,880,000 frames. By default all source frames count. `--settle-ms` skips
+a prefix **for analysis only**; `--measure-ms` selects a length after it
+(default: through EOF). Both round up to frames. An empty or incomplete
+window fails before loading the plugin (exit 2). dspr checks the rate, layout
+and window before checking samples. For a valid request, a NaN or infinity
+anywhere in the file stops the run before loading (exit 1). A device read
+failure is an execution error (exit 3).
+
+Compare `source.sample_sha256` (here `728f888c…`) over **all** decoded
+samples as interleaved little-endian float32, along with rate, layout,
+`source.frames` and `measurement`. The separate `source.file_sha256` covers
+every file byte. Neither includes the filename. No audio is saved by
+default. With `--artifacts`, non-finite output saves the entire decoded
+input and raw output as float WAVs. Treat both as private.
+
 ## Check for noise
 
 ```sh
@@ -135,7 +183,7 @@ Even one NaN or infinity during settling invalidates that channel. Check
 
 ## What gets measured?
 
-By default, both channels get the same signal at 48 kHz in blocks of up to
+For generated probes, both channels default to the same signal at 48 kHz in blocks of up to
 512 frames. After 500 ms of settling, dspr measures frames `[24000, 48000)`
 (end excluded). Low tones get at least ten cycles. The readings already
 account for declared latency.

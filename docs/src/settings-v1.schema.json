@@ -15,7 +15,7 @@
         "dependentSchemas": {
           "analyze": { "$ref": "measure-v1.schema.json#analysis_fft" },
           "distortion_plan": { "$ref": "measure-v1.schema.json#/$defs/distortion_tone" },
-          "probe": { "$ref": "measure-v1.schema.json#/$defs/fft_plan" }
+          "probe": { "$ref": "measure-v1.schema.json#/$defs/fft_plan", "allOf": [{ "$ref": "measure-v1.schema.json#/$defs/wav_plan" }] }
         },
         "properties": {
           "case_index": { "type": "integer", "minimum": 1 },
@@ -25,6 +25,7 @@
           "sample_format": { "const": "float32" },
           "settings": { "$ref": "measure-v1.schema.json#settings" },
           "probe": { "$ref": "measure-v1.schema.json#probe" },
+          "source": { "$ref": "measure-v1.schema.json#/$defs/source" },
           "analyze": { "$ref": "measure-v1.schema.json#analyze" },
           "fft": { "$ref": "measure-v1.schema.json#/$defs/fft" },
           "line_source": { "$ref": "measure-v1.schema.json#/$defs/line_source" },

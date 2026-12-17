@@ -11,6 +11,22 @@ fn settings() -> Settings {
 }
 
 #[test]
+fn exact_frame_durations_do_not_add_a_frame_to_generated_probes() {
+    let plan = Plan::new(
+        Settings {
+            sample_rate_hz: 50_000,
+            settle_ms: 0.14,
+            measure_ms: 0.14,
+            ..settings()
+        },
+        Probe::Silence,
+    )
+    .unwrap();
+    assert_eq!(plan.settling, 0..7);
+    assert_eq!(plan.measurement, 7..14);
+}
+
+#[test]
 fn one_continuous_tone_and_one_latency_shift() {
     let plan = Plan::new(
         settings(),

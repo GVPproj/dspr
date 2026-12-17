@@ -1,4 +1,4 @@
-#[derive(Debug, Clone, Copy, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub struct Levels {
     pub peak: f64,
     pub rms: f64,
@@ -22,24 +22,29 @@ impl Levels {
 /// Measure an entire channel window, with sample magnitude 1 as full scale.
 /// Silence reads as −∞ dBFS. Empty or non-finite windows return `None`.
 pub fn measure(samples: &[f32]) -> Option<Levels> {
-    if samples.is_empty() {
+    measure_f64(samples.iter().copied().map(f64::from))
+}
+
+/// Also used for differences, which can exceed the float32 range.
+pub(crate) fn measure_f64(samples: impl ExactSizeIterator<Item = f64>) -> Option<Levels> {
+    let count = samples.len();
+    if count == 0 {
         return None;
     }
 
     let mut peak = 0.0_f64;
     let mut sum = 0.0;
     let mut sum_squares = 0.0;
-    for &sample in samples {
-        if !sample.is_finite() {
+    for x in samples {
+        if !x.is_finite() {
             return None;
         }
-        let x = f64::from(sample);
         peak = peak.max(x.abs());
         sum += x;
         sum_squares += x * x;
     }
 
-    let count = samples.len() as f64;
+    let count = count as f64;
     let rms = (sum_squares / count).sqrt();
     Some(Levels {
         peak,
