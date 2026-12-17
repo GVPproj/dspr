@@ -1,3 +1,4 @@
+use dspr::envelope::Edge::{Attack, Release};
 use dspr::envelope::{Capture, Envelope, Unavailable};
 use dspr::probe::{Layout, Plan, Probe, Settings, analyze};
 use std::f64::consts::TAU;
@@ -144,18 +145,21 @@ fn known_ramps_through_the_detector_from_unity_and_existing_reduction() {
         raw
     });
     let c = capture(&plan, &input, &output, 37);
-    assert!(c.transition("mono", 1, true).is_none());
-    assert!(c.transition("left", 0, true).is_none());
-    assert!(c.transition("left", 3, true).is_none());
+    assert!(c.transition("mono", 1, Attack).is_none());
+    assert!(c.transition("left", 0, Attack).is_none());
+    assert!(c.transition("left", 3, Attack).is_none());
     for (channel, base) in [("left", 0.), ("right", -4.)] {
         for rep in 1..=2 {
-            for (attack, before, after, ms, overshoot) in [
-                (true, base, base - 10., 50., 3.),
-                (false, base - 10., base, 100., 2.),
+            for (edge, before, after, ms, overshoot) in [
+                (Attack, base, base - 10., 50., 3.),
+                (Release, base - 10., base, 100., 2.),
             ] {
-                let t = c.transition(channel, rep, attack).unwrap();
+                let t = c.transition(channel, rep, edge).unwrap();
                 assert_eq!(t.unavailable, None);
-                assert_eq!(t.step_frame, 54 + 7200 * (2 * rep - usize::from(attack)));
+                assert_eq!(
+                    t.step_frame,
+                    54 + 7200 * (2 * rep - usize::from(edge == Attack))
+                );
                 close(t.before_db, before, 0.01);
                 close(t.after_db, after, 0.01);
                 close(t.crossing_10_ms, 0.1 * ms, 1.);
@@ -181,7 +185,7 @@ fn known_ramps_through_the_detector_from_unity_and_existing_reduction() {
     let c = capture(&wide, &input, &output, 37);
     assert_eq!(c.detector.resolution_ms, 2.);
     assert_eq!(c.detector.hop_frames, 96);
-    let attack = c.transition("left", 1, true).unwrap();
+    let attack = c.transition("left", 1, Attack).unwrap();
     close(attack.duration_ms, 40., 2.);
     close(
         attack.overshoot_db,
@@ -189,7 +193,7 @@ fn known_ramps_through_the_detector_from_unity_and_existing_reduction() {
         0.01,
     );
     close(
-        c.transition("right", 2, false).unwrap().duration_ms,
+        c.transition("right", 2, Release).unwrap().duration_ms,
         80.,
         2.,
     );
@@ -214,8 +218,8 @@ fn weak_or_missing_reference_is_a_gap_even_with_output_signal() {
             }
             for t in &row.transitions {
                 assert_eq!(t.unavailable, Some(Unavailable::BelowInputFloor));
-                assert_eq!(t.before_db.is_none(), t.attack);
-                assert_eq!(t.after_db.is_none(), !t.attack);
+                assert_eq!(t.before_db.is_none(), t.edge == Attack);
+                assert_eq!(t.after_db.is_none(), t.edge == Release);
                 assert!(t.duration_ms.is_none() && t.overshoot_db.is_none());
             }
         }
@@ -227,6 +231,50 @@ fn weak_or_missing_reference_is_a_gap_even_with_output_signal() {
             "below_input_floor"
         );
         assert!(json["outputs"][0]["trace"][0]["gain_db"].is_null());
+    }
+}
+
+#[test]
+fn weak_input_cannot_supply_a_whole_capture_gain() {
+    let plan = Plan::new(
+        SETTINGS,
+        Probe::Envelope(Envelope {
+            low_dbfs_peak: -140.,
+            high_dbfs_peak: -130.,
+            ..ENV
+        }),
+    )
+    .unwrap();
+    let x = plan.stimulus(0).unwrap();
+    let analysis = analyze(&plan, &x, &[x.clone(), x.clone()], 0, 0).unwrap();
+    for channel in &analysis.channels {
+        assert!(channel.input.rms > 0.);
+        assert_eq!(channel.gain_db, None);
+    }
+}
+
+#[test]
+fn a_delayed_instantaneous_gain_jump_is_not_a_resolved_ramp() {
+    let plan = Plan::new(
+        Settings {
+            settle_ms: 0.,
+            ..SETTINGS
+        },
+        Probe::Envelope(ENV),
+    )
+    .unwrap();
+    let x = plan.stimulus(0).unwrap();
+    let mut y = x.clone();
+    // A jump 1.5 ms into each segment mixes two gains in one RMS window.
+    // Interpolating to either side of that window alone gives a spurious 1.48 ms attack.
+    for s in &mut y[7200 + 72..14400 + 72] {
+        *s *= 10_f32.powf(-0.5);
+    }
+    let c = capture(&plan, &x, &[y.clone(), y], 0);
+    for t in &c.outputs[0].transitions {
+        assert_eq!(t.duration_ms, None);
+        assert_eq!(t.unavailable, Some(Unavailable::BelowResolution));
+        close(t.overshoot_db, 0., 0.001);
     }
 }
 
@@ -351,5 +399,9 @@ fn full_frame_budget_bounds_evidence_without_decimating_timing() {
     assert!(c.detector.trace_bucket_windows > 50);
     assert!(c.outputs[0].trace.len() <= 2304);
     assert!(serde_json::to_vec(&c).unwrap().len() < 500_000);
-    close(c.transition("mono", 1, true).unwrap().duration_ms, 40., 1.);
+    close(
+        c.transition("mono", 1, Attack).unwrap().duration_ms,
+        40.,
+        1.,
+    );
 }

@@ -10,9 +10,11 @@ use std::f64::consts::TAU;
 use std::ops::Range;
 
 const MAX_REPETITIONS: usize = 32;
-const FLOOR_DBFS_RMS: f64 = -120.0;
+pub(crate) const FLOOR_DBFS_RMS: f64 = -120.0;
 const STABLE_WINDOWS: usize = 5;
 const STABLE_SPAN_DB: f64 = 0.1;
+const MAX_MONOTONIC_DRIFT_DB: f64 = 0.01;
+const MIN_INTERMEDIATE_WINDOWS: usize = 2;
 const MIN_CHANGE_DB: f64 = 1.0;
 
 #[derive(Args, Clone, Copy, Debug, Serialize, Deserialize)]
@@ -205,6 +207,8 @@ impl Envelope {
                 plateau: "mean_db_last_complete_windows",
                 stable_windows: STABLE_WINDOWS,
                 max_span_db: STABLE_SPAN_DB,
+                max_monotonic_drift_db: MAX_MONOTONIC_DRIFT_DB,
+                min_intermediate_windows: MIN_INTERMEDIATE_WINDOWS,
                 min_change_db: MIN_CHANGE_DB,
                 search: "step_to_last_complete_window_of_segment",
                 crossing: "last_in_direction_linear_db_ms_from_step",
@@ -257,6 +261,8 @@ pub struct Timing {
     pub plateau: &'static str,
     pub stable_windows: usize,
     pub max_span_db: f64,
+    pub max_monotonic_drift_db: f64,
+    pub min_intermediate_windows: usize,
     pub min_change_db: f64,
     pub search: &'static str,
     pub crossing: &'static str,
@@ -288,7 +294,7 @@ impl std::fmt::Display for Unavailable {
             Self::SilentOutput => "silent output",
             Self::UnstablePlateau => "unstable gain plateau",
             Self::InsufficientChange => "gain change below minimum",
-            Self::BelowResolution => "10–90% interval below detector resolution",
+            Self::BelowResolution => "insufficient windows between 10% and 90% crossings",
         })
     }
 }
@@ -358,24 +364,52 @@ fn append_bucket(trace: &mut Vec<Point>, points: &[Point]) {
 }
 
 fn plateau(points: &[Point]) -> Result<f64, Unavailable> {
-    let (mut lo, mut hi, mut sum) = (f64::INFINITY, f64::NEG_INFINITY, 0.0);
-    for p in &points[points.len() - STABLE_WINDOWS..] {
-        let g = p.gain()?;
-        lo = lo.min(g);
-        hi = hi.max(g);
-        sum += g;
+    let mut gains = [0.; STABLE_WINDOWS];
+    for (gain, p) in gains
+        .iter_mut()
+        .zip(points.last_chunk::<STABLE_WINDOWS>().unwrap())
+    {
+        *gain = p.gain()?;
     }
-    if hi - lo > STABLE_SPAN_DB {
+    // A slow ramp can fit inside the ripple band without ever leveling off.
+    let lo = gains.into_iter().fold(f64::INFINITY, f64::min);
+    let hi = gains.into_iter().fold(f64::NEG_INFINITY, f64::max);
+    let monotonic = gains.is_sorted() || gains.is_sorted_by(|a, b| a >= b);
+    if hi - lo > STABLE_SPAN_DB || (monotonic && hi - lo > MAX_MONOTONIC_DRIFT_DB) {
         return Err(Unavailable::UnstablePlateau);
     }
-    Ok(sum / STABLE_WINDOWS as f64)
+    Ok(gains.iter().sum::<f64>() / STABLE_WINDOWS as f64)
+}
+
+/// Direction of the stimulus step, not the sign of the gain change.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum Edge {
+    Attack,
+    Release,
+}
+
+impl Edge {
+    // Measurement v1 records a boolean; suite selectors use the named edge.
+    fn serialize_attack<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bool(*self == Self::Attack)
+    }
+}
+
+impl std::fmt::Display for Edge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Attack => "attack",
+            Self::Release => "release",
+        })
+    }
 }
 
 #[derive(Serialize)]
 pub struct Transition {
     pub repetition: usize,
-    /// Rising stimulus level, independent of the sign of the gain change.
-    pub attack: bool,
+    #[serde(rename = "attack", serialize_with = "Edge::serialize_attack")]
+    pub edge: Edge,
     pub step_frame: usize,
     pub before_db: Option<f64>,
     pub after_db: Option<f64>,
@@ -398,7 +432,11 @@ impl Transition {
     ) -> Self {
         let mut result = Self {
             repetition: index.div_ceil(2),
-            attack: index % 2 == 1,
+            edge: if index % 2 == 1 {
+                Edge::Attack
+            } else {
+                Edge::Release
+            },
             step_frame,
             before_db: before.ok(),
             after_db: after.ok(),
@@ -430,11 +468,20 @@ impl Transition {
         // below it; a touch followed by a flat run counts at first contact.
         let (mut prev, mut time) = (0.0, 0.0);
         let mut crossings = [None, None];
+        let mut intermediate = 0;
         let mut overshoot = 0.0_f64;
         for (i, point) in points.iter().enumerate() {
             let gain = point.gain()?;
             let progress = (gain - g0) / change;
             let now = i as f64 + 0.5;
+            // One mixed RMS window can turn an instantaneous jump into two
+            // interpolated crossings more than a hop apart. Count independent
+            // observations only after the last retreat below 10%.
+            if progress < 0.1 {
+                intermediate = 0;
+            } else if progress > 0.1 && progress < 0.9 {
+                intermediate += 1;
+            }
             for (p, crossing) in [0.1, 0.9].into_iter().zip(&mut crossings) {
                 if prev < p && progress >= p {
                     *crossing = Some(time + (now - time) * (p - prev) / (progress - prev));
@@ -447,7 +494,7 @@ impl Transition {
         let [Some(t10), Some(t90)] = crossings else {
             return Err(Unavailable::UnstablePlateau);
         };
-        if t90 - t10 < 1.0 {
+        if t90 - t10 < 1.0 || intermediate < MIN_INTERMEDIATE_WINDOWS {
             return Err(Unavailable::BelowResolution);
         }
         self.crossing_10_ms = Some(t10 * resolution_ms);
@@ -458,18 +505,13 @@ impl Transition {
 }
 
 impl Capture {
-    pub fn transition(
-        &self,
-        channel: &str,
-        repetition: usize,
-        attack: bool,
-    ) -> Option<&Transition> {
+    pub fn transition(&self, channel: &str, repetition: usize, edge: Edge) -> Option<&Transition> {
         self.outputs
             .iter()
             .find(|o| o.channel == channel)?
             .transitions
             .iter()
-            .find(|t| t.repetition == repetition && t.attack == attack)
+            .find(|t| t.repetition == repetition && t.edge == edge)
     }
 
     pub fn print(&self) {
@@ -483,7 +525,7 @@ impl Capture {
             d.window_frames, d.hop_frames, d.resolution_ms, d.floor_dbfs_rms
         );
         println!(
-            "  plateau: mean gain in dB over last {STABLE_WINDOWS} complete windows per segment · max span {STABLE_SPAN_DB} dB · minimum change {MIN_CHANGE_DB} dB"
+            "  plateau: mean gain in dB over last {STABLE_WINDOWS} complete windows per segment · max span {STABLE_SPAN_DB} dB · max monotonic drift {MAX_MONOTONIC_DRIFT_DB} dB · minimum change {MIN_CHANGE_DB} dB"
         );
         for s in &self.segments {
             let level = s
@@ -495,12 +537,12 @@ impl Capture {
             );
         }
         println!(
-            "  last directed crossings in segment, linearly interpolated in dB · times from each step"
+            "  last directed crossings in segment, linearly interpolated in dB · at least {MIN_INTERMEDIATE_WINDOWS} intermediate windows · times from each step"
         );
         let db = |v: Option<f64>| v.map_or_else(|| "n/a".to_owned(), |v| format!("{v:.3} dB"));
         for row in &self.outputs {
             for t in &row.transitions {
-                let kind = if t.attack { "attack" } else { "release" };
+                let kind = t.edge;
                 print!(
                     "  {} #{} {kind} at frame {}: {} → {} · overshoot {} · ",
                     row.channel,
@@ -579,6 +621,24 @@ mod tests {
         assert!((t.crossing_90_ms.unwrap() - 7.).abs() < 1e-10);
         assert!((t.duration_ms.unwrap() - 4.).abs() < 1e-10);
         assert_eq!(t.overshoot_db, Some(2.));
+    }
+
+    #[test]
+    fn plateaus_allow_ripple_but_not_sustained_drift_in_either_direction() {
+        for sign in [-1., 1.] {
+            let end = |tail: [f64; 5]| transition(0., tail.map(|db| sign * db)).after_db;
+            assert!(end([10., 10.02, 10.04, 10.06, 10.08]).is_none());
+            assert!(end([10., 10.02, 10.02, 10.06, 10.08]).is_none());
+            assert!(end([10., 10.04, 10.02, 10.06, 10.08]).is_some());
+            assert!(end([10., 10.001, 10.002, 10.003, 10.004]).is_some());
+        }
+    }
+
+    #[test]
+    fn a_retreat_below_ten_percent_discards_earlier_intermediate_windows() {
+        let t = transition(0., [-2., -5., 0., -3., -10., -10., -10., -10., -10.]);
+        assert_eq!(t.unavailable, Some(Unavailable::BelowResolution));
+        assert!(t.duration_ms.is_none());
     }
 
     #[test]

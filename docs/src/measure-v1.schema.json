@@ -371,18 +371,23 @@
       "required": ["channel", "status", "baseline", "steady", "change", "residual_ratio", "rejection_db", "overshoot", "settling_frames", "settling_ms"],
       "properties": {
         "channel": { "enum": ["mono", "left", "right"] },
-        "status": { "enum": ["settled", "constant", "insufficient_final_plateau", "invalid_audio"] },
+        "status": { "enum": ["settled", "constant", "unstable_baseline", "insufficient_final_plateau", "invalid_audio"] },
         "baseline": true, "steady": true, "change": true, "residual_ratio": true,
         "rejection_db": true, "overshoot": true, "settling_frames": true, "settling_ms": true
       },
       "allOf": [{
-        "if": { "properties": { "status": { "const": "invalid_audio" } } },
+        "if": { "properties": { "status": { "enum": ["invalid_audio", "unstable_baseline"] } } },
         "then": { "properties": { "baseline": { "type": "null" } } },
         "else": { "properties": { "baseline": { "type": "number" } } }
       }, {
         "if": { "properties": { "status": { "enum": ["settled", "constant"] } } },
         "then": { "properties": { "steady": { "type": "number" }, "change": { "type": "number" } } },
-        "else": { "properties": { "steady": { "type": "null" }, "change": { "type": "null" } } }
+        "else": {
+          "properties": { "change": { "type": "null" } },
+          "if": { "properties": { "status": { "const": "unstable_baseline" } } },
+          "then": { "properties": { "steady": { "type": ["number", "null"] } } },
+          "else": { "properties": { "steady": { "type": "null" } } }
+        }
       }, {
         "if": { "properties": { "status": { "const": "settled" } } },
         "then": {
@@ -438,7 +443,8 @@
           }
         },
         "timing": { "const": {
-          "plateau": "mean_db_last_complete_windows", "stable_windows": 5, "max_span_db": 0.1, "min_change_db": 1,
+          "plateau": "mean_db_last_complete_windows", "stable_windows": 5, "max_span_db": 0.1,
+          "max_monotonic_drift_db": 0.01, "min_intermediate_windows": 2, "min_change_db": 1,
           "search": "step_to_last_complete_window_of_segment", "crossing": "last_in_direction_linear_db_ms_from_step"
         } },
         "outputs": {

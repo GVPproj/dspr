@@ -44,17 +44,22 @@ is **80 ms**. These are measured intervals, not knob values or time constants.
   Long traces retain representative points and extrema for plotting;
   timing uses all windows, not the reduced plot.
 - Each plateau is the mean gain in dB over the last five complete windows,
-  with at most 0.1 dB between the largest and smallest. The two means must
-  differ by at least 1 dB. From the step to the last complete window, find
+  with at most 0.1 dB between the largest and smallest. If all five readings
+  move in one direction (ties allowed), the limit is 0.01 dB instead: a slow
+  ramp can otherwise look settled. The two means must differ by at least
+  1 dB. From the step to the last complete window, find
   the last crossing in the direction of travel for each threshold. Interpolate
   in dB between window centers, starting at the old gain at the step.
   `overshoot_db` is the largest excursion beyond the new plateau in that
   direction, not the difference between the two plateaus.
-- A missing plateau, a gain gap or an interval shorter than one hop can
-  leave timing `unavailable`. Check the reason before drawing conclusions.
+- Timing needs at least two window readings strictly between 10% and 90%
+  after the last 10% crossing. One window can straddle an instantaneous
+  jump and look like a ramp. Missing plateaus, gaps or insufficient
+  resolution leave timing `unavailable`. Check the reason before drawing conclusions.
   To see two bursts separated by silence, add `--burst --repetitions 2`.
   Phase advances through the gaps. Input below −120 dBFS RMS or silent
-  output gives no finite gain, not 0 dB. Use nonzero levels for timing.
+  output gives no finite gain, not 0 dB. The same floor applies to the
+  whole-capture RMS gain. Use nonzero levels for timing.
 
 ## Catch a slower attack
 
@@ -101,8 +106,11 @@ open "$out/run/case-1-step.svg"
 
 Levels, band and overshoot are linear sample values. Settling pre-roll
 holds `from`; the offset adds 511 frames **inside** the capture. The
-baseline averages up to `hold_frames` immediately before the step. `steady`
-is the final hold mean, including any bias. `change` subtracts the baseline.
+baseline averages up to `hold_frames` immediately before the step. Each
+of those samples must be within `band` of that mean. If startup transients
+cause `unstable_baseline`, increase pre-roll in a separate run. Only
+`steady`, the final hold mean including any bias, can still be measured.
+With both plateaus stable, `change` subtracts the baseline from `steady`.
 Here the change is −0.5, the same as the input change: `residual_ratio`
 is 1 and rejection (−20 log₁₀ of the absolute ratio) is 0 dB.
 

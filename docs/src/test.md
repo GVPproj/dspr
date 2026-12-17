@@ -87,14 +87,15 @@ Choose each analyzer at most once. Only request metrics from that list:
 | `peak` | all | `expect` | `peak` or `peak_dbfs` |
 | `dc` | all | `expect` | `dc_offset` (signed sample mean) |
 | [`step`](dynamics.md) | step | `expect` | `steady`, `change`, `overshoot` (linear), `settling_frames` |
-| [`envelope`](dynamics.md) | envelope without gaps | `expect_transitions` | `duration_ms`, `overshoot_db` |
+| [`envelope`](dynamics.md) | envelope | `expect_transitions` | `duration_ms`, `overshoot_db` |
 | `response` | noise | `expect_bins` | `response_gain_db`, `coherence` |
 | [`impulse`](impulse.md#test-for-a-one-sample-response) | impulse | `expect` | `residual_delay_frames`, `tail_duration_frames` (completed tails only) |
 
 Each test needs at least one assertion. By default each applies to all
 channels. Add e.g. `channel: left` inside the rule to narrow it.
 
-For `expect_transitions`, specify a 1-based `repetition` and a `transition`
+Only `expect_transitions` requires `burst: false`; gaps have no gain reference.
+Specify a 1-based `repetition` and a `transition`
 (`attack` or `release`). List each pair once with one or both checks.
 Unselected repetitions are not tested. A missing plateau is unavailable.
 

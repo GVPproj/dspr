@@ -8,6 +8,7 @@ mod tests;
 use crate::artifacts::{Artifacts, plot};
 use crate::controls::Request;
 use crate::curve::{self, Curve, Fundamental};
+use crate::envelope::Edge;
 use crate::host::Diagnostic;
 use crate::probe::{self, Channel, Plan, Probe};
 use serde::{Deserialize, Serialize};
@@ -194,24 +195,11 @@ impl Status {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
-#[serde(rename_all = "lowercase")]
-enum Transition {
-    Attack,
-    Release,
-}
-
 #[derive(Clone, Copy, Serialize)]
 #[serde(untagged)]
 enum Selector {
-    Bin {
-        frequency_hz: f64,
-        bin: usize,
-    },
-    Timing {
-        repetition: usize,
-        transition: Transition,
-    },
+    Bin { frequency_hz: f64, bin: usize },
+    Timing { repetition: usize, transition: Edge },
 }
 
 #[derive(Serialize)]
@@ -254,11 +242,10 @@ impl Assertion {
                 transition,
             }) = self.selector
             {
-                let timing = analysis?.envelope.as_ref()?.transition(
-                    c.channel,
-                    repetition,
-                    transition == Transition::Attack,
-                )?;
+                let timing = analysis?
+                    .envelope
+                    .as_ref()?
+                    .transition(c.channel, repetition, transition)?;
                 return match self.metric {
                     Metric::DurationMs => timing.duration_ms,
                     Metric::OvershootDb => timing.overshoot_db,

@@ -252,6 +252,9 @@ fn impulse_settings_are_checked_before_loading() {
 #[test]
 fn dynamics_reject_bad_levels_windows_and_frame_budgets_before_loading() {
     for (probe, flag, value, kind) in [
+        // Both near misses would round to valid endpoints in f32.
+        ("step", "--from", "-1.00000001", "invalid_level"),
+        ("step", "--to", "1.00000001", "invalid_level"),
         ("step", "--from", "-1.1", "invalid_level"),
         ("step", "--band", "0", "invalid_band"),
         ("step", "--offset-frames", "24000", "invalid_placement"),

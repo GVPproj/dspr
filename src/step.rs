@@ -11,14 +11,14 @@ use std::ops::Range;
 pub struct Step {
     /// Initial linear level in [-1, 1], including during settling.
     #[arg(long, allow_hyphen_values = true, default_value_t = 0.0)]
-    pub from: f32,
+    pub from: f64,
     /// Final linear level in [-1, 1]. Set equal to --from for constant DC.
     #[arg(long, allow_hyphen_values = true, default_value_t = 0.5)]
-    pub to: f32,
+    pub to: f64,
     /// Frames at the initial level inside the window. Leave at least one frame on each side.
     #[arg(long, default_value_t = 480)]
     pub offset_frames: usize,
-    /// Absolute linear tolerance on either side of the final hold mean.
+    /// Absolute linear tolerance around each plateau's own mean.
     #[arg(long, default_value_t = 0.0001)]
     pub band: f64,
     /// Minimum consecutive in-band frames through the end of the window.
@@ -65,9 +65,16 @@ impl Step {
         Ok(())
     }
 
+    // Validate the requested levels before narrowing, but use the actual
+    // float32 samples as the rejection reference.
+    fn levels(self) -> (f32, f32) {
+        (self.from as f32, self.to as f32)
+    }
+
     pub(crate) fn generate(self, window: Range<usize>) -> Vec<f32> {
-        let mut samples = vec![self.from; window.end];
-        samples[window.start + self.offset_frames..].fill(self.to);
+        let (from, to) = self.levels();
+        let mut samples = vec![from; window.end];
+        samples[window.start + self.offset_frames..].fill(to);
         samples
     }
 
@@ -79,7 +86,8 @@ impl Step {
         channels: impl Iterator<Item = (&'static str, Option<&'a [f32]>)>,
     ) -> Capture {
         let baseline_frames = self.offset_frames.min(self.hold_frames);
-        let input_change = f64::from(self.to) - f64::from(self.from);
+        let (from, to) = self.levels();
+        let input_change = f64::from(to) - f64::from(from);
         let outputs = channels
             .map(|(channel, samples)| {
                 let mut row = Output {
@@ -96,31 +104,28 @@ impl Step {
                 };
                 let Some(samples) = samples else { return row };
                 let (before, after) = samples.split_at(self.offset_frames);
-                let baseline = mean(&before[before.len() - baseline_frames..]);
-                row.baseline = Some(baseline);
-                row.status = Status::InsufficientFinalPlateau;
-                if after.len() < self.hold_frames {
+                row.baseline = plateau(before, baseline_frames, self.band);
+                row.steady = plateau(after, self.hold_frames, self.band);
+                let Some(baseline) = row.baseline else {
+                    row.status = Status::UnstableBaseline;
                     return row;
-                }
-
-                // A finite-window estimate, not an extrapolation to infinite time.
-                // A recrossing, even after a full hold, restarts the clock.
-                let steady = mean(&after[after.len() - self.hold_frames..]);
-                let settling = after
-                    .iter()
-                    .rposition(|&y| (f64::from(y) - steady).abs() > self.band)
-                    .map_or(0, |last| last + 1);
-                if after.len() - settling < self.hold_frames {
+                };
+                let Some(steady) = row.steady else {
+                    row.status = Status::InsufficientFinalPlateau;
                     return row;
-                }
+                };
                 let change = steady - baseline;
-                row.steady = Some(steady);
                 row.change = Some(change);
                 if input_change == 0.0 {
                     row.status = Status::Constant;
                     return row;
                 }
 
+                // The final hold is in band. Any earlier recrossing restarts the clock.
+                let settling = after[..after.len() - self.hold_frames]
+                    .iter()
+                    .rposition(|&y| (f64::from(y) - steady).abs() > self.band)
+                    .map_or(0, |last| last + 1);
                 row.status = Status::Settled;
                 row.settling_frames = Some(settling);
                 row.settling_ms = Some(settling as f64 * 1000.0 / f64::from(sample_rate_hz));
@@ -151,8 +156,12 @@ impl Step {
     }
 }
 
-fn mean(samples: &[f32]) -> f64 {
-    samples.iter().map(|&y| f64::from(y)).sum::<f64>() / samples.len() as f64
+fn plateau(samples: &[f32], frames: usize, band: f64) -> Option<f64> {
+    let hold = &samples[samples.len().checked_sub(frames)?..];
+    let mean = hold.iter().map(|&y| f64::from(y)).sum::<f64>() / frames as f64;
+    hold.iter()
+        .all(|&y| (f64::from(y) - mean).abs() <= band)
+        .then_some(mean)
 }
 
 #[derive(Serialize)]
@@ -175,6 +184,8 @@ pub struct Capture {
 pub enum Status {
     Settled,
     Constant,
+    /// No reliable pre-step reference, even if the final hold is stable.
+    UnstableBaseline,
     InsufficientFinalPlateau,
     InvalidAudio,
 }
@@ -183,7 +194,7 @@ pub enum Status {
 pub struct Output {
     pub channel: &'static str,
     pub status: Status,
-    /// Mean of the last baseline_frames measured before the transition.
+    /// Mean of the last baseline_frames before the transition, if all are in band.
     pub baseline: Option<f64>,
     /// Signed DC over the final hold, including any output bias.
     pub steady: Option<f64>,
@@ -229,20 +240,23 @@ impl Capture {
 
 impl Output {
     pub(crate) fn levels(&self) -> String {
-        let Some(baseline) = self.baseline else {
-            return "Invalid audio".into();
+        let baseline = match self.baseline {
+            Some(level) => format!("baseline {level:+.5e}"),
+            None if self.status == Status::UnstableBaseline => "unstable baseline".into(),
+            None => return "Invalid audio".into(),
         };
-        let (Some(steady), Some(change)) = (self.steady, self.change) else {
-            return format!(
-                "baseline {baseline:+.5e} · insufficient final plateau; steady DC unavailable"
-            );
+        let Some(steady) = self.steady else {
+            return format!("{baseline} · insufficient final plateau; steady DC unavailable");
+        };
+        let Some(change) = self.change else {
+            return format!("{baseline} · steady DC {steady:+.5e}");
         };
         let kind = if self.status == Status::Constant {
             "drift (constant input)"
         } else {
             "change"
         };
-        format!("baseline {baseline:+.5e} · steady DC {steady:+.5e} · {kind} {change:+.5e}")
+        format!("{baseline} · steady DC {steady:+.5e} · {kind} {change:+.5e}")
     }
 
     pub(crate) fn response(&self) -> Option<String> {

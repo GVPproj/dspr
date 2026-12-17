@@ -121,7 +121,7 @@ pub(super) fn write(
             let (Some(g0), Some(g1)) = (t.before_db, t.after_db) else {
                 continue;
             };
-            let kind = if t.attack { "attack" } else { "release" };
+            let kind = t.edge;
             for (percent, crossing, style) in [
                 (10, t.crossing_10_ms, r##"r="4" fill="#007258""##),
                 (

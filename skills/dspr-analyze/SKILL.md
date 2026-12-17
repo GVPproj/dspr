@@ -101,7 +101,8 @@ Compare `detector`, segment frames, stable plateau windows and gain change
 before attributing a longer interval to the rebuild. Quote the two crossings
 in ms from the step, duration, overshoot, resolution, limit and signed error.
 If unavailable, give the reason. An unstable plateau calls for a separate
-longer observation, not a new tolerance. Repeat the unchanged experiment
+longer observation, not a new tolerance. For `below_resolution`, check
+whether at least two windows fall between the crossings. Repeat the unchanged experiment
 on both builds; label a different window or detector as a different experiment.
 
 ## Check a noise suite

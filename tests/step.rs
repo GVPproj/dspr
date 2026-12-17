@@ -38,8 +38,12 @@ fn signed_unity_and_biased_half_gain_straddle_block_boundaries_in_input_time() {
                 let input = plan.stimulus(37).unwrap();
                 assert_eq!(input.len(), 1008);
                 let transition = transition as usize;
-                assert!(input[..transition].iter().all(|&x| x == step.from));
-                assert!(input[transition..].iter().all(|&x| x == step.to));
+                assert!(
+                    input[..transition]
+                        .iter()
+                        .all(|&x| f64::from(x) == step.from)
+                );
+                assert!(input[transition..].iter().all(|&x| f64::from(x) == step.to));
 
                 // Both declare 37 frames. The right output has seven more frames
                 // of actual delay and an additive bias larger than its response.
@@ -60,7 +64,6 @@ fn signed_unity_and_biased_half_gain_straddle_block_boundaries_in_input_time() {
                 assert_eq!(capture.from_frames, transition - 48);
                 assert_eq!(capture.to_frames, 1008 - transition);
                 assert_eq!(capture.baseline_frames, 48);
-                let sign = f64::from(sign);
                 assert_eq!(capture.input_change, sign * 0.5);
                 for (name, gain, bias, delay) in [("left", 1., 0., 0), ("right", 0.5, 0.375, 7)] {
                     let row = capture.output(name).unwrap();
@@ -104,7 +107,7 @@ fn dc_blocker_keeps_state_across_blocks_and_returns_to_zero_in_both_directions()
                     output.push(state as f32);
                 }
             }
-            assert_eq!(output[511], to - from);
+            assert_eq!(f64::from(output[511]), to - from);
             let capture = analyze(&plan, &input, &[output], 0, 0)
                 .unwrap()
                 .step
@@ -146,13 +149,54 @@ const SHORT: Step = Step {
 };
 
 #[test]
+fn rejection_uses_the_rendered_levels_not_the_higher_precision_request() {
+    let step = Step {
+        from: 0.1,
+        to: 0.3,
+        ..SHORT
+    };
+    let capture = observe(step, &[0.1, 0.1, 0.1, 0.1, 0.3, 0.3, 0.3]);
+    assert_eq!(
+        capture.input_change,
+        f64::from(0.3_f32) - f64::from(0.1_f32)
+    );
+    assert_eq!(capture.output("mono").unwrap().rejection_db, Some(0.));
+}
+
+#[test]
+fn startup_delay_invalidates_the_baseline_but_not_a_stable_final_hold() {
+    let step = Step {
+        from: 0.25,
+        to: -0.25,
+        offset_frames: 48,
+        ..STEP
+    };
+    // An undeclared 37-frame delay leaves only 11 nonzero pre-step frames.
+    // The final hold is respectively stable, mixed, or too short.
+    for (frames, steady) in [(48, Some(-0.25)), (47, None), (0, None)] {
+        let mut samples = vec![0.; 37];
+        samples.extend([step.from as f32; 48]);
+        samples.extend(std::iter::repeat_n(step.to as f32, frames));
+        let capture = observe(step, &samples);
+        let row = capture.output("mono").unwrap();
+        assert_eq!(row.status, Status::UnstableBaseline);
+        assert_eq!(row.baseline, None);
+        assert_eq!(row.steady, steady);
+        assert!(row.change.is_none() && row.residual_ratio.is_none() && row.rejection_db.is_none());
+        assert!(
+            row.overshoot.is_none() && row.settling_frames.is_none() && row.settling_ms.is_none()
+        );
+    }
+}
+
+#[test]
 fn overshoot_follows_output_polarity_and_the_last_recrossing_wins() {
-    // Ignore the first pre-step sample, then average the last three. The
-    // opposite excursion is larger than the directional overshoot. Neither
+    // Ignore the first pre-step sample. The last three span both band edges.
+    // The opposite excursion is larger than the directional overshoot. Neither
     // the brief visit nor the complete early hold survives a later crossing.
     for sign in [1., -1.] {
         let samples = [
-            1., 0., 0.125, 0.25, -0.5, 0.5, 0.75, 0.5, 0.5, 0.5, 0.375, 0.4375, 0.5625, 0.5,
+            1., 0.0625, 0.125, 0.1875, -0.5, 0.5, 0.75, 0.5, 0.5, 0.5, 0.375, 0.4375, 0.5625, 0.5,
         ]
         .map(|y| sign * y);
         let capture = observe(SHORT, &samples);
@@ -244,7 +288,7 @@ fn invalid_raw_prefix_disqualifies_only_its_channel_and_tail_cannot_extend_the_h
 fn bad_levels_placement_band_and_hold_are_rejected_before_rendering() {
     for step in [
         Step {
-            from: f32::NAN,
+            from: f64::NAN,
             ..STEP
         },
         Step { to: -1.01, ..STEP },

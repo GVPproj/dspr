@@ -1,16 +1,14 @@
 use super::*;
 
 const DELAY: &str = "target/fixtures/delay37/plughost-test-delay.vst3";
+const HIDDEN: &str = "target/fixtures/hidden37/plughost-test-delay.vst3";
 const TIMING: &str = "target/fixtures/timing/plughost-test-delay.vst3";
 const SLOW: &str = "target/fixtures/slow/plughost-test-delay.vst3";
 
 #[test]
 #[ignore = "requires native fixtures"]
 fn signed_step_stays_in_input_time_and_exposes_an_undeclared_delay() {
-    for (plugin, exit, expected) in [
-        (DELAY, 0, 0.),
-        ("target/fixtures/hidden37/plughost-test-delay.vst3", 1, 37.),
-    ] {
+    for (plugin, exit, expected) in [(DELAY, 0, 0.), (HIDDEN, 1, 37.)] {
         let dir = tempfile::tempdir().unwrap();
         let mut cmd = Command::new(DSPR);
         cmd.args(["test", "examples/step.yaml", "--plugin", plugin]);
@@ -51,6 +49,49 @@ fn signed_step_stays_in_input_time_and_exposes_an_undeclared_delay() {
             for output in doc["step"]["outputs"].as_array().unwrap() {
                 assert_eq!(output["settling_frames"], 0);
                 assert_eq!(output["steady"], 0.5);
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn hidden_delay_needs_pre_roll_for_a_stable_step_baseline() {
+    for settle_ms in ["0", "1"] {
+        let doc = measure::json_report(
+            Command::new(DSPR).args([
+                "measure",
+                HIDDEN,
+                "step",
+                "--settle-ms",
+                settle_ms,
+                "--measure-ms",
+                "20",
+                "--from",
+                "0.25",
+                "--to",
+                "-0.25",
+                "--offset-frames",
+                "48",
+                "--hold-frames",
+                "48",
+            ]),
+            0,
+        );
+        for output in doc["step"]["outputs"].as_array().unwrap() {
+            assert_eq!(output["steady"], -0.25);
+            if settle_ms == "0" {
+                // The first 37 of 48 baseline frames are startup silence.
+                assert_eq!(output["status"], "unstable_baseline");
+                for field in ["baseline", "change", "rejection_db", "settling_frames"] {
+                    assert_eq!(output.get(field), Some(&Value::Null), "{field}");
+                }
+            } else {
+                assert_eq!(output["status"], "settled");
+                assert_eq!(output["baseline"], 0.25);
+                assert_eq!(output["change"], -0.5);
+                assert_eq!(output["rejection_db"], 0.0);
+                assert_eq!(output["settling_frames"], 37);
             }
         }
     }
@@ -100,6 +141,53 @@ fn only_attack_changes_while_static_gains_and_release_still_pass() {
         identities[0]["binary_sha256"],
         identities[1]["binary_sha256"]
     );
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn repeated_bursts_keep_gain_reduction_across_the_silent_gap() {
+    let doc = measure::json_report(
+        Command::new(DSPR).args([
+            "measure",
+            TIMING,
+            "envelope",
+            "--burst",
+            "--repetitions",
+            "2",
+            "--settle-ms",
+            "0",
+            "--measure-ms",
+            "150",
+            "--window-frames",
+            "48",
+        ]),
+        0,
+    );
+    let capture = &doc["envelope"];
+    assert_eq!(capture["detector"]["resolution_ms"], 1.0);
+
+    // The -12 dBFS sine first and last reaches |x| >= 0.08 at frames 3
+    // and 45 of each cycle. The 48-frame hold carries attack 45 frames
+    // into silence; release continues through frame 2 of the next burst.
+    let segment = 30.0 * 48.0;
+    let attack_db = 10.0 / (50.0 * 48.0);
+    let release_db = 10.0 / (100.0 * 48.0);
+    let carried_db = (segment - 3.0 + 45.0) * attack_db - (segment - 45.0 + 3.0) * release_db;
+
+    // The second cycle is all attack. Its matched RMS gain is within
+    // 0.001 dB of the gain at frame 72 (70 attack updates since frame 3).
+    let first_db = -70.0 * attack_db;
+    for output in capture["outputs"].as_array().unwrap() {
+        let trace = output["trace"].as_array().unwrap();
+        assert_eq!(trace[75]["unavailable"], "below_input_floor");
+        for (ms, expected) in [(31, first_db), (91, first_db - carried_db)] {
+            let gain = trace[ms]["gain_db"].as_f64().unwrap();
+            assert!(
+                (gain - expected).abs() < 0.001,
+                "{ms} ms: {gain} vs {expected}"
+            );
+        }
+    }
 }
 
 #[test]

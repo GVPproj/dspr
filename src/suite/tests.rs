@@ -34,11 +34,22 @@ impl Suite {
 }
 
 fn synthetic(plan: Plan, right: f32) -> (probe::Report, Option<probe::Audio>) {
+    synthetic_with(plan, |output| {
+        if let Some(channel) = output.get_mut(1) {
+            for sample in channel {
+                *sample *= right;
+            }
+        }
+    })
+}
+
+fn synthetic_with(
+    plan: Plan,
+    process: impl FnOnce(&mut [Vec<f32>]),
+) -> (probe::Report, Option<probe::Audio>) {
     let input = plan.stimulus(0).unwrap();
-    let mut output = vec![input.clone()];
-    if plan.settings.layout.channels().len() == 2 {
-        output.push(input.iter().map(|v| v * right).collect());
-    }
+    let mut output = vec![input.clone(); plan.settings.layout.channels().len()];
+    process(&mut output);
     let analysis = probe::analyze(&plan, &input, &output, 0, 0).unwrap();
     let report = probe::Report {
         tool_version: env!("CARGO_PKG_VERSION"),

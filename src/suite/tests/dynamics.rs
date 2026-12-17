@@ -6,7 +6,15 @@ const TIMING: &str = include_str!("../../../examples/timing.yaml");
 #[test]
 fn signal_rules_require_analyzer_and_unique_explicit_edges_before_the_first_render() {
     let schema = jsonschema::validator_for(&serde_json::from_str(SUITE_SCHEMA).unwrap()).unwrap();
-    for source in [STEP, TIMING] {
+    // Bursts can supply level checks but not timing across a silent gap.
+    let burst = SECOND
+        .split_once("    expect_transitions:")
+        .unwrap()
+        .0
+        .replace("burst: false", "burst: true")
+        .replace("[envelope]", "[envelope, peak]")
+        + "    expect: {peak: {max: 1}}\n";
+    for source in [STEP, TIMING, &burst] {
         schema
             .validate(&yaml_serde::from_str(source).unwrap())
             .unwrap();
@@ -16,6 +24,8 @@ fn signal_rules_require_analyzer_and_unique_explicit_edges_before_the_first_rend
         STEP.replace("[step]", "[peak]"),
         STEP.replace("[step]", "[envelope]"),
         STEP.replace("band: 0.0001", "band: 0"),
+        STEP.replace("from: 0.25", "from: 1.00000001"),
+        STEP.replace("to: -0.25", "to: -1.00000001"),
         GAIN.replace("gain_db:", "settling_frames:"),
         TIMING.replace("[envelope]", "[peak]"),
         TIMING.replace("burst: false", "burst: true"),
@@ -72,26 +82,20 @@ tests:
 
 #[test]
 fn exactly_one_channel_and_repetition_supply_the_timing_not_a_neighbor() {
-    for (ramp_ms, exit) in [(50, 0), (100, 1), (300, 2)] {
+    // The truncated 450 ms ramp moves just 0.089 dB over the last five
+    // windows. Treating that as settled would pass the 40 ± 1 ms check.
+    for (ramp_ms, segment_ms, exit) in [(50, 150, 0), (100, 150, 1), (300, 150, 2), (450, 53, 2)] {
         let mut calls = 0;
-        let report = parse(SECOND).simulate(|plan| {
+        let yaml = SECOND.replace("750", &(5 * segment_ms).to_string());
+        let report = parse(&yaml).simulate(|plan| {
             calls += 1;
-            let (mut data, audio) = synthetic(plan, 1.0);
-            let mut audio = audio.unwrap();
-            // Only the second rising edge on the right changes gain. The
-            // 300 ms ramp never reaches a plateau during the 150 ms high.
-            for (i, sample) in audio.output[1][450 * 48..600 * 48].iter_mut().enumerate() {
-                let progress = (i as f64 / f64::from(ramp_ms * 48)).min(1.0);
-                *sample *= 10.0_f32.powf(-0.5 * progress as f32);
-            }
-            data.analysis = Some(probe::analyze(
-                &data.plan,
-                &audio.input,
-                &audio.output,
-                0,
-                0,
-            )?);
-            Ok((data, Some(audio)))
+            Ok(synthetic_with(plan, |output| {
+                let frames = 48 * segment_ms;
+                for (i, sample) in output[1][3 * frames..4 * frames].iter_mut().enumerate() {
+                    let progress = (i as f64 / f64::from(ramp_ms * 48)).min(1.0);
+                    *sample *= 10.0_f32.powf(-0.5 * progress as f32);
+                }
+            }))
         });
         assert_eq!(calls, 1);
         let mut doc = document(report, exit);
@@ -104,6 +108,8 @@ fn exactly_one_channel_and_repetition_supply_the_timing_not_a_neighbor() {
         if exit == 2 {
             assert_eq!(check["status"], "unavailable");
             assert!(check["actual"].is_null());
+            let right = &doc["results"][0]["observation"]["envelope"]["outputs"][1];
+            assert_eq!(right["transitions"][2]["unavailable"], "unstable_plateau");
         } else {
             let expected = f64::from(ramp_ms) * 0.8;
             assert!((check["actual"].as_f64().unwrap() - expected).abs() <= 1.0);
@@ -125,22 +131,14 @@ fn release_overshoot_exactly_at_the_limit_passes() {
             "overshoot_db: {channel: right, max: 0}",
         );
     let report = parse(&yaml).simulate(|plan| {
-        let (mut data, audio) = synthetic(plan, 1.0);
-        let mut audio = audio.unwrap();
-        // Release from half gain over 100 ms. Every output magnitude is
-        // at most the input magnitude and the final gain is exactly 0 dB.
-        for (i, sample) in audio.output[1][450 * 48..700 * 48].iter_mut().enumerate() {
-            let elapsed = i.saturating_sub(150 * 48);
-            *sample *= 0.5 + 0.5 * elapsed as f32 / 4800.;
-        }
-        data.analysis = Some(probe::analyze(
-            &data.plan,
-            &audio.input,
-            &audio.output,
-            0,
-            0,
-        )?);
-        Ok((data, Some(audio)))
+        Ok(synthetic_with(plan, |output| {
+            // Release from half gain over 100 ms. Every output magnitude is
+            // at most the input magnitude and the final gain is exactly 0 dB.
+            for (i, sample) in output[1][450 * 48..700 * 48].iter_mut().enumerate() {
+                let elapsed = i.saturating_sub(150 * 48);
+                *sample *= 0.5 + 0.5 * elapsed as f32 / 4800.;
+            }
+        }))
     });
     let doc = document(report, 0);
     let check = &doc["results"][0]["assertions"][0];

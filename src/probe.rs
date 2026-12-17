@@ -447,6 +447,8 @@ pub fn analyze(
     };
     let stimulus = input.get(plan.measurement.clone()).ok_or_else(missing)?;
     let input = measure(stimulus).ok_or_else(missing)?;
+    let weak_reference = matches!(plan.probe, Probe::Envelope(_))
+        && input.rms_dbfs < crate::envelope::FLOOR_DBFS_RMS;
     let window = plan.output_window(latency);
     let mut channels = Vec::new();
     let mut first_non_finite: Option<SampleFault> = None;
@@ -474,6 +476,7 @@ pub fn analyze(
         };
         let gain_db = output
             .as_ref()
+            .filter(|_| !weak_reference)
             .and_then(|levels| levels.rms_gain_db_from(&input))
             .filter(|v| v.is_finite());
         channels.push(Channel {
@@ -490,34 +493,17 @@ pub fn analyze(
             .zip(output)
             .map(|(row, samples)| (row.channel, row.output.map(|_| &samples[window.clone()])))
     };
-    let impulse = match plan.probe {
-        Probe::Impulse(pulse) => Some(pulse.analyze(
-            plan.measurement.clone(),
-            plan.settings.sample_rate_hz,
-            latency,
-            aligned(),
-        )),
-        _ => None,
-    };
-    let step = match plan.probe {
-        Probe::Step(step) => Some(step.analyze(
-            plan.measurement.clone(),
-            plan.settings.sample_rate_hz,
-            latency,
-            aligned(),
-        )),
-        _ => None,
-    };
-    let envelope = match plan.probe {
-        Probe::Envelope(envelope) => Some(envelope.analyze(
-            plan.measurement.clone(),
-            plan.settings.sample_rate_hz,
-            latency,
-            stimulus,
-            aligned(),
-        )),
-        _ => None,
-    };
+    let frames = plan.measurement.clone();
+    let rate = plan.settings.sample_rate_hz;
+    let (mut impulse, mut step, mut envelope) = (None, None, None);
+    match plan.probe {
+        Probe::Impulse(p) => impulse = Some(p.analyze(frames, rate, latency, aligned())),
+        Probe::Step(p) => step = Some(p.analyze(frames, rate, latency, aligned())),
+        Probe::Envelope(p) => {
+            envelope = Some(p.analyze(frames, rate, latency, stimulus, aligned()))
+        }
+        _ => {}
+    }
     let spectrum = plan.fft.as_ref().map(|grid| {
         let source = match plan.probe {
             Probe::Noise(n) => Some([n.from_hz, n.to_hz]),

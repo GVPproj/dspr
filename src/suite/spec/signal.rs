@@ -6,8 +6,8 @@ use super::{
     Case, Diagnostic, Mapping, Metric, Plan, Point, Probe, Rule, Selector, Settings, Value,
     invalid, metrics,
 };
+use crate::envelope::Edge;
 use crate::probe::Analyzer;
-use crate::suite::Transition;
 use serde::Deserialize;
 use std::collections::HashSet;
 
@@ -48,7 +48,7 @@ struct BinRule {
 #[serde(deny_unknown_fields)]
 struct TimingRule {
     repetition: usize,
-    transition: Transition,
+    transition: Edge,
     duration_ms: Option<Rule>,
     overshoot_db: Option<Rule>,
 }
