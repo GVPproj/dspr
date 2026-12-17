@@ -49,14 +49,15 @@ pub enum Command {
     },
     /// Compare two trusted builds on the same input, candidate minus reference.
     ///
-    /// Render once per build in fresh helpers. Shared control edits apply to
-    /// both. Check editable controls at block boundaries and match final
-    /// positions and displays. Remove only declared latency; do not align,
+    /// Render once per build in fresh helpers. By default both sides must
+    /// match editable IDs, titles, positions and displays, including shared
+    /// edits. Alternatively, use --map for every editable control. Check
+    /// readbacks at block boundaries. Remove only declared latency; do not align,
     /// normalize or set a pass threshold. A completed comparison exits 0
     /// even for a nonzero residual.
     #[command(
         mut_subcommands = Overrides::augment_args,
-        after_help = "Example: dspr compare ./old/Filter.vst3 ./new/Filter.vst3 tone --json"
+        after_help = "Examples:\n  dspr compare ./old/Filter.vst3 ./new/Filter.vst3 tone --json\n  dspr compare A.vst3 B.vst3 tone --map 'Gain=25 units' 'Level=25 units' --map - 'normalized:Output Trim=1'"
     )]
     Compare(crate::compare::Comparison),
     /// Run a v1 YAML suite against a trusted effect, in a fresh instance per point.

@@ -207,6 +207,7 @@ fn long_control_labels_direct_readers_to_the_complete_settings() {
                 display: Some("<&>".repeat(30)),
                 setting: Some(crate::controls::Setting {
                     original: requests[0].clone(),
+                    units: None,
                     resolved_normalized: 1.0,
                     quantized: false,
                 }),

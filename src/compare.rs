@@ -1,6 +1,7 @@
 //! Sample subtraction in input time. The caller removes declared latency once,
 //! before comparison. No gain matching, delay estimation or shifting is performed.
 
+mod mapping;
 mod run;
 pub use run::{Comparison, Report};
 

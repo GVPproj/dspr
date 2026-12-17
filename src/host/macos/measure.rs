@@ -243,6 +243,10 @@ impl Edit {
         if self.first_mismatch.is_some() {
             return;
         }
+        // Mapped normalized edits also rely on stable display readback.
+        if frames == 0 && self.setting.original.map_row.is_some() {
+            self.parameter.display = label.map(str::to_owned);
+        }
         if let Err(mut error) = self.setting.verify(&self.parameter, value, label) {
             self.first_mismatch = Some(ReadbackMismatch {
                 processed_frames: frames,
@@ -277,10 +281,11 @@ impl Edits {
                 Err(error) if error.exit == 2 => None,
                 Err(error) => return Err(error),
             };
-            // Normalized requests only need formatting on mismatch, for evidence.
+            // Unmapped normalized requests only need formatting on mismatch.
             let label = match value {
                 Some(v)
                     if edit.setting.original.mode == Mode::Display
+                        || edit.setting.original.map_row.is_some()
                         || !edit.setting.matches_position(&edit.parameter, v) =>
                 {
                     inspection::display(chain, id, v)?.0
@@ -303,7 +308,7 @@ fn configure(chain: &mut Chain, controls: &[Request], edits: &mut Edits) -> Resu
         if edits.by_id.contains_key(&id) {
             return Err(Diagnostic::invalid(
                 "invalid_parameter",
-                format!("{}: multiple edits for #{id}", request.request),
+                format!("{}: multiple edits for #{id}", request.description()),
             ));
         }
         let (info, _) = parameters.iter().find(|(p, _)| p.id == id).unwrap();
@@ -329,7 +334,8 @@ fn configure(chain: &mut Chain, controls: &[Request], edits: &mut Edits) -> Resu
             let mut error = Diagnostic::from(e);
             error.message = format!(
                 "{}: #{id} resolved {resolved}: {}",
-                request.request, error.message
+                request.description(),
+                error.message
             );
             error
         })?;

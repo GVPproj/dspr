@@ -89,7 +89,7 @@ for variant in delay crash-in-process crash-on-destroy hang-in-process hang-on-s
     bundle "$variant" .
 done
 for DSPR_DELAY in zero right-half delay37 hidden37 noise infinity drift nonfinite multi instrument mixed \
-    lowpass compressor timing slow cubic cubic-strong cubic-noise; do
+    gain level level-drift lowpass compressor timing slow cubic cubic-strong cubic-noise; do
     build delay
     bundle delay "$DSPR_DELAY"
 done

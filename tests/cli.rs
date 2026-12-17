@@ -69,6 +69,9 @@ fn compare_requires_two_explicit_builds_and_a_valid_input() {
         "wav",
         "--reference-class-id",
         "--candidate-class-id",
+        "--map <REFERENCE> <CANDIDATE>",
+        "side-only pin",
+        "normalized:",
         "--artifacts",
     ] {
         assert!(help.contains(word), "{help}");
@@ -78,6 +81,28 @@ fn compare_requires_two_explicit_builds_and_a_valid_input() {
         (&["silence"][..], "usage"),
         (&["tone", "--frequency-hz", "24000"], "invalid_frequency"),
         (&["tone", "--set-normalized", "Gain=2"], "invalid_parameter"),
+        (&["tone", "--map", "Gain=1"], "usage"),
+        (&["tone", "--map", "-", "-"], "invalid_map"),
+        (&["tone", "--map", "Gain", "Level=1"], "invalid_parameter"),
+        (
+            &["tone", "--map", "-", "normalized:Trim=NaN"],
+            "invalid_parameter",
+        ),
+        (
+            &["--set", "Gain=1", "tone", "--map", "Gain=1", "Level=1"],
+            "invalid_map",
+        ),
+        (
+            &[
+                "--map",
+                "Gain=1",
+                "Level=1",
+                "tone",
+                "--set-normalized",
+                "Gain=0",
+            ],
+            "invalid_map",
+        ),
     ] {
         let mut command = vec!["compare", "a.vst3", "b.vst3", "--json"];
         command.extend(args);

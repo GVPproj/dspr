@@ -86,13 +86,69 @@ helpers still receive all four frames, but `[0, 3)` excludes the right pulse.
 Both residuals are silent and right gain is unavailable. The sample hashes
 stay the same; the measurement window changes.
 
+## Pair controls on different plugins
+
+Try the `gain` and `level` example plugins. Without a map, dspr rejects
+this pair (exit 2): control #0 is Gain on the reference but Output Trim on
+the candidate. The candidate’s Level control is #1.
+
+```sh
+ref=target/fixtures/gain/plughost-test-delay.vst3
+cand=target/fixtures/level/plughost-test-delay.vst3
+dspr compare "$ref" "$cand" tone \
+  --map 'Gain=25 units' 'Level=25 units' \
+  --map - 'normalized:Output Trim=1'
+```
+
+Expect an **exact null** on both channels. Each plugin converts the text
+on its own instance. Gain reads back at **0.5**, Level at **0.25**. Both
+display **25 units** and multiply the input by 0.5. The `-` means no
+corresponding control on that side: the second row explicitly pins the
+candidate’s trim at unity. Its 37 frames of latency are removed once.
+
+To predict a difference, halve the trim. Use the [four-frame WAV](#try-a-custom-signal)
+above in the same shell:
+
+```sh
+dspr compare "$ref" "$cand" wav "$out/pulses.wav" --block-frames 3 \
+  --map 'normalized:id:0=0.5' 'normalized:id:1=0.25' \
+  --map - 'normalized:Output Trim=0.5' --json > "$out/mapped.json"
+jq -e '
+  .version == 1 and .error == null and
+  .control_map[0].reference.id == 0 and .control_map[0].candidate.id == 1 and
+  .control_map[1].reference == null and .control_map[1].candidate.id == 0 and
+  .reference.sample_sha256 == .candidate.sample_sha256 and
+  [.channels[].residual.rms] == [0.0625, 0.03125]
+' "$out/mapped.json"
+```
+
+Expect `true`. The reference now outputs 0.5 times the input and the
+candidate 0.25 times. Subtracting leaves **−0.25 times the input**.
+The left pulse becomes −0.125, the right +0.0625. Over four frames each
+RMS is half the pulse magnitude.
+
+- Repeat `--map REFERENCE CANDIDATE` in edit order (programs first).
+  Use exact titles, `title:NAME` or `id:ID`. Cover **every editable control
+  exactly once**, even if its default looks right. Pin a side-only control
+  with `-` on the other side. Don’t combine a map with shared edits.
+- Use `CONTROL=TEXT` for a verified display request, or prefix either
+  request with `normalized:` for a known position in [0, 1]. Even then,
+  paired controls need equivalent display readings. Bare numbers use the
+  plugin’s declared units. `1 kHz` and `1000 Hz` match; missing displays
+  cannot establish equivalence. A normalized pin needs no display.
+- Try `normalized:id:1=0.5` instead. Level now reads **50 units**, not
+  25. Expect exit 2 and an error naming row 1, not a residual. Matching
+  displays alone cannot prove two controls serve the same purpose.
+  [Inspect](measure.md#change-one-control) both effects before pairing them.
+
 ## Compare your own builds
 
 [Inspect](measure.md#change-one-control) both trusted bundles first. For
 multiple effects select each class with `--reference-class-id` and
 `--candidate-class-id`. Use the same tone flags or WAV arguments and
-measurement settings as `dspr measure`. Each `--set` or `--set-normalized`
-applies to **both** sides. The requested controls and all editable parameter
+measurement settings as `dspr measure`. In strict mode (no `--map`), each
+`--set` or `--set-normalized` applies to **both** sides. The requested
+controls and all editable parameter
 IDs, titles, effective normalized values and display readings must match,
 even for untouched knobs. Equivalent numbers such as `1 kHz` and `1000 Hz`
 match. Missing displays must be missing on both sides. In JSON, use each

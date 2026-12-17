@@ -94,6 +94,37 @@ fn stereo_null_requires_complete_observations_and_ordered_results() {
 }
 
 #[test]
+fn mapped_reports_distinguish_pins_from_unresolved_edits() {
+    let mut report = tone();
+    let gain = json!({"mode":"display", "request":"Gain=25 units", "id":0, "units":"units"});
+    let trim = json!({"mode":"normalized", "request":"Trim=1", "id":1, "units":null});
+    report["control_map"] = json!([
+        {"reference":gain, "candidate":gain},
+        {"reference":null, "candidate":trim}
+    ]);
+    COMPARE.validate(&report).unwrap();
+    for (path, value) in [
+        ("/control_map", json!([])),
+        ("/control_map/0/reference/id", json!(-1)),
+        ("/control_map/0/reference/mode", json!("auto")),
+        ("/control_map/0/reference/units", json!(1)),
+        ("/control_map/1/candidate", Value::Null),
+        ("/control_map/1/candidate/request", json!("")),
+    ] {
+        let mut bad = report.clone();
+        *bad.pointer_mut(path).unwrap() = value;
+        assert!(!COMPARE.is_valid(&bad), "accepted invalid {path}");
+    }
+    report["control_map"][1]["candidate"]["id"] = Value::Null;
+    assert!(!COMPARE.is_valid(&report));
+    remove(&mut report, "channels");
+    report["error"] = json!({"kind":"invalid_parameter","message":"map row 2: unknown Trim"});
+    COMPARE.validate(&report).unwrap();
+    remove(&mut report["control_map"][1], "reference");
+    assert!(!COMPARE.is_valid(&report));
+}
+
+#[test]
 fn mono_wav_can_end_after_the_window_and_mute_has_no_db_deltas() {
     let mut report = tone();
     for name in ["reference", "candidate"] {

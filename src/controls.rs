@@ -21,6 +21,9 @@ pub struct Request {
     pub request: String,
     #[serde(skip)]
     selector: Selector,
+    /// One-based row of an explicit comparison, including side-only pins.
+    #[serde(skip)]
+    pub(crate) map_row: Option<usize>,
     #[serde(skip)]
     value: Value,
 }
@@ -50,6 +53,9 @@ pub struct Setting {
     pub original: Request,
     pub resolved_normalized: f64,
     pub quantized: bool,
+    /// A bare numeric readback may need the host unit for cross-plugin comparisons.
+    #[serde(skip)]
+    pub(crate) units: Option<String>,
 }
 
 impl Overrides {
@@ -62,7 +68,7 @@ impl Overrides {
 }
 
 impl Request {
-    fn parse(mode: Mode, request: String) -> Result<Self, Diagnostic> {
+    pub(crate) fn parse(mode: Mode, request: String) -> Result<Self, Diagnostic> {
         let error =
             |reason: &str| Diagnostic::invalid("invalid_parameter", format!("{request}: {reason}"));
         let (key, text) = request
@@ -103,12 +109,23 @@ impl Request {
             mode,
             request,
             selector,
+            map_row: None,
             value,
         })
     }
 
+    pub(crate) fn description(&self) -> String {
+        match self.map_row {
+            Some(row) => format!("map row {row} ({})", self.request),
+            None => self.request.clone(),
+        }
+    }
+
     fn error(&self, reason: &str) -> Diagnostic {
-        Diagnostic::invalid("invalid_parameter", format!("{}: {reason}", self.request))
+        Diagnostic::invalid(
+            "invalid_parameter",
+            format!("{}: {reason}", self.description()),
+        )
     }
 
     pub fn select<'a>(
@@ -161,8 +178,13 @@ impl Request {
                     .filter(|c| c.label.as_deref().is_some_and(matches));
                 let choice = choices.next();
                 let rejected = |reason: &str| {
+                    let prefix = if self.map_row.is_some() {
+                        "normalized:"
+                    } else {
+                        "--set-normalized "
+                    };
                     self.error(&format!(
-                        "#{} {}: {reason}; use --set-normalized id:{}=VALUE",
+                        "#{} {}: {reason}; use {prefix}id:{}=VALUE",
                         p.id, p.title, p.id
                     ))
                 };
@@ -194,6 +216,7 @@ impl Request {
         };
         Ok(Setting {
             original: self.clone(),
+            units: p.units.clone(),
             resolved_normalized,
             quantized,
         })
@@ -219,7 +242,9 @@ impl Setting {
         let expected = self.resolved_normalized;
         let correct = value.is_some_and(|v| self.matches_position(p, v));
         let display_matches = match &self.original.value {
-            Value::Normalized(_) => true,
+            Value::Normalized(_) => {
+                self.original.map_row.is_none() || same_display(p.display.as_deref(), display)
+            }
             Value::Display(request) => {
                 display.is_some_and(|label| request.equivalent(label, p.units.as_deref()))
             }
@@ -231,7 +256,7 @@ impl Setting {
             "readback_mismatch",
             format!(
                 "{}: #{} {} resolved {expected}, effective {} ({})",
-                self.original.request,
+                self.original.description(),
                 p.id,
                 p.title,
                 value.map_or_else(|| "unknown".into(), |v| v.to_string()),
@@ -256,6 +281,24 @@ pub(crate) fn same_display(a: Option<&str>, b: Option<&str>) -> bool {
         (Some(a), Some(b)) => DisplayText::new(a.trim()).equivalent(b, None),
         _ => a == b,
     }
+}
+
+/// Independently qualified displays are the evidence of equivalence in a map.
+/// Never infer a match from two absent displays or equal knob positions.
+pub(crate) fn mapped_displays(
+    a: Option<&str>,
+    units_a: Option<&str>,
+    b: Option<&str>,
+    units_b: Option<&str>,
+) -> bool {
+    let Some((a, b)) = a.zip(b) else { return false };
+    let mut expected = DisplayText::new(a.trim());
+    if let Some((_, unit)) = &mut expected.quantity
+        && unit.is_empty()
+    {
+        *unit = units_a.unwrap_or("").trim().to_owned();
+    }
+    !expected.text.is_empty() && expected.equivalent(b, units_b)
 }
 
 impl DisplayText {

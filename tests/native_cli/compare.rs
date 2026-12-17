@@ -7,6 +7,10 @@ static COMPARE: LazyLock<Validator> = LazyLock::new(|| contract::validator(SCHEM
 const CRASH: &str = "target/fixtures/plughost-test-crash-in-process.vst3";
 
 fn pair(candidate: &str) -> Command {
+    builds("zero", candidate)
+}
+
+fn builds(reference: &str, candidate: &str) -> Command {
     let mut cmd = Command::new(DSPR);
     let fixture = |name: &str| {
         Path::new(env!("CARGO_MANIFEST_DIR")).join(if name.ends_with(".vst3") {
@@ -16,7 +20,7 @@ fn pair(candidate: &str) -> Command {
         })
     };
     cmd.arg("compare")
-        .arg(fixture("zero"))
+        .arg(fixture(reference))
         .arg(fixture(candidate));
     cmd
 }
@@ -98,6 +102,208 @@ fn one_tone_distinguishes_gain_and_undeclared_delay_from_declared_latency() {
     ] {
         assert!(human.contains(text), "{human}");
     }
+}
+
+const PAIR: [&str; 3] = ["--map", "Gain=25 units", "Level=25 units"];
+const UNITY: [&str; 3] = ["--map", "-", "normalized:Output Trim=1"];
+const HALF: [&str; 3] = ["--map", "-", "normalized:Output Trim=0.5"];
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn mapped_gain_and_level_cancel_at_different_positions_on_tone_and_wav() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pulses.wav");
+    pcm(&path, 2, &PULSES);
+    for wav in [false, true] {
+        let input = |cmd: &mut Command| {
+            if wav {
+                cmd.arg("wav").arg(&path).args(["--block-frames", "3"]);
+            } else {
+                cmd.args([
+                    "tone",
+                    "--level-dbfs-peak",
+                    "-6.020599913279624",
+                    "--settle-ms",
+                    "1",
+                    "--measure-ms",
+                    "10",
+                ]);
+            }
+        };
+        let mut strict = builds("gain", "level");
+        input(&mut strict);
+        let failed = read(&mut strict, 2);
+        assert_eq!(failed["error"]["kind"], "readback_mismatch");
+        assert!(failed.get("control_map").is_none());
+
+        for trim in [UNITY, HALF] {
+            let mut cmd = builds("gain", "level");
+            cmd.args(PAIR);
+            input(&mut cmd);
+            let doc = read(cmd.args(trim), 0);
+            let a = &doc["reference"];
+            let b = &doc["candidate"];
+            assert_ne!(a["plugin"]["class_id"], b["plugin"]["class_id"]);
+            assert_eq!(a["latency_frames"], 0);
+            assert_eq!(b["latency_frames"], 37);
+            assert_eq!(a["sample_sha256"], b["sample_sha256"]);
+            assert_eq!(a["measurement"], b["measurement"]);
+            if wav {
+                assert_eq!(a["sample_sha256"], HASH);
+                assert_eq!(a["measurement"], json!({"start":0,"end":4}));
+            } else {
+                assert_eq!(a["measurement"], json!({"start":48,"end":528}));
+            }
+            let map = &doc["control_map"];
+            for (side, id, position, request) in [
+                ("reference", 0, 0.5, PAIR[1]),
+                ("candidate", 1, 0.25, PAIR[2]),
+            ] {
+                assert_eq!(
+                    map[0][side],
+                    json!({"mode":"display","request":request,"id":id,"units":"units"})
+                );
+                let p = &doc[side]["parameters"][id];
+                assert_eq!(p["id"], id);
+                assert_eq!(p["setting"]["request"], request);
+                assert_eq!(p["setting"]["resolved_normalized"], position);
+                assert_eq!(p["effective_normalized"], position);
+                assert_eq!(p["display"], "25.000 units");
+            }
+            assert!(map[1]["reference"].is_null());
+            assert_eq!(map[1]["candidate"]["id"], 0);
+            assert_eq!(map[1]["candidate"]["mode"], "normalized");
+            let gain = if trim == UNITY { 1.0 } else { 0.5 };
+            assert_eq!(b["parameters"][0]["effective_normalized"], gain);
+            for (i, row) in doc["channels"].as_array().unwrap().iter().enumerate() {
+                let r = &row["residual"];
+                if trim == UNITY {
+                    assert_eq!(r["silent"], true);
+                    assert_eq!(r["peak"], 0.);
+                } else {
+                    // Reference = 0.5 x, candidate = 0.25 x. Right WAV pulse is negative.
+                    let peak = if wav && i == 1 { 0.0625 } else { 0.125 };
+                    assert_eq!(r["peak"], peak);
+                    if wav {
+                        assert_eq!(r["rms"], peak / 2.);
+                        assert_eq!(r["dc_offset"], if i == 1 { peak / 4. } else { -peak / 4. });
+                    } else {
+                        close(&r["rms"], peak / SQRT_2, 1e-7);
+                    }
+                    close(&row["deltas"][5]["value"], -6.0206, 0.01);
+                }
+            }
+        }
+    }
+    let human = run(
+        builds("level", "gain").args([
+            "tone",
+            "--map",
+            "normalized:id:1=0.25",
+            "normalized:Gain=0.5",
+            "--map",
+            "normalized:Output Trim=1",
+            "-",
+        ]),
+        0,
+    );
+    for text in [
+        "map row 1:",
+        "pin reference #0",
+        "effective 0.25",
+        "25.000 units",
+        "residual peak 0.000000e0",
+    ] {
+        assert!(human.contains(text), "{human}");
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn invalid_maps_keep_both_observations_and_never_subtract() {
+    for (args, reason) in [
+        (&PAIR[..], "unaccounted editable control #0 Output Trim"),
+        (
+            &["--map", "Gain=25 units", "Missing=25 units"],
+            "unknown control",
+        ),
+        (
+            &[
+                "--map",
+                "Gain=25 units",
+                "Level=25 units",
+                "--map",
+                "-",
+                "normalized:id:1=1",
+            ],
+            "multiple edits for #1",
+        ),
+        (
+            &[
+                "--map",
+                "normalized:Gain=0.5",
+                "normalized:Level=0.5",
+                "--map",
+                "-",
+                "normalized:Output Trim=1",
+            ],
+            "incompatible displays",
+        ),
+        (
+            &[
+                "--map",
+                "Gain=25 units",
+                "normalized:Output Trim=1",
+                "--map",
+                "-",
+                "Level=25 units",
+            ],
+            "incompatible displays",
+        ),
+    ] {
+        let doc = read(builds("gain", "level").arg("tone").args(args), 2);
+        let error = doc["error"]["message"].as_str().unwrap();
+        assert!(error.contains(reason), "{error}");
+        assert!(
+            error.contains("map row") || error.contains("unaccounted"),
+            "{error}"
+        );
+        assert!(doc["control_map"].is_array());
+        assert_eq!(
+            doc["reference"]["sample_sha256"],
+            doc["candidate"]["sample_sha256"]
+        );
+        assert_eq!(
+            doc["reference"]["parameters"][0]["effective_normalized"],
+            0.5
+        );
+        assert_eq!(doc["candidate"]["parameters"][1]["title"], "Level");
+        if reason == "incompatible displays" {
+            assert!(doc["candidate"]["channels"].is_array());
+            assert!(doc["reference"]["channels"].is_array());
+        }
+    }
+
+    let doc = read(
+        builds("gain", "level-drift")
+            .arg("tone")
+            .args(PAIR)
+            .args(UNITY),
+        2,
+    );
+    assert_eq!(doc["error"]["kind"], "readback_mismatch");
+    assert!(
+        doc["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("candidate: map row 1")
+    );
+    let level = &doc["candidate"]["parameters"][1];
+    assert_eq!(level["effective_normalized"], 0.25);
+    assert_eq!(level["first_mismatch"]["effective_normalized"], 0.0625);
+    assert_eq!(level["first_mismatch"]["processed_frames"], 512);
+    assert!(doc["reference"]["channels"].is_array());
+    assert!(doc["candidate"]["channels"].is_array());
 }
 
 #[test]
