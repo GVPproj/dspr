@@ -1,15 +1,13 @@
-//! Resolve the analyzers and exact selectors of one shared render before
-//! loading the plugin. Bins are global FFT indices; transitions identify a
-//! single edge in one repetition, never an average over cycles.
+//! Select global FFT bins and individual transitions on one shared render.
 
 use super::{
-    Case, Diagnostic, Mapping, Metric, Plan, Point, Probe, Rule, Selector, Settings, Value,
-    invalid, metrics,
+    Case, Diagnostic, Mapping, Metric, Plan, Point, Probe, Rule, Settings, Value, invalid, metrics,
 };
 use crate::envelope::Edge;
 use crate::probe::Analyzer;
+use crate::suite::metric::{BinMetric, TimingMetric};
 use serde::Deserialize;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -37,20 +35,18 @@ enum Signal {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct BinRule {
     frequency_hz: f64,
-    response_gain_db: Option<Rule>,
-    coherence: Option<Rule>,
+    #[serde(flatten)]
+    checks: BTreeMap<BinMetric, Rule>,
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct TimingRule {
     repetition: usize,
     transition: Edge,
-    duration_ms: Option<Rule>,
-    overshoot_db: Option<Rule>,
+    #[serde(flatten)]
+    checks: BTreeMap<TimingMetric, Rule>,
 }
 
 pub(super) fn prepare(id: String, settings: Settings, fields: Mapping) -> Result<Case, Diagnostic> {
@@ -80,19 +76,16 @@ pub(super) fn prepare(id: String, settings: Settings, fields: Mapping) -> Result
     };
     let mut plan = Plan::new(settings, probe)?;
     plan.analyze = request.analyze;
-    if plan.analyze.contains(&Analyzer::Impulse) && !matches!(probe, Probe::Impulse(_)) {
-        return Err(invalid("analyze: impulse requires an impulse signal"));
-    }
-    if plan.analyze.contains(&Analyzer::Step) && !matches!(probe, Probe::Step(_)) {
-        return Err(invalid("analyze: step requires a step signal"));
-    }
-    if plan.analyze.contains(&Analyzer::Envelope) && !matches!(probe, Probe::Envelope(_)) {
-        return Err(invalid("analyze: envelope requires an envelope signal"));
+    for analyzer in &plan.analyze {
+        if let Some(required) = analyzer.required_signal()
+            && !required.matches(probe)
+        {
+            return Err(invalid(
+                format!("analyze: {analyzer:?} requires signal type {required:?}").to_lowercase(),
+            ));
+        }
     }
     if plan.analyze.contains(&Analyzer::Response) {
-        if !matches!(probe, Probe::Noise(_)) {
-            return Err(invalid("analyze: response requires a noise signal"));
-        }
         let options = request
             .fft
             .ok_or_else(|| invalid("fft required for response"))?;
@@ -106,22 +99,11 @@ pub(super) fn prepare(id: String, settings: Settings, fields: Mapping) -> Result
         Some(expect) => metrics(&plan, expect)?,
         None => Vec::new(),
     };
-    let mut expand_selected = |selector, path: &str, rules: [(Metric, Option<Rule>); 2]| {
-        if rules.iter().all(|(_, check)| check.is_none()) {
-            return Err(invalid(format!(
-                "{path}: expected {} or {}",
-                rules[0].0, rules[1].0
-            )));
-        }
-        for (metric, check) in rules {
-            if let Some(check) = check {
-                assertions.extend(
-                    check
-                        .expand(metric, settings.layout, Some(selector))
-                        .map_err(|e| invalid(format!("{path}.{}", e.message)))?,
-                );
-            }
-        }
+    let mut expand = |path: &str, metric: Metric, rule: Rule| -> Result<(), Diagnostic> {
+        assertions.extend(
+            rule.expand(metric, settings.layout)
+                .map_err(|e| invalid(format!("{path}.{}", e.message)))?,
+        );
         Ok(())
     };
     if let Some(rules) = request.expect_bins {
@@ -129,7 +111,7 @@ pub(super) fn prepare(id: String, settings: Settings, fields: Mapping) -> Result
             return Err(invalid("expect_bins must select at least one bin"));
         }
         let (Some(grid), Probe::Noise(noise)) = (&plan.fft, probe) else {
-            unreachable!("validated response analyzer")
+            return Err(invalid("expect_bins requires noise and an FFT grid"));
         };
         let mut selected = HashSet::new();
         for (index, rule) in rules.into_iter().enumerate() {
@@ -141,17 +123,20 @@ pub(super) fn prepare(id: String, settings: Settings, fields: Mapping) -> Result
             if !selected.insert(bin) {
                 return Err(invalid(format!("{path}.frequency_hz: duplicate bin {bin}")));
             }
-            expand_selected(
-                Selector::Bin {
-                    frequency_hz: hz,
-                    bin,
-                },
-                &path,
-                [
-                    (Metric::ResponseGainDb, rule.response_gain_db),
-                    (Metric::Coherence, rule.coherence),
-                ],
-            )?;
+            if rule.checks.is_empty() {
+                return Err(invalid(format!("{path}: expected a bin metric")));
+            }
+            for (metric, check) in rule.checks {
+                expand(
+                    &path,
+                    Metric::Bin {
+                        metric,
+                        frequency_hz: hz,
+                        bin,
+                    },
+                    check,
+                )?;
+            }
         }
     }
     if let Some(rules) = request.expect_transitions {
@@ -177,17 +162,20 @@ pub(super) fn prepare(id: String, settings: Settings, fields: Mapping) -> Result
                     "{path}: duplicate transition in this repetition"
                 )));
             }
-            expand_selected(
-                Selector::Timing {
-                    repetition: rule.repetition,
-                    transition: rule.transition,
-                },
-                &path,
-                [
-                    (Metric::DurationMs, rule.duration_ms),
-                    (Metric::OvershootDb, rule.overshoot_db),
-                ],
-            )?;
+            if rule.checks.is_empty() {
+                return Err(invalid(format!("{path}: expected a transition metric")));
+            }
+            for (metric, check) in rule.checks {
+                expand(
+                    &path,
+                    Metric::Timing {
+                        metric,
+                        repetition: rule.repetition,
+                        transition: rule.transition,
+                    },
+                    check,
+                )?;
+            }
         }
     }
     if assertions.is_empty() {

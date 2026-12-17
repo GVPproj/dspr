@@ -76,10 +76,8 @@ fn synthetic_with(
 }
 
 #[test]
-fn handbook_starter_suite_is_valid() {
-    let guide = include_str!("../../docs/src/test.md");
-    let (_, block) = guide.split_once("```yaml\n").unwrap();
-    let (yaml, _) = block.split_once("```").unwrap();
+fn starter_suite_is_valid() {
+    let yaml = include_str!("../../examples/starter.yaml");
     let schema = jsonschema::validator_for(&serde_json::from_str(SUITE_SCHEMA).unwrap()).unwrap();
     schema
         .validate(&yaml_serde::from_str(yaml).unwrap())

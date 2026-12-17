@@ -4,7 +4,7 @@
 use super::plot::{self, Point};
 use crate::distortion::Output;
 use crate::probe::Report;
-use crate::suite::{Check, Metric, Status};
+use crate::suite::{Check, DistortionMetric, Status};
 use std::io::{self, Write};
 use std::iter::once;
 
@@ -129,19 +129,18 @@ fn checks(
             out,
             r#"<text x="28" y="{y}" fill="{color}" data-status="{status}" data-metric="{metric}""#
         )?;
-        if let Some(order) = check.order {
+        if let Some(order) = metric.order() {
             write!(out, r#" data-order="{order}""#)?;
         }
         if let Some(value) = check.actual {
             write!(out, r#" data-actual="{value}""#)?;
         }
         plot::expected_attributes(out, check.expected)?;
-        let subject = match (metric, check.order) {
-            (Metric::HarmonicDbfsPeak, Some(n)) => format!("H{n} (dBFS peak)"),
-            (Metric::HarmonicDbc, Some(n)) => format!("H{n} (dBc)"),
-            (Metric::ThdPercent, None) => "THD (%)".into(),
-            (Metric::ThdnPercent, None) => "THD+N (%)".into(),
-            _ => unreachable!("distortion metric"),
+        let subject = match metric {
+            DistortionMetric::HarmonicDbfsPeak { order } => format!("H{order} (dBFS peak)"),
+            DistortionMetric::HarmonicDbc { order } => format!("H{order} (dBc)"),
+            DistortionMetric::ThdPercent => "THD (%)".into(),
+            DistortionMetric::ThdnPercent => "THD+N (%)".into(),
         };
         let actual = check
             .actual

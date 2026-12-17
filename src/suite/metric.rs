@@ -1,0 +1,308 @@
+use crate::curve::Fundamental;
+use crate::envelope::Edge;
+use crate::probe::{Analysis, Analyzer, Channel, Probe};
+use serde::{Deserialize, Serialize};
+use std::fmt::{self, Display};
+
+// The YAML key, report field and reference table share each spelling.
+macro_rules! metrics {
+    ($kind:ident { $($variant:ident => $name:literal),+ $(,)? }) => {
+        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+        pub(super) enum $kind {
+            $(#[serde(rename = $name)] $variant),+
+        }
+        impl $kind {
+            const ALL: &'static [Self] = &[$(Self::$variant),+];
+            fn name(self) -> &'static str {
+                match self { $(Self::$variant => $name),+ }
+            }
+        }
+    };
+}
+
+metrics!(Scalar {
+    GainDb => "gain_db",
+    Rms => "rms",
+    RmsDbfs => "rms_dbfs",
+    Peak => "peak",
+    PeakDbfs => "peak_dbfs",
+    DcOffset => "dc_offset",
+    ResidualDelayFrames => "residual_delay_frames",
+    TailDurationFrames => "tail_duration_frames",
+    Steady => "steady",
+    Change => "change",
+    Overshoot => "overshoot",
+    SettlingFrames => "settling_frames",
+});
+metrics!(BinMetric { ResponseGainDb => "response_gain_db", Coherence => "coherence" });
+metrics!(TimingMetric { DurationMs => "duration_ms", OvershootDb => "overshoot_db" });
+
+impl Scalar {
+    pub(super) fn analyzer(self) -> Option<Analyzer> {
+        Some(match self {
+            Self::GainDb => return None,
+            Self::Rms | Self::RmsDbfs => Analyzer::Rms,
+            Self::Peak | Self::PeakDbfs => Analyzer::Peak,
+            Self::DcOffset => Analyzer::Dc,
+            Self::ResidualDelayFrames | Self::TailDurationFrames => Analyzer::Impulse,
+            Self::Steady | Self::Change | Self::Overshoot | Self::SettlingFrames => Analyzer::Step,
+        })
+    }
+
+    fn read(
+        self,
+        channel: &Channel,
+        analysis: &Analysis,
+        fits: Option<&[Fundamental]>,
+    ) -> Option<f64> {
+        let levels = channel.output?;
+        let impulse = || analysis.impulse.as_ref()?.output(channel.channel);
+        let step = || analysis.step.as_ref()?.output(channel.channel);
+        let value = match self {
+            Self::GainDb => match fits {
+                Some(fits) => {
+                    fits.iter()
+                        .find(|f| f.channel == channel.channel)?
+                        .fundamental_gain_db?
+                }
+                None => channel.gain_db?,
+            },
+            Self::RmsDbfs => levels.rms_dbfs,
+            Self::PeakDbfs => levels.peak_dbfs,
+            Self::Rms => levels.rms,
+            Self::Peak => levels.peak,
+            Self::DcOffset => levels.dc_offset,
+            Self::ResidualDelayFrames => impulse()?.arrival?.delay_frames as f64,
+            Self::TailDurationFrames => impulse()?.completed_duration_frames()? as f64,
+            Self::SettlingFrames => step()?.settling_frames? as f64,
+            Self::Overshoot => step()?.overshoot?,
+            Self::Change => step()?.change?,
+            Self::Steady => step()?.steady?,
+        };
+        value.is_finite().then_some(value)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RequiredSignal {
+    Impulse,
+    Step,
+    Envelope,
+    Noise,
+}
+
+impl RequiredSignal {
+    pub(super) fn matches(self, probe: Probe) -> bool {
+        matches!(
+            (self, probe),
+            (Self::Impulse, Probe::Impulse(_))
+                | (Self::Step, Probe::Step(_))
+                | (Self::Envelope, Probe::Envelope(_))
+                | (Self::Noise, Probe::Noise(_))
+        )
+    }
+}
+
+impl Analyzer {
+    pub fn required_signal(self) -> Option<RequiredSignal> {
+        match self {
+            Self::Rms | Self::Peak | Self::Dc => None,
+            Self::Impulse => Some(RequiredSignal::Impulse),
+            Self::Step => Some(RequiredSignal::Step),
+            Self::Envelope => Some(RequiredSignal::Envelope),
+            Self::Response => Some(RequiredSignal::Noise),
+        }
+    }
+
+    /// YAML assertion section and its accepted metric keys.
+    pub fn assertions(self) -> (&'static str, Vec<&'static str>) {
+        match self {
+            Self::Response => (
+                "expect_bins",
+                BinMetric::ALL.iter().map(|m| m.name()).collect(),
+            ),
+            Self::Envelope => (
+                "expect_transitions",
+                TimingMetric::ALL.iter().map(|m| m.name()).collect(),
+            ),
+            _ => (
+                "expect",
+                Scalar::ALL
+                    .iter()
+                    .filter(|m| m.analyzer() == Some(self))
+                    .map(|m| m.name())
+                    .collect(),
+            ),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Serialize)]
+#[serde(untagged)]
+pub(super) enum Metric {
+    Scalar {
+        metric: Scalar,
+    },
+    Bin {
+        metric: BinMetric,
+        frequency_hz: f64,
+        bin: usize,
+    },
+    Timing {
+        metric: TimingMetric,
+        repetition: usize,
+        transition: Edge,
+    },
+    Distortion(DistortionMetric),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "metric", rename_all = "snake_case")]
+pub(crate) enum DistortionMetric {
+    HarmonicDbfsPeak { order: usize },
+    HarmonicDbc { order: usize },
+    ThdPercent,
+    ThdnPercent,
+}
+
+impl DistortionMetric {
+    pub(crate) fn order(self) -> Option<usize> {
+        match self {
+            Self::HarmonicDbfsPeak { order } | Self::HarmonicDbc { order } => Some(order),
+            Self::ThdPercent | Self::ThdnPercent => None,
+        }
+    }
+
+    fn read(self, channel: &str, analysis: &Analysis) -> Option<f64> {
+        let output = analysis
+            .distortion
+            .as_ref()?
+            .iter()
+            .find(|o| o.channel == channel)?;
+        // Even absolute harmonic limits require a usable carrier.
+        output.fundamental_dbfs_peak?;
+        let line = |order| output.harmonics.iter().find(|h| h.order == order);
+        match self {
+            Self::HarmonicDbfsPeak { order } => line(order)?.dbfs_peak,
+            Self::HarmonicDbc { order } => line(order)?.dbc,
+            Self::ThdPercent => output.thd_percent,
+            Self::ThdnPercent => output.thdn_percent,
+        }
+    }
+}
+
+impl Display for DistortionMetric {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::HarmonicDbfsPeak { .. } => "harmonic_dbfs_peak",
+            Self::HarmonicDbc { .. } => "harmonic_dbc",
+            Self::ThdPercent => "thd_percent",
+            Self::ThdnPercent => "thdn_percent",
+        })
+    }
+}
+
+impl Display for Metric {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Scalar { metric } => metric.name(),
+            Self::Bin { metric, .. } => metric.name(),
+            Self::Timing { metric, .. } => metric.name(),
+            Self::Distortion(metric) => return metric.fmt(f),
+        })
+    }
+}
+
+impl Metric {
+    pub(super) fn print_selector(self) {
+        match self {
+            Self::Distortion(metric) => {
+                if let Some(order) = metric.order() {
+                    print!(" H{order}");
+                }
+            }
+            Self::Bin {
+                frequency_hz, bin, ..
+            } => print!(" at {frequency_hz} Hz (bin {bin})"),
+            Self::Timing {
+                repetition,
+                transition,
+                ..
+            } => print!(" {transition:?} (repetition {repetition})"),
+            Self::Scalar { .. } => {}
+        }
+    }
+
+    pub(super) fn print_value(self, actual: f64, delta: f64) {
+        use DistortionMetric::*;
+        use Scalar::*;
+        let (unit, error_unit) = match self {
+            Self::Distortion(HarmonicDbfsPeak { .. }) => ("dBFS peak", "dB"),
+            Self::Distortion(HarmonicDbc { .. }) => ("dBc", "dB"),
+            Self::Distortion(ThdPercent | ThdnPercent) => ("%", "percentage points"),
+            Self::Timing {
+                metric: TimingMetric::DurationMs,
+                ..
+            } => ("ms", "ms"),
+            Self::Timing {
+                metric: TimingMetric::OvershootDb,
+                ..
+            }
+            | Self::Bin {
+                metric: BinMetric::ResponseGainDb,
+                ..
+            }
+            | Self::Scalar { metric: GainDb } => ("dB", "dB"),
+            Self::Scalar {
+                metric: RmsDbfs | PeakDbfs,
+            } => ("dBFS", "dB"),
+            Self::Scalar {
+                metric: ResidualDelayFrames | TailDurationFrames | SettlingFrames,
+            } => return print!(" {actual} (error {delta:+})"),
+            _ => return print!(" {actual:.6e} (error {delta:+.6e})"),
+        };
+        print!(" {actual:.6} {unit} (error {delta:+.6} {error_unit})");
+    }
+
+    pub(super) fn read(
+        self,
+        channel: &Channel,
+        analysis: &Analysis,
+        fits: Option<&[Fundamental]>,
+    ) -> Option<f64> {
+        match self {
+            Self::Scalar { metric } => metric.read(channel, analysis, fits),
+            Self::Bin { metric, bin, .. } => {
+                let output = analysis
+                    .spectrum
+                    .as_ref()?
+                    .outputs
+                    .iter()
+                    .find(|o| o.channel == channel.channel)?;
+                let bins = output.response.as_ref()?;
+                let index = bins.binary_search_by_key(&bin, |b| b.bin).ok()?;
+                match metric {
+                    BinMetric::ResponseGainDb => bins[index].gain_db,
+                    BinMetric::Coherence => bins[index].coherence,
+                }
+            }
+            Self::Timing {
+                metric,
+                repetition,
+                transition,
+            } => {
+                let timing = analysis.envelope.as_ref()?.transition(
+                    channel.channel,
+                    repetition,
+                    transition,
+                )?;
+                match metric {
+                    TimingMetric::DurationMs => timing.duration_ms,
+                    TimingMetric::OvershootDb => timing.overshoot_db,
+                }
+            }
+            Self::Distortion(metric) => metric.read(channel.channel, analysis),
+        }
+    }
+}

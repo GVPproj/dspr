@@ -1,11 +1,11 @@
-use super::{HTML, MARKDOWN, example};
+use super::{HTML, MARKDOWN};
 use crate::{Result, output};
 use regex::Regex;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-pub(super) fn book(reference: &str) -> Result<()> {
+pub(super) fn book() -> Result<()> {
     let html = Path::new(HTML);
     let markdown = Path::new(MARKDOWN);
     let attr = Regex::new(r#"\b(?:href|src)="([^"]+)""#)?;
@@ -56,30 +56,26 @@ pub(super) fn book(reference: &str) -> Result<()> {
             check_link(&path, &url[1])?;
         }
     }
-    if reference.is_empty()
-        || !fs::read_to_string(markdown.join("commands.md"))?.contains(reference.trim())
-    {
-        return Err("missing generated CLI reference".into());
-    }
-    for (chapter, name) in [
-        ("test", "gain"),
-        ("curves", "response"),
-        ("curves", "transfer"),
-        ("noise", "noise"),
-        ("impulse", "impulse"),
-        ("dynamics", "step"),
-        ("dynamics", "timing"),
-        ("distortion", "distortion"),
+    for (chapter, source) in [
+        ("commands.md", "target/doc-input/commands.md"),
+        ("gain.md", "target/doc-input/reference_tone.txt"),
+        ("test.md", "target/doc-input/analyzers.md"),
+        ("test.md", "examples/starter.yaml"),
+        ("test.md", "examples/gain.yaml"),
+        ("curves.md", "examples/response.yaml"),
+        ("curves.md", "examples/transfer.yaml"),
+        ("noise.md", "examples/noise.yaml"),
+        ("impulse.md", "examples/impulse.yaml"),
+        ("dynamics.md", "examples/step.yaml"),
+        ("dynamics.md", "examples/timing.yaml"),
+        ("distortion.md", "examples/distortion.yaml"),
     ] {
-        let yaml = fs::read_to_string(format!("examples/{name}.yaml"))?;
-        if !fs::read_to_string(markdown.join(format!("{chapter}.md")))?.contains(yaml.trim_end()) {
-            return Err(format!("{chapter}.md: missing {name}.yaml").into());
+        let input = fs::read_to_string(source)?;
+        let input = input.trim_end();
+        if input.is_empty() || !fs::read_to_string(markdown.join(chapter))?.contains(input) {
+            return Err(format!("{chapter}: missing {source}").into());
         }
     }
-    tone(
-        &fs::read_to_string(markdown.join("gain.md"))?,
-        &example("reference_tone")?,
-    )?;
     output(Command::new("cargo").args([
         "test",
         "--locked",
@@ -87,6 +83,8 @@ pub(super) fn book(reference: &str) -> Result<()> {
         "--lib",
         "--test",
         "recipes",
+        "--test",
+        "reference_tone",
     ]))?;
     println!("Checked both handbooks, links, recipe evidence and tone readings (±0.01 dB).");
     Ok(())
@@ -118,34 +116,6 @@ fn check_link(page: &Path, url: &str) -> Result<()> {
     Ok(())
 }
 
-fn tone(guide: &str, actual: &str) -> Result<()> {
-    let readings = guide
-        .split_once("```text\n")
-        .and_then(|(_, tail)| tail.split_once("\n```"))
-        .ok_or("gain.md: missing reference tone readings")?
-        .0;
-    let number = Regex::new(r"-?\d+(?:\.\d+)?")?;
-    if !guide
-        .lines()
-        .any(|s| s == "cargo run --example reference_tone")
-        || !guide.contains("±0.01 dB")
-        || number.find_iter(actual).count() != 8
-        || number.replace_all(readings, "_") != number.replace_all(actual.trim(), "_")
-    {
-        return Err("gain.md: check reference command, tolerance, labels and units".into());
-    }
-    for (expected, measured) in number.find_iter(readings).zip(number.find_iter(actual)) {
-        let expected: f64 = expected.as_str().parse()?;
-        let measured: f64 = measured.as_str().parse()?;
-        if (measured - expected).abs() > 0.01 {
-            return Err(
-                format!("gain.md: expected {expected} ±0.01 dB, measured {measured}").into(),
-            );
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,20 +130,5 @@ mod tests {
         for url in ["index.html#missing", "lost.svg", "/", "../outside"] {
             assert!(check_link(&page, url).is_err(), "{url}");
         }
-    }
-
-    #[test]
-    fn compares_unrounded_measurements_with_units() {
-        let guide = include_str!("../../../docs/src/gain.md");
-        let readings = guide
-            .split("```text\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
-        tone(guide, &readings.replace("-6.00 ", "-6.009 ")).unwrap();
-        assert!(tone(guide, &readings.replace("-6.00 ", "-6.014 ")).is_err());
-        assert!(tone(guide, &readings.replace("RMS", "peak")).is_err());
     }
 }

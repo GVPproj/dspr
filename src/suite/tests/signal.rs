@@ -3,6 +3,55 @@ use super::*;
 const IMPULSE: &str = include_str!("../../../examples/impulse.yaml");
 
 #[test]
+fn analyzer_reference_matches_accepted_suite_keys_and_signals() {
+    use clap::ValueEnum;
+    let schema = jsonschema::validator_for(&serde_json::from_str(SUITE_SCHEMA).unwrap()).unwrap();
+    let mut signals = vec![
+        json!({"type":"silence"}),
+        json!({"type":"tone","frequency_hz":1000,"level_dbfs_peak":-18}),
+    ];
+    for source in [
+        IMPULSE,
+        include_str!("../../../examples/step.yaml"),
+        include_str!("../../../examples/timing.yaml"),
+        include_str!("../../../examples/noise.yaml"),
+    ] {
+        let suite: Value = yaml_serde::from_str(source).unwrap();
+        signals.push(suite["tests"].as_array().unwrap().last().unwrap()["signal"].clone());
+    }
+    for analyzer in probe::Analyzer::value_variants() {
+        let required = json!(analyzer.required_signal());
+        let (section, keys) = analyzer.assertions();
+        assert!(!keys.is_empty());
+        for signal in &signals {
+            let mut case = json!({"id":"example", "signal":signal, "analyze":[analyzer]});
+            if section == "expect_bins" {
+                case["fft"] = json!({"fft_length":4800, "window":"hann", "overlap_frames":0});
+                case[section] = json!([{"frequency_hz":1000}]);
+            } else if section == "expect_transitions" {
+                case[section] = json!([{"repetition":1, "transition":"attack"}]);
+            }
+            let checks = if section == "expect" {
+                &mut case[section]
+            } else {
+                &mut case[section][0]
+            };
+            for key in &keys {
+                checks[*key] = json!({"max":1});
+            }
+            let suite = json!({"version":1,"plugin":"unused.vst3","tests":[case]});
+            let allowed = required.is_null() || required == signal["type"];
+            assert_eq!(schema.is_valid(&suite), allowed, "{suite}");
+            assert_eq!(
+                Suite::parse(&suite.to_string(), Path::new("."), None).is_ok(),
+                allowed,
+                "{suite}"
+            );
+        }
+    }
+}
+
+#[test]
 fn one_impulse_drives_timing_assertions_and_the_plot_even_when_a_channel_is_silent() {
     let dir = tempfile::tempdir().unwrap();
     let mut artifacts = Artifacts::new(dir.path().into());
@@ -83,6 +132,18 @@ fn scored_timing_checks_require_evidence_on_the_same_channel() {
                 output["channel"]
             );
         }
+    }
+}
+
+#[test]
+fn impulse_amplitude_must_be_in_range_and_nonzero_as_a_sample() {
+    for amplitude in ["1.00000001", "-1.00000001", "1e-50"] {
+        let yaml = IMPULSE.replace("amplitude: 0.5", &format!("amplitude: {amplitude}"));
+        let Err(error) = Suite::parse(&yaml, Path::new("."), None) else {
+            panic!("accepted impulse amplitude {amplitude}");
+        };
+        assert_eq!(error.kind, "invalid_level");
+        assert!(error.message.contains("amplitude"), "{}", error.message);
     }
 }
 

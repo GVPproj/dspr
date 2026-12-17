@@ -52,10 +52,10 @@ look for **−38.622 dBFS peak** at 18 and 21 kHz and **4.110%** overall
 (±0.01 dB or percentage point). Neither difference product clears the floor:
 a quadratic term `kx²`, not present here, would contribute `|kAB|` there.
 
-- A resolved line reaches −120 dBFS peak and has at least 4× the amplitude
-  of both adjacent bins. A `below_floor` product remains in the report with
-  null levels but contributes nothing to the aggregate. If none resolve,
-  a clean render can succeed with a `null` aggregate, not a measured zero.
+- Lines use the same [floor and neighbor check](distortion.md#what-counts)
+  as harmonics. A `below_floor` product has null levels and adds nothing
+  to the aggregate. If none resolve, the aggregate can be `null` even on
+  success. That isn’t a measured zero.
 - A weak reference, insufficient contrast above the floor or a collision
   makes the aggregate unavailable (exit 2). Inspect `reference_status` and
   each product's `status`. The collision check includes folded harmonics

@@ -1,7 +1,6 @@
 # Try it without a plugin
 
-Start with a sine wave. We’ll measure it twice: once unchanged, then
-turned down by 6 dB. Everything happens in memory.
+Measure a sine wave unchanged, then turned down by 6 dB. Both runs stay in memory.
 
 With [Rust](https://rustup.rs/) installed, run this from the root of the
 [dspr source](https://github.com/GVPproj/dspr):
@@ -10,12 +9,10 @@ With [Rust](https://rustup.rs/) installed, run this from the root of the
 cargo run --example reference_tone
 ```
 
-Compare the full readings with these rounded values (allow **±0.01 dB**):
+Compare your readings with these rounded values (allow **±0.01 dB**):
 
 ```text
-Input:  -18.00 dBFS peak, -21.01 dBFS RMS
-Output: -18.00 dBFS peak, -21.01 dBFS RMS, 0.00 dB RMS gain
-Output: -24.00 dBFS peak, -27.01 dBFS RMS, -6.00 dB RMS gain
+{{#include ../../target/doc-input/reference_tone.txt}}
 ```
 
 **Peak** is the largest sample magnitude. **RMS** measures level over time.

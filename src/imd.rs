@@ -1,7 +1,5 @@
-//! Selected two-tone products, not standards-compliance measurements. Look
-//! for competing folds of *all* second- and third-order lines, even those
-//! omitted from the preset's numerator. Fourth-order overlaps are advisory:
-//! a single render can't distinguish multiple sources at one frequency.
+//! Check collisions even for products omitted from the numerator. Fourth-order
+//! overlaps are advisory: one render cannot distinguish sources in the same bin.
 
 use crate::curve::FLOOR_DBFS_PEAK;
 use crate::host::Diagnostic;
@@ -107,8 +105,7 @@ impl Selection {
             .chain(self.products.iter().map(|&(_, hz)| hz))
     }
 
-    // Include each distinct combination once, before folding. A pure harmonic
-    // has no separate difference term. Keep coincident folds for counting.
+    // Count coincident folds, but don't double-count a pure harmonic.
     fn folded_order(&self, rate: u32, order: usize) -> impl Iterator<Item = usize> {
         (0..=order).flat_map(move |i| {
             let a = i * self.a;
@@ -149,8 +146,7 @@ impl Imd {
                     format!("{hz} Hz must be below Nyquist"),
                 ));
             }
-            // Need a free neighbor on each side for the contrast check.
-            // Exact collisions are reported as such, not assigned to either line.
+            // Contrast needs free neighbors. Exact collisions get their own status.
             if candidates
                 .iter()
                 .any(|&other| other != hz && (other.abs_diff(hz) as f64) <= grid.bin_spacing_hz)
@@ -243,11 +239,10 @@ impl Preset {
                 .peak_dbfs
                 .filter(|&v| v >= FLOOR_DBFS_PEAK)
                 .ok_or(Status::BelowFloor)?;
-            // As for distortion, require 4× both adjacent magnitudes.
             for k in [bin - 1, bin + 1] {
                 if trace.bins[k]
                     .peak_dbfs
-                    .is_some_and(|neighbor| peak - neighbor < 20. * 4_f64.log10())
+                    .is_some_and(|neighbor| peak - neighbor < 20. * lines::LINE_CONTRAST.log10())
                 {
                     return Err(Status::Unresolved);
                 }

@@ -32,8 +32,7 @@ pub struct Foldback {
     /// Highest allowed source frequency, inclusive (default: all below Nyquist).
     #[arg(long)]
     pub cutoff_hz: Option<f64>,
-    /// Predict H2 through this order (2–32), independent of the source cutoff.
-    #[arg(long, default_value_t = 8)]
+    #[arg(long, default_value_t = 8, help = format!("Predict H2 through this order (2–{}), independent of the source cutoff.", lines::MAX_HARMONIC_ORDER))]
     pub max_order: usize,
 }
 
@@ -50,12 +49,7 @@ impl Foldback {
                 "expected frequency-hz ≤ cutoff-hz < Nyquist",
             ));
         }
-        if !(2..=32).contains(&self.max_order) {
-            return Err(Diagnostic::invalid(
-                "invalid_order",
-                "expected max-order from 2 through 32",
-            ));
-        }
+        lines::validate_max_order(self.max_order)?;
         let tones = (carrier..grid.fft_length / 2)
             .step_by(carrier)
             .take_while(|&bin| grid.frequency_hz(bin) <= self.cutoff_hz.unwrap_or(nyquist))

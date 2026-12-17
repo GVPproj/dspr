@@ -1,6 +1,5 @@
-//! Periodic multisine stimuli on the exact grid used for measurement. Build
-//! one period before loading the effect, then cycle it through settling and
-//! capture. No phase reset at block or measurement boundaries.
+//! Coherent line measurements and periodic multisine stimuli. Cycle one
+//! period through settling and capture without resetting phase.
 
 use crate::curve::FLOOR_DBFS_PEAK;
 use crate::host::Diagnostic;
@@ -9,6 +8,10 @@ use crate::spectrum::{Grid, Options, Window};
 use rustfft::{FftPlanner, num_complex::Complex64};
 use serde::Serialize;
 use std::ops::Range;
+
+/// Reject off-bin leakage by requiring this peak ratio to both adjacent bins.
+pub(crate) const LINE_CONTRAST: f64 = 4.;
+pub(crate) const MAX_HARMONIC_ORDER: usize = 32;
 
 #[derive(Debug, Serialize)]
 pub struct Source {
@@ -60,6 +63,22 @@ pub(crate) fn level(db: f64) -> Result<f64, Diagnostic> {
         ));
     }
     Ok(amplitude(db))
+}
+
+pub(crate) fn resolution_help() -> String {
+    format!(
+        "Resolved lines must reach {FLOOR_DBFS_PEAK} dBFS peak and {LINE_CONTRAST}× the magnitude of each adjacent FFT bin."
+    )
+}
+
+pub(crate) fn validate_max_order(order: usize) -> Result<(), Diagnostic> {
+    if !(2..=MAX_HARMONIC_ORDER).contains(&order) {
+        return Err(Diagnostic::invalid(
+            "invalid_order",
+            format!("expected max-order from 2 through {MAX_HARMONIC_ORDER}"),
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn fold(bin: usize, n: usize) -> usize {

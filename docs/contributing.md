@@ -41,12 +41,7 @@ After latency compensation, the step must land at frame 511 on both channels;
 gain uses `[1024, 48000)`.
 
 Exit codes: **0** pass, **1** mismatch or non-finite output, **2** invalid or
-unsupported request, **3** execution failure. `"$smoke" --json effect.clap`
-exits 2 with:
-
-```json
-{"version":1,"error":{"kind":"unsupported_format","message":"expected a .vst3 or .component bundle"}}
-```
+unsupported request, **3** execution failure.
 
 ### Waveshaper fixtures
 
@@ -64,33 +59,6 @@ is clipped or normalized.
 
 The noise restarts on activation. SplitMix64 (seed 42) uses the frame and
 channel index, so changing the block size doesn’t change the samples.
-
-## Scan and inspect
-
-`scan` reads metadata without loading the plugin. Inspect the multi-effect
-fixture and select its second class (37 frames of latency):
-
-```sh
-bundle=target/fixtures/multi/plughost-test-delay.vst3
-target/debug/dspr scan target/fixtures/multi --json
-target/debug/dspr inspect "$bundle" --json
-id=706C7567686F737444656C6179000102
-target/debug/dspr inspect "$bundle" --class-id "$id"
-target/debug/examples/host_smoke --class-id "$id" "$bundle"
-```
-
-Selector (ID 11) has five intervals and six `choices`:
-
-```json
-[
-  {"normalized": 0.0, "label": "Alpha"},
-  {"normalized": 0.2, "label": "Bravo"},
-  {"normalized": 0.4, "label": "Charlie"},
-  {"normalized": 0.6, "label": "Delta"},
-  {"normalized": 0.8, "label": "Echo"},
-  {"normalized": 1.0, "label": "Foxtrot"}
-]
-```
 
 ## Native tests and gain regression
 
@@ -182,7 +150,8 @@ zsh -fn "$prefix/share/zsh/site-functions/_dspr"
 
 Edit the [book](src/welcome.md) in `docs/src/`. Add chapters to
 `SUMMARY.md`. Include suites from `examples/` instead of copying YAML.
-The build reads the command tree directly; restart preview after Rust changes.
+Restart preview after changing Rust: the build generates the command and
+analyzer references and the tone readings.
 
 ```sh
 cargo install --locked --version 0.5.4 --root target/tools mdbook

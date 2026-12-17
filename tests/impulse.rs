@@ -201,6 +201,18 @@ fn exponential_decay_truncates_before_crossing_and_during_hold() {
 }
 
 #[test]
+fn impulse_reports_the_float32_sample_sent_to_the_plugin() {
+    for (amplitude, sample) in [(-1.0, -1.0), (1.0, 1.0), (-0.50000001, -0.5)] {
+        let pulse = Impulse { amplitude, ..PULSE };
+        let plan = Plan::new(SETTINGS, Probe::Impulse(pulse)).unwrap();
+        assert_eq!(plan.stimulus(0).unwrap()[pulse.offset_frames], sample);
+        let json = serde_json::to_value(&plan).unwrap();
+        assert_eq!(json["probe"]["amplitude"], f64::from(sample));
+        assert!(pulse.to_string().contains(&format!("{sample} linear")));
+    }
+}
+
+#[test]
 fn placement_and_level_are_checked_before_rendering() {
     for bad in [
         Impulse {
@@ -224,7 +236,7 @@ fn placement_and_level_are_checked_before_rendering() {
             ..PULSE
         },
         Impulse {
-            amplitude: f32::NAN,
+            amplitude: f64::NAN,
             ..PULSE
         },
         Impulse {

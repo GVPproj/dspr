@@ -37,6 +37,7 @@ const VST: &str = "target/fixtures/plughost-test-delay.vst3";
 const AU: &str = "target/fixtures/plughost-test-au.component";
 const MULTI: &str = "target/fixtures/multi/plughost-test-delay.vst3";
 const MIXED: &str = "target/fixtures/mixed/plughost-test-delay.vst3";
+const DELAY37_ID: &str = "706C7567686F737444656C6179000102";
 const INSTRUMENT: &str = "target/fixtures/instrument/plughost-test-delay.vst3";
 
 static CATALOG: LazyLock<Validator> =
@@ -46,16 +47,6 @@ static SMOKE: LazyLock<Validator> =
 
 fn schema(source: &str) -> Validator {
     jsonschema::validator_for(&serde_json::from_str(source).unwrap()).unwrap()
-}
-
-fn contributor_example(heading: &str) -> (&'static str, Value) {
-    let section = include_str!("../docs/contributing.md")
-        .split("\n## ")
-        .find(|section| section.lines().next() == Some(heading))
-        .unwrap_or_else(|| panic!("missing contributor section: {heading}"));
-    let (_, example) = section.split_once("```json\n").unwrap();
-    let (json, _) = example.split_once("```").unwrap();
-    (section, serde_json::from_str(json).unwrap())
 }
 
 fn smoke() -> Command {
@@ -290,13 +281,18 @@ fn choose_each_effect_by_id_and_read_bounded_discrete_labels() {
     let selector = &effects[0]["parameters"][11];
     assert_eq!(selector["intervals"], 5);
     assert_eq!(selector["choices_complete"], true);
-    let (section, choices) = contributor_example("Scan and inspect");
-    assert_eq!(selector["choices"], choices);
-    let id = section
-        .lines()
-        .find_map(|line| line.strip_prefix("id="))
-        .unwrap();
-    assert_eq!(id, effects[1]["class_id"].as_str().unwrap());
+    assert_eq!(
+        selector["choices"],
+        json!([
+            {"normalized": 0.0, "label": "Alpha"},
+            {"normalized": 0.2, "label": "Bravo"},
+            {"normalized": 0.4, "label": "Charlie"},
+            {"normalized": 0.6, "label": "Delta"},
+            {"normalized": 0.8, "label": "Echo"},
+            {"normalized": 1.0, "label": "Foxtrot"}
+        ])
+    );
+    assert_eq!(effects[1]["class_id"], DELAY37_ID);
     let large = &effects[0]["parameters"][12];
     assert_eq!(large["intervals"], 512);
     assert_eq!(large["choices"].as_array().unwrap().len(), 64);
@@ -310,7 +306,7 @@ fn missing_main_input_does_not_hide_a_usable_sibling() {
     assert_eq!(doc["effects"].as_array().unwrap().len(), 1);
     assert_eq!(doc["unsupported_classes"].as_array().unwrap().len(), 1);
     let id = doc["effects"][0]["class_id"].as_str().unwrap();
-    assert_eq!(id, "706C7567686F737444656C6179000102");
+    assert_eq!(id, DELAY37_ID);
     let skipped = &doc["unsupported_classes"][0];
     let other = skipped["class_id"].as_str().unwrap();
     assert_ne!(id, other);

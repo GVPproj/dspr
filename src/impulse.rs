@@ -3,7 +3,7 @@
 
 use crate::host::Diagnostic;
 use clap::Args;
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use std::ops::Range;
 
 #[derive(Args, Clone, Copy, Debug, Serialize, serde::Deserialize)]
@@ -14,7 +14,8 @@ pub struct Impulse {
     pub offset_frames: usize,
     /// Signed linear sample value, nonzero and within [-1, 1].
     #[arg(long, allow_hyphen_values = true, default_value_t = 0.5)]
-    pub amplitude: f32,
+    #[serde(serialize_with = "serialize_sample")]
+    pub amplitude: f64,
     /// Arrival is the first absolute output sample at or above this linear magnitude.
     #[arg(long, default_value_t = 0.00001)]
     pub threshold: f32,
@@ -23,17 +24,28 @@ pub struct Impulse {
     pub hold_frames: usize,
 }
 
+// v1 reports the float32 stimulus, not the higher-precision request.
+fn serialize_sample<S: Serializer>(amplitude: &f64, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_f32(*amplitude as f32)
+}
+
 impl std::fmt::Display for Impulse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
             "impulse {} linear, arrival |output| ≥ {}, {}-frame hold",
-            self.amplitude, self.threshold, self.hold_frames
+            self.sample(),
+            self.threshold,
+            self.hold_frames
         )
     }
 }
 
 impl Impulse {
+    pub(crate) fn sample(self) -> f32 {
+        self.amplitude as f32
+    }
+
     pub(crate) fn validate(self, frames: usize) -> Result<(), Diagnostic> {
         if self.offset_frames >= frames {
             return Err(Diagnostic::invalid(
@@ -41,7 +53,7 @@ impl Impulse {
                 format!("expected --offset-frames below the {frames}-frame capture budget"),
             ));
         }
-        if self.amplitude == 0.0 || !(-1.0..=1.0).contains(&self.amplitude) {
+        if !(-1.0..=1.0).contains(&self.amplitude) || self.sample() == 0.0 {
             return Err(Diagnostic::invalid(
                 "invalid_level",
                 "expected 0 < |amplitude| <= 1",
@@ -112,9 +124,7 @@ impl Impulse {
                     }
                 };
 
-                // A later echo supersedes any quiet gap, even one longer than the hold.
-                // During an unfinished hold only the last active sample is evidence
-                // for a lower bound, not the whole observation window.
+                // Later echoes reset the hold. Quiet frames never extend the lower bound.
                 let quiet_frames = samples.len() - last - 1;
                 let observed = last + 1 - first;
                 let length = if quiet_frames >= self.hold_frames {

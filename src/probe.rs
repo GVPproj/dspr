@@ -134,11 +134,10 @@ pub enum Single {
     ///
     /// Use one coherent rectangular FFT (even, ≤65536 frames). Report
     /// peak dBFS, dBc and root-sum-square percent relative to the output
-    /// reference. Lines must reach −120 dBFS peak and 4× both neighbors.
-    /// Guard against collisions through third order. Flag fourth-order
-    /// overlaps without excluding them. A bin match does not prove origin.
+    /// reference. Reject collisions through third order and flag fourth-order
+    /// overlaps. A bin match does not prove origin.
     #[command(
-        after_help = "Example: dspr measure ./Shaper.vst3 imd --preset ccif --sample-rate-hz 96000 --artifacts trace --json"
+        after_help = format!("{}\n\nExample: dspr measure ./Shaper.vst3 imd --preset ccif --sample-rate-hz 96000 --artifacts trace --json", crate::lines::resolution_help())
     )]
     Imd(crate::imd::Imd),
     /// Compare source lines, possible aliases and unclassified output bins.
@@ -210,7 +209,7 @@ impl Single {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, Serialize, ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum Analyzer {
     Rms,
@@ -374,7 +373,7 @@ impl Plan {
             }
             Probe::Impulse(pulse) => {
                 let mut samples = vec![0.0; frames];
-                samples[self.measurement.start + pulse.offset_frames] = pulse.amplitude;
+                samples[self.measurement.start + pulse.offset_frames] = pulse.sample();
                 Ok(samples)
             }
             Probe::Noise(noise) => noise.generate(frames, self.settings.sample_rate_hz),

@@ -1,0 +1,9 @@
+version: 1
+plugin: ./build/MyPlugin.vst3
+tests:
+  - id: unity
+    probe: tone
+    frequency_hz: 1000
+    level_dbfs_peak: -18
+    expect:
+      gain_db: { target: 0, tolerance: 0.01 }

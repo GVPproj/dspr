@@ -3,7 +3,7 @@
 mod distortion;
 mod signal;
 
-use super::{Assertion, Case, Curve, Expected, Metric, Point, Selector, Suite};
+use super::{Assertion, Case, Curve, DistortionMetric, Expected, Metric, Point, Scalar, Suite};
 use crate::controls::{Mode, Overrides, Request};
 use crate::curve::Measurement;
 use crate::host::Diagnostic;
@@ -99,8 +99,7 @@ fn invalid(reason: impl ToString) -> Diagnostic {
     Diagnostic::invalid("invalid_suite", reason.to_string())
 }
 
-// Parse a YAML tree first: duplicate mapping keys must never overwrite an
-// assertion or an edit. Explicit nulls are not requests to use defaults.
+// Reject duplicate keys before deserialization. Explicit nulls never mean defaults.
 fn check_values(value: &Value) -> Result<(), Diagnostic> {
     match value {
         Value::Null | Value::Tagged(_) => Err(invalid("nulls and YAML tags are not supported")),
@@ -136,12 +135,7 @@ fn controls(parameters: Mapping) -> Result<Vec<Request>, Diagnostic> {
 }
 
 impl Rule {
-    fn expand(
-        self,
-        metric: Metric,
-        layout: Layout,
-        selector: Option<Selector>,
-    ) -> Result<Vec<Assertion>, Diagnostic> {
+    fn expand(self, metric: Metric, layout: Layout) -> Result<Vec<Assertion>, Diagnostic> {
         let expected = match (self.target, self.tolerance, self.min, self.max) {
             (Some(target), Some(tolerance), None, None)
                 if tolerance >= 0.0
@@ -177,7 +171,6 @@ impl Rule {
             .map(|channel| Assertion {
                 channel,
                 metric,
-                selector,
                 expected,
             })
             .collect())
@@ -267,43 +260,31 @@ fn single(
 }
 
 fn metrics(plan: &Plan, expect: Mapping) -> Result<Vec<Assertion>, Diagnostic> {
-    use crate::probe::Analyzer;
-
     if expect.is_empty() {
         return Err(invalid("expect must contain at least one assertion"));
     }
     let mut assertions = Vec::new();
     for (name, value) in expect {
-        let metric: Metric =
+        let key: Scalar =
             yaml_serde::from_value(name).map_err(|e| invalid(format!("expect: {e}")))?;
-        let required = match metric {
-            Metric::ResidualDelayFrames | Metric::TailDurationFrames => Some(Analyzer::Impulse),
-            Metric::SettlingFrames | Metric::Overshoot | Metric::Change | Metric::Steady => {
-                Some(Analyzer::Step)
-            }
-            Metric::GainDb
-                if !matches!(plan.probe, Probe::Tone { .. }) || !plan.analyze.is_empty() =>
-            {
+        let metric = Metric::Scalar { metric: key };
+        match key.analyzer() {
+            None if !plan.analyze.is_empty() || !matches!(plan.probe, Probe::Tone { .. }) => {
                 return Err(invalid("expect.gain_db requires a named tone probe"));
             }
-            _ if plan.analyze.is_empty() => None,
-            Metric::Rms | Metric::RmsDbfs => Some(Analyzer::Rms),
-            Metric::Peak | Metric::PeakDbfs => Some(Analyzer::Peak),
-            Metric::DcOffset => Some(Analyzer::Dc),
-            _ => {
+            Some(a)
+                if !(plan.analyze.contains(&a)
+                    || plan.analyze.is_empty() && a.required_signal().is_none()) =>
+            {
                 return Err(invalid(format!(
-                    "expect.{metric}: use expect_bins for noise response"
+                    "expect.{metric}: missing analyzer in analyze"
                 )));
             }
-        };
-        if required.is_some_and(|a| !plan.analyze.contains(&a)) {
-            return Err(invalid(format!(
-                "expect.{metric}: missing analyzer in analyze"
-            )));
+            _ => {}
         }
         let rule: Rule =
             yaml_serde::from_value(value).map_err(|e| invalid(format!("expect.{metric}: {e}")))?;
-        assertions.extend(rule.expand(metric, plan.settings.layout, None)?);
+        assertions.extend(rule.expand(metric, plan.settings.layout)?);
     }
     Ok(assertions)
 }
@@ -317,8 +298,7 @@ fn curve(
     if rules.is_empty() {
         return Err(invalid("expect_points must select at least one point"));
     }
-    // A grid has at most 256 entries. Compare the requested f64 values directly,
-    // including -0 == 0, without a tolerance or nearest-neighbour search.
+    // Select exact drives or frequencies; -0 and 0 are the same point.
     let plans = measurement.plans(settings)?;
     let (curve, grid) = match measurement {
         Measurement::Response { frequencies_hz, .. } => (Curve::Response, frequencies_hz),
@@ -366,37 +346,35 @@ fn curve(
             return Err(invalid("expect_points requires one metric per selector"));
         }
         let (name, limits) = rule.metric.into_iter().next().unwrap();
-        let (metric, selector) = match (&point.plan.distortion, name.as_str(), rule.order) {
-            (None, Some("gain_db"), None) => (Metric::GainDb, None),
-            (Some(_), Some("thd_percent"), None) => (Metric::ThdPercent, None),
-            (Some(_), Some("thdn_percent"), None) => (Metric::ThdnPercent, None),
-            (Some(plan), Some(key @ ("harmonic_dbfs_peak" | "harmonic_dbc")), Some(order))
-                if (2..=plan.last_order).contains(&order) =>
-            {
-                let metric = if key == "harmonic_dbc" {
-                    Metric::HarmonicDbc
-                } else {
-                    Metric::HarmonicDbfsPeak
-                };
-                (metric, Some(Selector::Harmonic { order }))
+        let metric = if let Some(plan) = &point.plan.distortion {
+            use DistortionMetric::*;
+            let order = rule.order;
+            let harmonic = order.is_some_and(|n| (2..=plan.last_order).contains(&n));
+            Metric::Distortion(match (name.as_str(), order) {
+                (Some("thd_percent"), None) => ThdPercent,
+                (Some("thdn_percent"), None) => ThdnPercent,
+                (Some("harmonic_dbfs_peak"), Some(order)) if harmonic => HarmonicDbfsPeak { order },
+                (Some("harmonic_dbc"), Some(order)) if harmonic => HarmonicDbc { order },
+                _ => {
+                    return Err(invalid(format!(
+                        "expected thd_percent or thdn_percent without order, or harmonic_dbfs_peak or harmonic_dbc with order 2–{}",
+                        plan.last_order
+                    )));
+                }
+            })
+        } else if name.as_str() == Some("gain_db") && rule.order.is_none() {
+            Metric::Scalar {
+                metric: Scalar::GainDb,
             }
-            (Some(plan), ..) => {
-                return Err(invalid(format!(
-                    "expected thd_percent or thdn_percent without order, or harmonic_dbfs_peak or harmonic_dbc with order 2–{}",
-                    plan.last_order
-                )));
-            }
-            _ => return Err(invalid("expected gain_db without order")),
+        } else {
+            return Err(invalid("expected gain_db without order"));
         };
         let limits: Rule = yaml_serde::from_value(limits).map_err(invalid)?;
-        let checks = limits.expand(metric, settings.layout, selector)?;
-        // Gain curves still allow only one rule per point. Distortion can
-        // check several orders/units, but never twice on the same channel.
+        let checks = limits.expand(metric, settings.layout)?;
+        // Gain is unique per point; distortion per metric, order and channel.
         if point.assertions.iter().any(|a| {
             point.plan.distortion.is_none()
-                || (a.metric == metric
-                    && a.selector == selector
-                    && checks.iter().any(|c| c.channel == a.channel))
+                || (a.metric == metric && checks.iter().any(|c| c.channel == a.channel))
         }) {
             return Err(invalid(format!(
                 "duplicate selector for curve point {value}"

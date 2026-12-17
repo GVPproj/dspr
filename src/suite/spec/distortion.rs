@@ -1,8 +1,9 @@
 //! Necessary conditions for one drive and output channel, after selector expansion.
 
-use super::{Assertion, Diagnostic, Expected, Metric, Selector, invalid};
+use super::{Assertion, Diagnostic, DistortionMetric, Expected, Metric, invalid};
 use crate::distortion::AnalysisPlan;
 use crate::signal::amplitude;
+use DistortionMetric::*;
 
 pub(super) fn validate(
     level: f64,
@@ -15,10 +16,10 @@ pub(super) fn validate(
             "distortion at {level} dBFS peak, {channel}: {reason}"
         ))
     };
-    let rule = |metric, selector| {
+    let rule = |metric| {
         assertions
             .iter()
-            .find(|a| a.channel == channel && a.metric == metric && a.selector == selector)
+            .find(|a| a.channel == channel && a.metric == Metric::Distortion(metric))
             .map(|a| a.expected)
     };
     let bounds = |rule: Option<Expected>| rule.map(Expected::bounds).unwrap_or_default();
@@ -30,9 +31,8 @@ pub(super) fn validate(
     let mut carrier_max = f64::INFINITY;
     let mut lines = Vec::new();
     for order in 2..=plan.last_order {
-        let selector = Some(Selector::Harmonic { order });
-        let peak = rule(Metric::HarmonicDbfsPeak, selector);
-        let dbc = rule(Metric::HarmonicDbc, selector);
+        let peak = rule(HarmonicDbfsPeak { order });
+        let dbc = rule(HarmonicDbc { order });
         if peak.is_none() && dbc.is_none() {
             continue;
         }
@@ -62,13 +62,10 @@ pub(super) fn validate(
     let harmonic_min = lines.into_iter().fold(0.0_f64, |total, (peak, dbc)| {
         total.hypot(100. * amplitude(dbc.max(peak - carrier_max)))
     });
-    let (thd_min, thd_max) = bounds(rule(Metric::ThdPercent, None));
-    let (_, thdn_max) = bounds(rule(Metric::ThdnPercent, None));
+    let (thd_min, thd_max) = bounds(rule(ThdPercent));
+    let (_, thdn_max) = bounds(rule(ThdnPercent));
     let required = harmonic_min.max(thd_min.unwrap_or(0.));
-    for (metric, max) in [
-        (Metric::ThdPercent, thd_max),
-        (Metric::ThdnPercent, thdn_max),
-    ] {
+    for (metric, max) in [(ThdPercent, thd_max), (ThdnPercent, thdn_max)] {
         if let Some(max) = max
             && required > max * (1. + 1e-12)
         {

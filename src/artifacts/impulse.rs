@@ -39,7 +39,7 @@ pub(super) fn write(
 <text x="48" y="101">Stimulus at frame {stimulus} · input amplitude {:+?} · dashed: threshold ±{:?} (linear)</text>"##,
         label(name),
         capture.removed_frames,
-        probe.amplitude,
+        probe.sample(),
         probe.threshold
     )?;
 
@@ -213,7 +213,7 @@ mod tests {
 
     const PROBE: Impulse = Impulse {
         offset_frames: 2,
-        amplitude: 0.5,
+        amplitude: 0.50000001,
         threshold: 0.125,
         hold_frames: 3,
     };

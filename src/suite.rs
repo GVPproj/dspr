@@ -1,17 +1,19 @@
-//! Version 1 regression suites. Resolve all stimulus windows and expand channel
-//! selectors before rendering. A failed case never short-circuits its siblings.
+//! Preflight the whole suite, then run every case even after a failure.
 
+mod metric;
 mod spec;
+pub(crate) use metric::DistortionMetric;
+pub use metric::RequiredSignal;
+use metric::{Metric, Scalar};
 #[cfg(test)]
 mod tests;
 
 use crate::artifacts::{Artifacts, plot};
 use crate::controls::Request;
 use crate::curve::{self, Curve, Fundamental};
-use crate::envelope::Edge;
 use crate::host::Diagnostic;
-use crate::probe::{self, Channel, Plan, Probe};
-use serde::{Deserialize, Serialize};
+use crate::probe::{self, Plan, Probe};
+use serde::Serialize;
 use std::fmt::{self, Display};
 use std::path::{Path, PathBuf};
 
@@ -39,111 +41,6 @@ struct Point {
     assertions: Vec<Assertion>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Metric {
-    GainDb,
-    RmsDbfs,
-    PeakDbfs,
-    Rms,
-    Peak,
-    DcOffset,
-    ResidualDelayFrames,
-    TailDurationFrames,
-    SettlingFrames,
-    Overshoot,
-    Change,
-    Steady,
-    #[serde(skip_deserializing)]
-    DurationMs,
-    #[serde(skip_deserializing)]
-    OvershootDb,
-    #[serde(skip_deserializing)]
-    ResponseGainDb,
-    #[serde(skip_deserializing)]
-    Coherence,
-    #[serde(skip_deserializing)]
-    HarmonicDbfsPeak,
-    #[serde(skip_deserializing)]
-    HarmonicDbc,
-    #[serde(skip_deserializing)]
-    ThdPercent,
-    #[serde(skip_deserializing)]
-    ThdnPercent,
-}
-
-impl Metric {
-    fn read(self, channel: &Channel, analysis: &probe::Analysis) -> Option<f64> {
-        let levels = channel.output?;
-        let impulse = || analysis.impulse.as_ref()?.output(channel.channel);
-        let step = || analysis.step.as_ref()?.output(channel.channel);
-        let value = match self {
-            Self::GainDb => channel.gain_db?,
-            Self::RmsDbfs => levels.rms_dbfs,
-            Self::PeakDbfs => levels.peak_dbfs,
-            Self::Rms => levels.rms,
-            Self::Peak => levels.peak,
-            Self::DcOffset => levels.dc_offset,
-            Self::ResidualDelayFrames => impulse()?.arrival?.delay_frames as f64,
-            Self::TailDurationFrames => impulse()?.completed_duration_frames()? as f64,
-            Self::SettlingFrames => step()?.settling_frames? as f64,
-            Self::Overshoot => step()?.overshoot?,
-            Self::Change => step()?.change?,
-            Self::Steady => step()?.steady?,
-            Self::ThdPercent => return distortion(analysis, channel.channel)?.thd_percent,
-            Self::ThdnPercent => return distortion(analysis, channel.channel)?.thdn_percent,
-            Self::ResponseGainDb
-            | Self::Coherence
-            | Self::DurationMs
-            | Self::OvershootDb
-            | Self::HarmonicDbfsPeak
-            | Self::HarmonicDbc => return None,
-        };
-        value.is_finite().then_some(value)
-    }
-}
-
-fn distortion<'a>(
-    analysis: &'a probe::Analysis,
-    channel: &str,
-) -> Option<&'a crate::distortion::Output> {
-    let output = analysis
-        .distortion
-        .as_ref()?
-        .iter()
-        .find(|o| o.channel == channel)?;
-    // Even an absolute harmonic assertion requires a usable carrier.
-    output.fundamental_dbfs_peak?;
-    Some(output)
-}
-
-impl Display for Metric {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::GainDb => "gain_db",
-            Self::RmsDbfs => "rms_dbfs",
-            Self::PeakDbfs => "peak_dbfs",
-            Self::Rms => "rms",
-            Self::Peak => "peak",
-            Self::DcOffset => "dc_offset",
-            Self::ResidualDelayFrames => "residual_delay_frames",
-            Self::TailDurationFrames => "tail_duration_frames",
-            Self::ResponseGainDb => "response_gain_db",
-            Self::Coherence => "coherence",
-            Self::SettlingFrames => "settling_frames",
-            Self::Overshoot => "overshoot",
-            Self::Change => "change",
-            Self::Steady => "steady",
-            Self::DurationMs => "duration_ms",
-            Self::OvershootDb => "overshoot_db",
-            Self::HarmonicDbfsPeak => "harmonic_dbfs_peak",
-            Self::HarmonicDbc => "harmonic_dbc",
-            Self::ThdPercent => "thd_percent",
-            Self::ThdnPercent => "thdn_percent",
-        })
-    }
-}
-
 #[derive(Clone, Copy, Serialize)]
 #[serde(untagged)]
 pub(crate) enum Expected {
@@ -169,8 +66,7 @@ impl Expected {
         }
     }
 
-    // For bounds, the reference is the nearest allowed value, so a passing
-    // point has zero error. For targets, retain the error even within tolerance.
+    // A passing bound has zero error; a passing target can still have an offset.
     fn compare(self, actual: f64) -> (bool, f64) {
         let (min, max) = self.bounds();
         let lo = min.unwrap_or(f64::NEG_INFINITY);
@@ -232,20 +128,11 @@ impl Status {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Serialize)]
-#[serde(untagged)]
-enum Selector {
-    Harmonic { order: usize },
-    Bin { frequency_hz: f64, bin: usize },
-    Timing { repetition: usize, transition: Edge },
-}
-
 #[derive(Serialize)]
 struct Assertion {
     channel: &'static str,
-    metric: Metric,
     #[serde(flatten)]
-    selector: Option<Selector>,
+    metric: Metric,
     expected: Expected,
 }
 
@@ -260,8 +147,7 @@ pub(crate) struct Check {
 
 pub(crate) struct DistortionCheck {
     pub channel: &'static str,
-    pub metric: Metric,
-    pub order: Option<usize>,
+    pub metric: DistortionMetric,
     pub actual: Option<f64>,
     pub expected: Expected,
     pub status: Status,
@@ -270,15 +156,12 @@ pub(crate) struct DistortionCheck {
 impl Check {
     pub(crate) fn distortion(&self) -> Option<DistortionCheck> {
         let a = &self.assertion;
-        let order = match (a.metric, a.selector) {
-            (_, Some(Selector::Harmonic { order })) => Some(order),
-            (Metric::ThdPercent | Metric::ThdnPercent, None) => None,
-            _ => return None,
+        let Metric::Distortion(metric) = a.metric else {
+            return None;
         };
         Some(DistortionCheck {
             channel: a.channel,
-            metric: a.metric,
-            order,
+            metric,
             actual: self.actual,
             expected: a.expected,
             status: self.status,
@@ -298,54 +181,7 @@ impl Assertion {
         fundamental: Option<&[Fundamental]>,
     ) -> Check {
         let channel = analysis.and_then(|a| a.channels.iter().find(|c| c.channel == self.channel));
-        // A bin selector reads only the matched estimate. A stepped response
-        // reads only the fitted fundamental. Neither can fall back to RMS gain.
-        let actual = channel.and_then(|c| {
-            if let Some(Selector::Harmonic { order }) = self.selector {
-                let line = distortion(analysis?, c.channel)?
-                    .harmonics
-                    .iter()
-                    .find(|h| h.order == order)?;
-                return match self.metric {
-                    Metric::HarmonicDbfsPeak => line.dbfs_peak,
-                    Metric::HarmonicDbc => line.dbc,
-                    _ => unreachable!("only harmonic metrics have orders"),
-                };
-            }
-            if let Some(Selector::Timing {
-                repetition,
-                transition,
-            }) = self.selector
-            {
-                let timing = analysis?
-                    .envelope
-                    .as_ref()?
-                    .transition(c.channel, repetition, transition)?;
-                return match self.metric {
-                    Metric::DurationMs => timing.duration_ms,
-                    Metric::OvershootDb => timing.overshoot_db,
-                    _ => unreachable!("only timing metrics have transition selectors"),
-                };
-            }
-            if let Some(Selector::Bin { bin, .. }) = self.selector {
-                let spectrum = analysis?.spectrum.as_ref()?;
-                let output = spectrum.outputs.iter().find(|o| o.channel == c.channel)?;
-                let bins = output.response.as_ref()?;
-                let index = bins.binary_search_by_key(&bin, |b| b.bin).ok()?;
-                return match self.metric {
-                    Metric::ResponseGainDb => bins[index].gain_db,
-                    Metric::Coherence => bins[index].coherence,
-                    _ => unreachable!("only response metrics have bin selectors"),
-                };
-            }
-            if let Some(fits) = fundamental {
-                return fits
-                    .iter()
-                    .find(|f| f.channel == c.channel)?
-                    .fundamental_gain_db;
-            }
-            self.metric.read(c, analysis?)
-        });
+        let actual = channel.and_then(|c| self.metric.read(c, analysis?, fundamental));
         let (status, signed_error) = match actual {
             Some(value) => {
                 let (pass, error) = self.expected.compare(value);
@@ -364,8 +200,7 @@ impl Assertion {
     }
 }
 
-// The nested document is also a standalone `measure --json` result, including
-// readback and invalid sample evidence even when we cannot judge assertions.
+// Preserve standalone measurement evidence even when assertions cannot run.
 #[derive(Serialize)]
 #[serde(untagged)]
 enum Observation {
@@ -422,6 +257,7 @@ struct WorstError {
     frequency_hz: f64,
     level_dbfs_peak: f64,
     channel: &'static str,
+    #[serde(flatten)]
     metric: Metric,
     signed_error: f64,
 }
@@ -584,8 +420,7 @@ impl Case {
                 status: point_status,
                 reading,
             });
-            // As in `measure`, stop this curve on host errors or changed settings,
-            // but collect every point after a failed or unavailable gain.
+            // A bad reading leaves a gap; a host or settings failure ends the curve.
             if matches!(
                 point_status,
                 Status::EnvironmentError | Status::ExecutionError
@@ -795,40 +630,9 @@ impl Reading {
         for check in &self.assertions {
             let a = &check.assertion;
             print!("  {:?}  {} {}", check.status, a.channel, a.metric);
-            match a.selector {
-                Some(Selector::Harmonic { order }) => print!(" H{order}"),
-                Some(Selector::Bin { frequency_hz, bin }) => {
-                    print!(" at {frequency_hz} Hz (bin {bin})")
-                }
-                Some(Selector::Timing {
-                    repetition,
-                    transition,
-                }) => print!(" {transition:?} (repetition {repetition})"),
-                None => {}
-            }
+            a.metric.print_selector();
             if let (Some(actual), Some(delta)) = (check.actual, check.signed_error) {
-                match a.metric {
-                    Metric::HarmonicDbfsPeak => {
-                        print!(" {actual:.6} dBFS peak (error {delta:+.6} dB)")
-                    }
-                    Metric::HarmonicDbc => print!(" {actual:.6} dBc (error {delta:+.6} dB)"),
-                    Metric::ThdPercent | Metric::ThdnPercent => {
-                        print!(" {actual:.6} % (error {delta:+.6} percentage points)")
-                    }
-                    Metric::DurationMs => print!(" {actual:.6} ms (error {delta:+.6} ms)"),
-                    Metric::GainDb | Metric::ResponseGainDb | Metric::OvershootDb => {
-                        print!(" {actual:.6} dB (error {delta:+.6} dB)")
-                    }
-                    Metric::RmsDbfs | Metric::PeakDbfs => {
-                        print!(" {actual:.6} dBFS (error {delta:+.6} dB)")
-                    }
-                    Metric::ResidualDelayFrames
-                    | Metric::TailDurationFrames
-                    | Metric::SettlingFrames => {
-                        print!(" {actual} (error {delta:+})")
-                    }
-                    _ => print!(" {actual:.6e} (error {delta:+.6e})"),
-                }
+                a.metric.print_value(actual, delta);
             }
             println!("  expected {}", a.expected);
         }

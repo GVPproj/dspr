@@ -4,14 +4,10 @@
 
 use crate::curve::FLOOR_DBFS_PEAK;
 use crate::host::Diagnostic;
+use crate::lines::{self, LINE_CONTRAST};
 use crate::probe::{Plan, Probe};
 use crate::spectrum::{Grid, Options, Transform, Window};
 use serde::Serialize;
-
-const MAX_ORDER: usize = 32;
-// A rectangular FFT spreads an off-bin spur across nearby bins. Require
-// the candidate to stand at least 12.04 dB above both immediate neighbors.
-const LINE_CONTRAST: f64 = 4.;
 
 #[derive(Debug, Serialize)]
 pub struct AnalysisPlan {
@@ -53,12 +49,7 @@ impl AnalysisPlan {
         let Probe::Tone { frequency_hz, .. } = tone.probe else {
             unreachable!("distortion requires a tone")
         };
-        if !(2..=MAX_ORDER).contains(&max_order) {
-            return Err(Diagnostic::invalid(
-                "invalid_order",
-                "expected max-order from 2 through 32",
-            ));
-        }
+        lines::validate_max_order(max_order)?;
         let n = tone.measurement.len();
         let grid = Options {
             fft_length: n,
@@ -84,11 +75,9 @@ impl AnalysisPlan {
                 "band must resolve at least H2 strictly below Nyquist",
             ));
         }
-        // The reporting cap cannot prevent the effect from producing higher
-        // orders. Check all supported products against H1 and each measured line.
-        for order in last_order + 1..=MAX_ORDER {
-            let bin = order * carrier_bin % n;
-            let folded = bin.min(n - bin);
+        // Unreported harmonics can still fold onto measured lines.
+        for order in last_order + 1..=lines::MAX_HARMONIC_ORDER {
+            let folded = lines::fold(order * carrier_bin, n);
             if folded > 0
                 && folded.is_multiple_of(carrier_bin)
                 && folded / carrier_bin <= last_order

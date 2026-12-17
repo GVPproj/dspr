@@ -20,15 +20,13 @@ pub enum Action {
     Serve,
 }
 
-fn example(name: &str) -> Result<String> {
-    output(Command::new("cargo").args([
-        "run",
-        "--locked",
-        "--quiet",
-        "--no-default-features",
-        "--example",
-        name,
-    ]))
+fn example(args: &[&str]) -> Result<String> {
+    output(
+        Command::new("cargo")
+            .args(["run", "--locked", "--quiet", "--no-default-features"])
+            .arg("--example")
+            .args(args),
+    )
 }
 
 fn preview_host() -> Result<Ipv4Addr> {
@@ -63,8 +61,15 @@ pub fn run(action: Option<Action>) -> Result<()> {
     }
     print!("{version}");
     fs::create_dir_all("target/doc-input")?;
-    let reference = example("cli_reference")?;
-    fs::write("target/doc-input/commands.md", &reference)?;
+    fs::write("target/doc-input/commands.md", example(&["cli_reference"])?)?;
+    fs::write(
+        "target/doc-input/analyzers.md",
+        example(&["analyzer_reference"])?,
+    )?;
+    fs::write(
+        "target/doc-input/reference_tone.txt",
+        example(&["reference_tone", "--", "--rounded"])?,
+    )?;
 
     let mut book = Command::new(tool);
     if matches!(action, Some(Action::Serve)) {
@@ -90,7 +95,7 @@ pub fn run(action: Option<Action>) -> Result<()> {
     publish()?;
     println!("Built {HTML}/ and {MARKDOWN}/");
     if matches!(action, Some(Action::Check)) {
-        check::book(&reference)?;
+        check::book()?;
     }
     Ok(())
 }

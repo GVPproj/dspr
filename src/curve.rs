@@ -49,12 +49,10 @@ pub enum Measurement {
     ///
     /// Use a coherent carrier: one even rectangular FFT of the complete
     /// measurement (up to 65536 frames). Include H2 below Nyquist.
-    /// H1 and resolved harmonics must reach −120 dBFS peak and have
-    /// at least 4× the magnitude of both adjacent FFT bins.
-    /// Reject foldback onto measured lines from any order through H32.
     /// Up to 256 points and 28,800,000 stimulus frames including settling.
     #[command(
-        after_help = "Example: dspr measure ./Shaper.vst3 distortion --levels-dbfs-peak=-24,-12,-6 --band-to-hz 20000 --json"
+        after_help = format!("{} Reject foldback onto measured lines through H{}.\n\nExample: dspr measure ./Shaper.vst3 distortion --levels-dbfs-peak=-24,-12,-6 --band-to-hz 20000 --json",
+            crate::lines::resolution_help(), crate::lines::MAX_HARMONIC_ORDER)
     )]
     Distortion {
         /// Comma-separated sine peaks in dBFS (at most 0), in measurement order.
@@ -74,8 +72,7 @@ pub enum Measurement {
         /// Include bin centers through this frequency in Hz (default: Nyquist).
         #[arg(long)]
         band_to_hz: Option<f64>,
-        /// Highest candidate order (2–32). Exclude lines outside the band or at/above Nyquist.
-        #[arg(long, default_value_t = 5)]
+        #[arg(long, default_value_t = 5, help = format!("Highest candidate order (2–{}). Exclude lines outside the band or at/above Nyquist.", crate::lines::MAX_HARMONIC_ORDER))]
         max_order: usize,
     },
     /// Measure settled RMS gain at a fixed frequency, one fresh tone per level.

@@ -101,11 +101,9 @@ Compare absolute levels and the reference before assigning a cause.
 - The band includes bin centers at both limits and must contain H1 and H2
   below Nyquist. THD sums squared RMS of resolved lines from H2 through
   `last_order`, takes the square root and divides by H1 RMS. `max_order`
-  (2–32) caps the reported orders, not what the plugin can generate. Orders
-  at or above Nyquist aren't markers. If any order through H32 folds onto
-  H1 or a measured order, change the carrier or sample rate. For example,
-  at 48 kHz a 9.6 kHz carrier folds H3 onto H2 even with `--max-order 2`.
-  Orders above H32 are not checked.
+  caps reporting, not what the plugin generates. dspr checks for folds
+  onto measured lines through H32. At 48 kHz a 9.6 kHz carrier folds H3
+  onto H2 even with `--max-order 2`. Change the carrier or sample rate.
 - To count as resolved, H1 and each harmonic must reach the floor and have
   **at least 4× the magnitude of each adjacent FFT bin** (about 12 dB contrast),
   even at a band edge. This rejects broad leakage, such as a 3001 Hz spur
