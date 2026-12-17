@@ -205,6 +205,7 @@ fn print_measurement(report: &dspr::probe::Report) {
             "foldback {:?} {} Hz at {} dBFS sample peak, H2–H{}",
             p.waveform, p.frequency_hz, p.level_dbfs_peak, p.max_order
         ),
+        dspr::probe::Probe::Sweep(sweep) => println!("{sweep}"),
         dspr::probe::Probe::Impulse(pulse) => println!("{pulse}"),
         dspr::probe::Probe::Step(step) => println!("{step}"),
         dspr::probe::Probe::Envelope(envelope) => println!("{envelope}"),

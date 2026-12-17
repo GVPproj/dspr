@@ -13,6 +13,28 @@ fn suite(cmd: &mut Command, exit: i32) -> Value {
 }
 
 #[test]
+fn suite_plots_exclude_measure_only_sweeps() {
+    let mut report: Value =
+        serde_json::from_str(include_str!("../../docs/src/recipes/timing/report.json")).unwrap();
+    REPORT.validate(&report).unwrap();
+    report["artifacts"]["plots"][0]["svg"] = json!("case-1-sweep.svg");
+    assert!(!REPORT.is_valid(&report));
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn suite_rejects_a_valid_standalone_sweep_observation() {
+    let mut report = suite(Command::new(DSPR).args(["test", "examples/gain.yaml"]), 0);
+    let sweep = measure::json_report(
+        Command::new(DSPR).args(["measure", VST, "sweep", "--measure-ms", "80"]),
+        0,
+    );
+    assert_eq!(sweep["probe"]["type"], "sweep");
+    report["results"][0]["observation"] = sweep;
+    assert!(!REPORT.is_valid(&report));
+}
+
+#[test]
 #[ignore = "requires native fixtures"]
 fn impulse_suite_distinguishes_completed_failed_and_unavailable_tails() {
     let root = tempfile::tempdir().unwrap();

@@ -32,6 +32,13 @@ and trusted fixtures built, try:
 > on each channel at 10 kHz, locate failures in JSON and cross-check the
 > low-pass gain with stepped sines. Don't edit the limits.
 
+To investigate [residual delay](sweep.md), try:
+
+> Compare the delay37 and hidden37 fixtures with the same 375–18000 Hz
+> log sweep. Show the usable band, declared latency, peak lag and group
+> delay at 2250 Hz on each channel. Do the impulse and phase slope agree?
+> Keep the two plots separate and don't shift the traces.
+
 ## Ask for a timing regression
 
 With the [timing suite](dynamics.md) and both example builds, try:

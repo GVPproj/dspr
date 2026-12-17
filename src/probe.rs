@@ -68,6 +68,7 @@ pub enum Probe {
     Imd(crate::imd::Imd),
     Foldback(crate::foldback::Foldback),
     Noise(crate::noise::Noise),
+    Sweep(crate::sweep::Sweep),
     Impulse(crate::impulse::Impulse),
     Step(crate::step::Step),
     Envelope(crate::envelope::Envelope),
@@ -89,6 +90,19 @@ pub enum Single {
     Silence,
     /// Measure peak, RMS, signed DC and RMS gain over at least ten sine cycles.
     Tone(Tone),
+    /// Recover a band-limited impulse response from a swept sine.
+    ///
+    /// Assumes a linear time-invariant effect. Settling sends zeros.
+    /// The window (≤65536 frames) includes the sweep and its silent tail.
+    /// The inverse uses the measured input. Lag zero is the sweep start
+    /// after removing declared latency, not the largest peak. Also report
+    /// phase (rad) and group delay (s in JSON) inside reliable regions.
+    /// If all channels lack a reconstruction, check the tail and input
+    /// excitation (exit 2); non-finite audio still exits 1.
+    #[command(
+        after_help = "Example: dspr measure ./Filter.vst3 sweep --law log --from-hz 50 --to-hz 18000 --artifacts trace --json"
+    )]
+    Sweep(crate::sweep::Sweep),
     /// Locate arrival, peak and tail duration from one signed impulse.
     ///
     /// Settling sends zeros. The measurement includes the offset and all
@@ -155,6 +169,10 @@ pub enum Single {
     /// Source limits (--from-hz, --to-hz) control generation, not the
     /// analysis band. Compare density (dBFS/Hz) or integrated RMS (dBFS).
     /// Gain requires ≥4 segments, input ≥−120 dBFS/Hz and coherence ≥0.9.
+    /// Phase (rad) and group delay (s in JSON) use reliable H1 bins only.
+    /// Delay needs stronger coherence across three bins. For noisy slopes
+    /// try --window hann --overlap-frames 2400 --measure-ms 10000 with
+    /// the default FFT length.
     #[command(
         after_help = "Example: dspr measure ./Filter.vst3 noise --color pink --seed 42 --level-dbfs-rms -18 --measure-ms 10000 --json"
     )]
@@ -180,6 +198,7 @@ impl Single {
         match self {
             Self::Silence => Plan::new(settings, Probe::Silence),
             Self::Tone(tone) => sine(tone),
+            Self::Sweep(p) => Plan::new(settings, Probe::Sweep(p)),
             Self::Imd(p) => Plan::new(settings, Probe::Imd(p)),
             Self::Foldback(p) => Plan::new(settings, Probe::Foldback(p)),
             Self::Impulse(pulse) => Plan::new(settings, Probe::Impulse(pulse)),
@@ -250,6 +269,7 @@ impl Plan {
         let minimum = match probe {
             Probe::Silence
             | Probe::Noise(_)
+            | Probe::Sweep(_)
             | Probe::Impulse(_)
             | Probe::Step(_)
             | Probe::Imd(_)
@@ -297,6 +317,7 @@ impl Plan {
             Probe::Imd(p) => plan.prepare_lines(|grid| p.source(grid))?,
             Probe::Foldback(p) => plan.prepare_lines(|grid| p.source(grid))?,
             Probe::Noise(noise) => noise.validate(end as usize, settings.sample_rate_hz)?,
+            Probe::Sweep(p) => p.validate(plan.measurement.len(), settings.sample_rate_hz)?,
             Probe::Impulse(pulse) => pulse.validate((end - start) as usize)?,
             Probe::Step(step) => step.validate((end - start) as usize)?,
             Probe::Envelope(envelope) => {
@@ -343,6 +364,9 @@ impl Plan {
             Probe::Silence => Ok(vec![0.0; frames]),
             Probe::Imd(_) | Probe::Foldback(_) => {
                 Ok(self.line_source.as_ref().unwrap().generate(frames))
+            }
+            Probe::Sweep(p) => {
+                Ok(p.generate(self.measurement.clone(), self.settings.sample_rate_hz))
             }
             Probe::Step(step) => Ok(step.generate(self.measurement.clone())),
             Probe::Envelope(envelope) => {
@@ -445,6 +469,8 @@ pub struct Analysis {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub distortion: Option<Vec<crate::distortion::Output>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub sweep: Option<crate::sweep::Capture>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub impulse: Option<crate::impulse::Capture>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub step: Option<crate::step::Capture>,
@@ -456,6 +482,9 @@ pub struct Analysis {
 
 impl Analysis {
     pub fn print_timing(&self) {
+        if let Some(capture) = &self.sweep {
+            capture.print();
+        }
         if let Some(capture) = &self.impulse {
             capture.print();
         }
@@ -556,8 +585,11 @@ pub fn analyze(
     };
     let frames = plan.measurement.clone();
     let rate = plan.settings.sample_rate_hz;
-    let (mut impulse, mut step, mut envelope) = (None, None, None);
+    let (mut impulse, mut step, mut envelope, mut sweep) = (None, None, None, None);
     match plan.probe {
+        Probe::Sweep(p) => {
+            sweep = Some(p.analyze(frames.start, rate, latency, stimulus, aligned()))
+        }
         Probe::Impulse(p) => impulse = Some(p.analyze(frames, rate, latency, aligned())),
         Probe::Step(p) => step = Some(p.analyze(frames, rate, latency, aligned())),
         Probe::Envelope(p) => {
@@ -570,7 +602,7 @@ pub fn analyze(
             Probe::Noise(n) => Some([n.from_hz, n.to_hz]),
             _ => None,
         };
-        grid.analyze(stimulus, aligned(), source)
+        grid.analyze(stimulus, aligned(), source, latency)
     });
     let distortion = plan.distortion.as_ref().map(|plan| plan.analyze(aligned()));
     let (mut imd, mut foldback) = (None, None);
@@ -588,6 +620,7 @@ pub fn analyze(
         channels,
         first_non_finite,
         spectrum,
+        sweep,
         impulse,
         step,
         envelope,
@@ -660,8 +693,18 @@ pub fn run_plan(
     if let Some(audio) = &audio {
         artifacts.single_plot(1, &report, audio);
     }
-    // A valid render can still lack an IMD reference. Preserve its spectrum
-    // and product statuses, unlike a rejected control edit.
+    // Keep diagnostic plots and channel statuses for unavailable readings.
+    if report.rejection.is_none()
+        && let Some(analysis) = &report.analysis
+        && analysis.first_non_finite.is_none()
+        && let Some(sweep) = &analysis.sweep
+        && sweep.outputs.iter().all(|o| o.unavailable.is_some())
+    {
+        report.rejection = Some(Diagnostic::invalid(
+            "unavailable_sweep",
+            "no channel yielded an impulse response; check excitation and capture tail",
+        ));
+    }
     if report.rejection.is_none()
         && let Some(imd) = report.analysis.as_ref().and_then(|a| a.imd.as_ref())
         && let Some(output) = imd.outputs.iter().find(|o| o.ambiguous())

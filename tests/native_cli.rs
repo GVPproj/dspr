@@ -29,6 +29,8 @@ mod regression;
 mod smoke;
 #[path = "native_cli/suite.rs"]
 mod suite;
+#[path = "native_cli/sweep.rs"]
+mod sweep;
 
 const DSPR: &str = env!("CARGO_BIN_EXE_dspr");
 const VST: &str = "target/fixtures/plughost-test-delay.vst3";

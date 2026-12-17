@@ -14,6 +14,7 @@
 - [Plot a curve](curves.md)
 - [Check a filter with noise](noise.md)
 - [Find a delay with an impulse](impulse.md)
+- [Recover an impulse and read group delay](sweep.md)
 - [Measure settling and compressor timing](dynamics.md)
 - [Separate harmonics from residual noise](distortion.md)
 - [Check two-tone products and foldback](lines.md)

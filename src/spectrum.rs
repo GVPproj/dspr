@@ -137,14 +137,10 @@ pub struct Output {
 pub struct Estimator {
     pub min_segments: usize,
     pub min_coherence: f64,
+    pub min_delay_coherence: f64,
     pub floor_dbfs_per_hz: f64,
+    pub phase: crate::phase::Method,
 }
-
-const H1: Estimator = Estimator {
-    min_segments: 4,
-    min_coherence: 0.9,
-    floor_dbfs_per_hz: -120.0,
-};
 
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -165,53 +161,100 @@ pub struct ResponseBin {
     pub imaginary: Option<f64>,
     pub coherence: Option<f64>,
     pub unavailable: Option<Unavailable>,
+    #[serde(flatten)]
+    pub timing: crate::phase::Timing,
 }
 
 impl ResponseBin {
+    pub(crate) fn transfer(
+        bin: usize,
+        frequency_hz: f64,
+        transfer: Result<Complex64, Unavailable>,
+        coherence: Option<f64>,
+    ) -> Self {
+        let h = transfer.ok();
+        let gain_db = h.and_then(|v| power_db(v.norm_sqr()));
+        Self {
+            bin,
+            frequency_hz,
+            gain_db,
+            timing: crate::phase::Timing::wrapped(h, gain_db),
+            real: h.map(|v| v.re),
+            imaginary: h.map(|v| v.im),
+            coherence,
+            unavailable: transfer.err(),
+        }
+    }
+}
+
+impl Estimator {
+    fn new(grid: &Grid, latency: usize) -> Self {
+        // Approximate H1 phase scatter sqrt((1-C)/(2 C (K-1))) for
+        // magnitude-squared coherence C. Count only new frames in overlaps
+        // toward K. Budget 50 µs for the centered slope, allowing the two
+        // phase errors to add rather than assuming independent neighbors.
+        let extra_averages = (grid.segments - 1) as f64
+            * (grid.fft_length - grid.overlap_frames) as f64
+            / grid.fft_length as f64;
+        let phase_budget = TAU * grid.bin_spacing_hz * 50e-6;
+        let min_coherence = 0.9;
+        Self {
+            min_segments: 4,
+            min_coherence,
+            min_delay_coherence: (1. / (1. + 2. * extra_averages * phase_budget.powi(2)))
+                .max(min_coherence),
+            floor_dbfs_per_hz: -120.0,
+            phase: crate::phase::Method::new(grid.bin_spacing_hz, latency),
+        }
+    }
+
+    fn apply_timing(&self, bins: &mut [ResponseBin]) {
+        self.phase.apply(bins);
+        for i in 1..bins.len().saturating_sub(1) {
+            if bins[i].timing.group_delay_seconds.is_some()
+                && bins[i - 1..=i + 1]
+                    .iter()
+                    .any(|b| b.coherence.is_none_or(|c| c < self.min_delay_coherence))
+            {
+                bins[i].timing.group_delay_seconds = None;
+                bins[i].timing.timing_unavailable = Some(crate::phase::Unavailable::UncertainDelay);
+            }
+        }
+    }
+
     // Common averaging, window and one-sided factors cancel from both ratios.
     // Reject weak excitation using calibrated *input* density, not raw |X|².
     fn estimate(
+        &self,
         input: &Bin,
         source: [f64; 2],
         segments: usize,
         xx: f64,
         yy: f64,
         xy: Complex64,
-    ) -> Self {
-        let mut result = Self {
-            bin: input.bin,
-            frequency_hz: input.frequency_hz,
-            gain_db: None,
-            real: None,
-            imaginary: None,
-            coherence: None,
-            unavailable: None,
-        };
-        result.unavailable = if segments < H1.min_segments {
-            Some(Unavailable::TooFewSegments)
+    ) -> ResponseBin {
+        let mut coherence = None;
+        let transfer = if segments < self.min_segments {
+            Err(Unavailable::TooFewSegments)
         } else if !(source[0]..=source[1]).contains(&input.frequency_hz) {
-            Some(Unavailable::OutsideSourceBand)
+            Err(Unavailable::OutsideSourceBand)
         } else if input
             .density_dbfs_per_hz
-            .is_none_or(|v| v < H1.floor_dbfs_per_hz)
+            .is_none_or(|v| v < self.floor_dbfs_per_hz)
         {
-            Some(Unavailable::BelowInputFloor)
+            Err(Unavailable::BelowInputFloor)
         } else if yy == 0.0 {
-            Some(Unavailable::SilentOutput)
+            Err(Unavailable::SilentOutput)
         } else {
-            let coherence = (xy.norm_sqr() / (xx * yy)).clamp(0.0, 1.0);
-            result.coherence = Some(coherence);
-            if coherence < H1.min_coherence {
-                Some(Unavailable::LowCoherence)
+            let score = (xy.norm_sqr() / (xx * yy)).clamp(0.0, 1.0);
+            coherence = Some(score);
+            if score < self.min_coherence {
+                Err(Unavailable::LowCoherence)
             } else {
-                let h = xy / xx;
-                result.real = Some(h.re);
-                result.imaginary = Some(h.im);
-                result.gain_db = power_db(h.norm_sqr());
-                None
+                Ok(xy / xx)
             }
         };
-        result
+        ResponseBin::transfer(input.bin, input.frequency_hz, transfer, coherence)
     }
 }
 
@@ -286,6 +329,7 @@ impl Grid {
         input: &[f32],
         outputs: impl Iterator<Item = (&'static str, Option<&'a [f32]>)>,
         source: Option<[f64; 2]>,
+        latency: usize,
     ) -> Spectrum {
         // Accumulate matched products as we go: memory scales with FFT length,
         // not the number of segments. A missing raw channel remains a gap.
@@ -332,27 +376,33 @@ impl Grid {
             }
         }
         let input = self.calibrate(&xx);
+        let estimator = source.map(|_| Estimator::new(self, latency));
         let outputs = sums
             .into_iter()
             .map(|s| Output {
                 channel: s.channel,
                 spectrum: s.samples.map(|_| self.calibrate(&s.yy)),
-                response: source.filter(|_| s.samples.is_some()).map(|band| {
-                    input
-                        .bins
-                        .iter()
-                        .enumerate()
-                        .map(|(i, bin)| {
-                            ResponseBin::estimate(bin, band, self.segments, xx[i], s.yy[i], s.xy[i])
-                        })
-                        .collect()
-                }),
+                response: source
+                    .zip(estimator.as_ref())
+                    .filter(|_| s.samples.is_some())
+                    .map(|(band, h1)| {
+                        let mut bins: Vec<_> = input
+                            .bins
+                            .iter()
+                            .enumerate()
+                            .map(|(i, bin)| {
+                                h1.estimate(bin, band, self.segments, xx[i], s.yy[i], s.xy[i])
+                            })
+                            .collect();
+                        h1.apply_timing(&mut bins);
+                        bins
+                    }),
             })
             .collect();
         Spectrum {
             input,
             outputs,
-            estimator: source.map(|_| H1),
+            estimator,
         }
     }
 
@@ -430,8 +480,8 @@ impl Spectrum {
         print("input", &self.input);
         if let Some(h1) = &self.estimator {
             println!(
-                "  H1: at least {} segments, input ≥ {} dBFS/Hz, coherence ≥ {}",
-                h1.min_segments, h1.floor_dbfs_per_hz, h1.min_coherence
+                "  H1: at least {} segments, input ≥ {} dBFS/Hz, coherence ≥ {}; delay needs ≥ {:.8} across three bins",
+                h1.min_segments, h1.floor_dbfs_per_hz, h1.min_coherence, h1.min_delay_coherence
             );
         }
         for output in &self.outputs {
@@ -470,6 +520,7 @@ impl Spectrum {
                     }
                 }
                 println!();
+                crate::phase::print(bins);
             }
         }
     }

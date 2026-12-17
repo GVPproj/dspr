@@ -5,7 +5,12 @@
   "required": ["version"],
   "properties": {
     "version": { "const": 1 },
-    "artifacts": { "$ref": "measure-v1.schema.json#/$defs/artifacts" },
+    "artifacts": {
+      "$ref": "measure-v1.schema.json#/$defs/artifacts",
+      "properties": { "plots": { "items": { "properties": {
+        "svg": { "pattern": "-(response|transfer|distortion|spectrum|impulse|step|envelope)[.]svg$" }
+      } } } }
+    },
     "error": { "$ref": "measure-v1.schema.json#/properties/error" },
     "exit_code": { "enum": [0, 1, 2, 3] },
     "plugin": { "type": "string" },
@@ -213,7 +218,10 @@
         "status": { "$ref": "#/$defs/status" },
         "window_frames": { "type": ["array", "null"], "minItems": 2, "maxItems": 2, "items": { "type": "integer", "minimum": 0 } },
         "assertions": { "type": "array" },
-        "observation": { "$ref": "measure-v1.schema.json", "properties": { "line_source": false } }
+        "observation": {
+          "$ref": "measure-v1.schema.json",
+          "properties": { "line_source": false, "probe": { "properties": { "type": { "not": { "const": "sweep" } } } } }
+        }
       },
       "allOf": [
         {
