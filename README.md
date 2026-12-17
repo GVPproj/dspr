@@ -2,8 +2,8 @@
 
 An audio testing laboratory in CLI format.
 
-Measure VST3 and Audio Unit effects and catch regressions without opening a DAW.
-For Apple Silicon Macs running macOS 15+.
+Measure VST3 and Audio Unit effects and catch regressions.
+So far, just for Apple Silicon Macs running macOS 15+.
 
 [Build from `main`](docs/src/install.md#from-source) for the latest changes.
 
