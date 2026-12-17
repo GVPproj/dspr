@@ -10,6 +10,7 @@
 # Use dspr
 
 - [Measure your effect](measure.md)
+- [Compare two builds](compare.md)
 - [Test a build](test.md)
 - [Plot a curve](curves.md)
 - [Check a filter with noise](noise.md)

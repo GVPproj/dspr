@@ -46,6 +46,8 @@ dspr measure "$plugin" tone --class-id "$class_id" --json
 
 ## Choose evidence
 
+- **Two builds, one tone or WAV:** use `dspr-compare` for a sample null
+  and signed level changes. Equal RMS alone doesn’t imply equal samples.
 - **Supplied WAV:** use `dspr measure "$plugin" wav "$input" --json` for
   levels. Verify `source.sample_sha256`, rate, layout, `source.frames` and
   measurement window; `source.file_sha256` identifies the file bytes.

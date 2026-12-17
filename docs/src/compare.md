@@ -1,0 +1,107 @@
+# Compare two builds
+
+Did a rebuild change the samples, or just the latency the plugin reports?
+[Build the example plugins](gain.md#try-the-example-plugins) with
+`scripts/build-fixtures.sh`. From the repository root, compare the same
+reference with three versions of the delay:
+
+```sh
+bundle=plughost-test-delay.vst3
+ref=target/fixtures/zero/$bundle
+dspr compare "$ref" "target/fixtures/delay37/$bundle" tone
+dspr compare "$ref" "target/fixtures/right-half/$bundle" tone
+dspr compare "$ref" "target/fixtures/hidden37/$bundle" tone
+```
+
+Each side gets a fresh helper and the same 1 kHz sine at −18 dBFS peak.
+At 48 kHz stereo, the first 24,000 frames let the effect settle. dspr
+removes each side’s declared latency **once**, then subtracts reference
+from candidate over frames `[24000, 48000)`. It doesn’t match levels,
+estimate delay or shift the outputs to find a better match.
+
+Add `--json` to see [both observations](automation.md#read-a-comparison).
+Before interpreting the difference, check each `plugin.bundle`, `class_id`
+and `binary_sha256` against the intended build. Both `sample_sha256` values
+must match and both `frames` counts should be 48,000, including settling.
+
+## Predict the difference
+
+The reference passes both channels unchanged: **0 dB gain** and
+**−21.01 dBFS RMS**. Compare these predictions with your readings
+(±0.01 dB; silence means exactly zero):
+
+| Candidate | Channel | Output RMS (dBFS) | Gain change (dB) | Residual RMS (dBFS) |
+| --- | --- | ---: | ---: | ---: |
+| `delay37` | both | −21.01 | 0 | silent |
+| `right-half` | left | −21.01 | 0 | silent |
+| `right-half` | right | −27.03 | −6.02 | −27.03 |
+| `hidden37` | both | −21.01 | 0 | −18.61 |
+
+- `delay37` declares all 37 frames. After compensation the outputs cancel
+  sample for sample. That’s an **exact null**.
+- `right-half` multiplies just the right channel by 0.5. The difference is
+  **−0.5 times** the reference on that channel, not a change to the Gain knob.
+- `hidden37` declares zero. A cycle lasts 48 frames, so a 37-frame delay
+  changes phase but barely changes RMS over whole cycles. The **RMS of the
+  difference** is large even though the **difference in RMS levels** is near
+  zero. [Send an impulse](impulse.md) to check the delay; a single tone
+  can’t tell you how many whole cycles elapsed.
+
+All three comparisons exit **0**. There’s no threshold. A null applies only
+to this input, window and setup. Randomized effects can differ even between
+fresh instances of the same build. Repeat each build against itself before
+attributing a residual to a code change.
+
+## Try a custom signal
+
+A centered tone can’t expose a channel swap. Make a four-frame stereo
+[WAV](measure.md#measure-a-local-wav) with +0.5 on the first left sample
+and −0.25 on the last right sample. Predict the signed difference: halving
+−0.25 leaves **+0.125** after subtraction. Over four frames that’s a right
+peak of **0.125**, RMS **0.0625** and signed DC **+0.03125**. Left cancels.
+
+```sh
+out=$(mktemp -d)
+python3 - "$out/pulses.wav" <<'PY'
+import struct, sys, wave
+with wave.open(sys.argv[1], "wb") as w:
+    w.setparams((2, 2, 48000, 0, "NONE", ""))
+    w.writeframes(struct.pack("<8h", 16384, 0, 0, 0, 0, 0, 0, -8192))
+PY
+dspr compare target/fixtures/zero/plughost-test-delay.vst3 \
+  target/fixtures/right-half/plughost-test-delay.vst3 wav "$out/pulses.wav" \
+  --block-frames 3 --json > "$out/pulses.json"
+jq -e '
+  .version == 1 and .error == null and
+  all(.reference, .candidate;
+    .frames == 4 and .measurement == {start: 0, end: 4} and
+    .sample_sha256 == "728f888c823ea97b1922f9c8b9425ab139565afcbbc804745d3fa770b5691075") and
+  [.channels[].channel] == ["left", "right"] and .channels[0].residual.silent and
+  (.channels[1].residual | .peak == 0.125 and .rms == 0.0625 and .dc_offset == 0.03125)
+' "$out/pulses.json"
+```
+
+Expect `true`. Now add `--measure-ms 0.0625` to the comparison. Both
+helpers still receive all four frames, but `[0, 3)` excludes the right pulse.
+Both residuals are silent and right gain is unavailable. The sample hashes
+stay the same; the measurement window changes.
+
+## Compare your own builds
+
+[Inspect](measure.md#change-one-control) both trusted bundles first. For
+multiple effects select each class with `--reference-class-id` and
+`--candidate-class-id`. Use the same tone flags or WAV arguments and
+measurement settings as `dspr measure`. Each `--set` or `--set-normalized`
+applies to **both** sides. The requested controls and all editable parameter
+IDs, titles, effective normalized values and display readings must match,
+even for untouched knobs. Equivalent numbers such as `1 kHz` and `1000 Hz`
+match. Missing displays must be missing on both sides. In JSON, use each
+side’s `editable_ids` to exclude read-only meters. A knob that moves at a
+block boundary invalidates the comparison even if it returns to its original
+position by the end.
+
+For example, add `--set 'Gain=25 units'`
+to the `delay37` comparison. Both builds now attenuate by 6.02 dB, so the
+outputs still cancel.
+
+To enforce limits on a build, [write a test](test.md).

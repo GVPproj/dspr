@@ -1,6 +1,9 @@
 //! Sample subtraction in input time. The caller removes declared latency once,
 //! before comparison. No gain matching, delay estimation or shifting is performed.
 
+mod run;
+pub use run::{Comparison, Report};
+
 use crate::host::Diagnostic;
 use crate::measurement::{Levels, measure, measure_f64};
 use crate::probe::{self, Layout};

@@ -1,0 +1,93 @@
+---
+name: dspr-compare
+description: Compare two trusted VST3 or Audio Unit builds with dspr on the same tone or custom WAV. Check a sample null, explain signed gain and RMS changes, or interpret captured dspr compare JSON.
+---
+
+# Compare two builds
+
+For saved reports, skip execution. Label readings **captured**, not reproduced.
+Two separate `measure` summaries can show level changes but can’t establish a
+sample null. Ask for `compare` JSON if the residual matters.
+
+## Fix the experiment
+
+- Confirm which build is reference and which is candidate. Never substitute
+  installed copies. Use the supplied executable or `dspr` on `PATH`. Check
+  `dspr --version`, `dspr compare --help` and the chosen probe’s help.
+  If unavailable or `no_host`, ask for a hosting build or a saved report.
+- Only inspect and render trusted bundles. The helper isn’t a sandbox.
+  Run `dspr inspect "$ref" --json` and `dspr inspect "$cand" --json`.
+  Check classes, common layout and editable controls. Ask about ambiguity.
+  Select classes independently with `--reference-class-id` and
+  `--candidate-class-id`, not `--class-id`.
+- Apply one shared set of edits, programs first. Use `--set 'CONTROL=TEXT'`
+  with exact titles or `id:ID` and units, or `--set-normalized` for known
+  positions. Don’t change one side to force a match.
+- Predict the result by channel. Use a steady tone with headroom for gain.
+  For routing or timing, prefer a supplied asymmetric WAV with known events;
+  a centered tone can hide swaps and whole-cycle delays. Don’t convert,
+  normalize, trim or align it. Confirm the rate, layout and intended window.
+
+Use the matching command for each requested probe. Add class IDs, settings
+and edits before running. Keep exit status, JSON stdout and stderr separate.
+
+```sh
+rc=0
+dspr compare "$ref" "$cand" tone --frequency-hz 1000 --level-dbfs-peak -18 --json || rc=$?
+echo "exit $rc" >&2
+```
+
+```sh
+rc=0
+dspr compare "$ref" "$cand" wav "$input" --json || rc=$?
+echo "exit $rc" >&2
+```
+
+Ask before using `--artifacts` with a new or empty directory. Point 1 is
+reference, point 2 candidate. Only non-finite audio triggers failure WAVs,
+which can include the entire input. Never play invalid audio.
+
+## Verify before interpreting
+
+1. Expect one JSON report with `version: 1` (`compare-v1.schema.json`).
+   Check top-level `error` and `artifacts.error`, then each side’s `error`
+   and `first_non_finite`. Early errors may have no sides or only a side
+   error. A processing failure can preserve pre-render settings without
+   readings. Readings alongside an error are diagnostic only. Without
+   top-level `channels`, report the failure, not a verdict.
+2. Read `reference` and `candidate` directly. Match each `plugin.bundle`,
+   format, class ID, plugin version and `binary_sha256` to the intended
+   build. A shared class ID doesn’t identify a rebuild. Record both
+   `latency_frames` values; they can differ.
+3. Match the two `editable_ids` sets. Find each ID in both `parameters`
+   arrays and match titles, `effective_normalized` and equivalent display
+   readings. Ignore read-only meters outside the sets. If the IDs are
+   missing from a saved report, ask for matching inspection metadata
+   rather than guessing. Verify the same requested controls,
+   `setting.request`, `setting.resolved_normalized`, `setting.quantized`
+   and `display` against readback. Check `first_mismatch` even if the final
+   position looks right.
+4. Match `probe`, rate, layout, block size, `settling`, `measurement`,
+   per-channel input levels, `frames` and `sample_sha256`. These last two
+   cover the complete stimulus including settling and the whole WAV, not
+   latency flush. For WAV, check `source.sample_sha256` and `source.frames`
+   too; `source.file_sha256` identifies file bytes. Stop on a mismatch.
+
+## Explain the result
+
+- Give commands, status, dspr version, both identities, effective settings,
+  stimulus, fingerprints and input-time window. Each side starts fresh.
+  dspr removes declared latency once. It compares only the measurement
+  window without gain matching or further alignment.
+- By channel, quote each side’s output RMS in dBFS and gain in dB. Top-level
+  `channels[].deltas` are **candidate minus reference** readings. Select by
+  `metric` and `unit`, not index. Report `rms_dbfs` and `gain_db` changes in
+  dB. A `null` dB delta is unavailable, not zero. Linear peak, RMS and DC
+  deltas must be numbers.
+- `residual` measures candidate minus reference **samples**. Give peak, RMS
+  and signed DC. An exact null has `silent: true`, zero linear peak and RMS,
+  and `null` dBFS. Equal RMS with a nonzero residual can reflect delay or
+  polarity. Check timing separately with an impulse; don’t shift the result.
+- Exit 0 means completed, not passed. Don’t invent a threshold or generalize
+  beyond this signal and window. For randomized effects, repeat unchanged
+  and compare each build against itself to gauge run-to-run variation.

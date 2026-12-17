@@ -10,29 +10,13 @@ use sha2::{Digest, Sha256};
 use std::io::{self, Read};
 use std::path::Path;
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Source {
     pub format: &'static str,
     pub frames: usize,
     pub file_sha256: String,
     pub encoding: &'static str,
     pub sample_sha256: String,
-    #[serde(skip)]
-    pub(super) samples: Vec<Vec<f32>>,
-}
-
-impl Source {
-    pub(super) fn matches(&self, inputs: &[impl AsRef<[f32]>]) -> bool {
-        inputs.len() == self.samples.len()
-            && inputs.iter().zip(&self.samples).all(|(input, expected)| {
-                let actual = input.as_ref();
-                actual.len() == self.frames
-                    && actual
-                        .iter()
-                        .zip(expected)
-                        .all(|(a, b)| a.to_bits() == b.to_bits())
-            })
-    }
 }
 
 fn io_error(path: &Path, error: io::Error) -> Diagnostic {
@@ -177,7 +161,6 @@ fn decode(bytes: &[u8], options: Options) -> Result<Plan, Diagnostic> {
         .iter()
         .map(|_| Vec::with_capacity(frames))
         .collect();
-    let mut hash = Sha256::new();
     let mut push = |index: usize, value: f32| -> Result<(), Diagnostic> {
         if !value.is_finite() {
             return Err(Diagnostic {
@@ -190,7 +173,6 @@ fn decode(bytes: &[u8], options: Options) -> Result<Plan, Diagnostic> {
                 exit: 1,
             });
         }
-        hash.update(value.to_le_bytes());
         samples[index % usize::from(spec.channels)].push(value);
         Ok(())
     };
@@ -211,9 +193,9 @@ fn decode(bytes: &[u8], options: Options) -> Result<Plan, Diagnostic> {
         frames,
         file_sha256: format!("{:x}", Sha256::digest(bytes)),
         encoding: "float32_le_interleaved",
-        sample_sha256: format!("{:x}", hash.finalize()),
-        samples,
+        sample_sha256: super::sample_sha256(&samples),
     };
+    plan.prepared = Some(samples.into());
     plan.source = Some(Box::new(source));
     Ok(plan)
 }

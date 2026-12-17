@@ -91,10 +91,7 @@ impl Request {
             Selector::Title(key.to_owned())
         };
         let value = match mode {
-            Mode::Display => Value::Display(DisplayText {
-                text: text.to_owned(),
-                quantity: quantity(text).map(|(value, unit)| (value, unit.to_owned())),
-            }),
+            Mode::Display => Value::Display(DisplayText::new(text)),
             Mode::Normalized => Value::Normalized(
                 text.parse::<f64>()
                     .ok()
@@ -252,7 +249,23 @@ fn quantity(text: &str) -> Option<(f64, &str)> {
     value.is_finite().then(|| (value, text[boundary..].trim()))
 }
 
+/// Compare effective labels, allowing the same numeric formatting and Hz/kHz
+/// differences as display requests. Missing labels must agree on both sides.
+pub(crate) fn same_display(a: Option<&str>, b: Option<&str>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => DisplayText::new(a.trim()).equivalent(b, None),
+        _ => a == b,
+    }
+}
+
 impl DisplayText {
+    fn new(text: &str) -> Self {
+        Self {
+            text: text.to_owned(),
+            quantity: quantity(text).map(|(value, unit)| (value, unit.to_owned())),
+        }
+    }
+
     // A separately declared unit qualifies the plugin's bare number, never the user's request.
     fn equivalent(&self, label: &str, units: Option<&str>) -> bool {
         let label = label.trim();

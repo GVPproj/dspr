@@ -11,6 +11,8 @@ use std::time::Duration;
 
 #[path = "native_cli/artifacts.rs"]
 mod artifacts;
+#[path = "native_cli/compare.rs"]
+mod compare;
 #[path = "support/contract.rs"]
 mod contract;
 #[path = "native_cli/curves.rs"]

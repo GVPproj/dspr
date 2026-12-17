@@ -111,7 +111,7 @@
 +        "instrument" => vec![class(0x79000103, "plughost test instrument", LATENCY, "Instrument")],
 +        variant_name => {
 +            let delay = match variant_name {
-+                "zero" | "cubic" | "cubic-strong" | "cubic-noise" => 0,
++                "zero" | "right-half" | "cubic" | "cubic-strong" | "cubic-noise" => 0,
 +                "delay37" | "hidden37" => 37,
 +                _ => LATENCY,
 +            };
@@ -175,7 +175,7 @@
          for (channel, line) in lines.iter_mut().enumerate() {
 +            let state = &mut history[channel];
              // SAFETY: the host passes `frames` samples in each of the bus's channels, which
-@@ -475,3 +607,28 @@
+@@ -475,3 +607,29 @@
                  line.push_back(value);
 -                *out = from_f64(line.pop_front().unwrap_or_default() * gains[index]);
 +                let delayed = line.pop_front().unwrap_or_default() * gains[index];
@@ -202,6 +202,7 @@
 +                    "infinity" | "drift" if channel == 1 && frame == LATENCY + 7 => f64::INFINITY,
 +                    "drift" if frame < 4096 => delayed * 0.5,
 +                    "nonfinite" => f64::NAN,
++                    "right-half" if channel == 1 => delayed * 0.5,
 +                    _ => delayed,
 +                });
              }

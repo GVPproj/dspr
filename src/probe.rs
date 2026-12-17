@@ -261,6 +261,29 @@ pub enum Single {
 }
 
 impl Single {
+    /// Prepare one tone or WAV for two levels-only observations. Each helper
+    /// gets a private copy for its latency flush.
+    pub(crate) fn pair(self, options: Options) -> Result<([Plan; 2], String), Diagnostic> {
+        if !matches!(self, Self::Tone(_) | Self::Wav { .. }) {
+            return Err(Diagnostic::invalid("invalid_probe", "expected tone or WAV"));
+        }
+        let mut first = self.plan(options)?;
+        let digest = if let Some(source) = &first.source {
+            source.sample_sha256.clone()
+        } else {
+            let input = first.input(0)?;
+            let digest = sample_sha256(&input);
+            first.prepared = Some(input.into());
+            digest
+        };
+        let mut second = Plan::base(first.settings, first.probe, first.measurement.clone());
+        second.prepared = first.prepared.clone();
+        second.source = first.source.clone();
+        first.comparison = true;
+        second.comparison = true;
+        Ok(([first, second], digest))
+    }
+
     pub fn plan(self, options: impl Into<Options>) -> Result<Plan, Diagnostic> {
         let options = options.into();
         let settings = options.generated();
@@ -307,6 +330,12 @@ pub struct Plan {
     pub probe: Probe,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<Box<Source>>,
+    /// Decoded WAV or a generated stimulus prepared once for two renders.
+    #[serde(skip)]
+    prepared: Option<std::sync::Arc<[Vec<f32>]>>,
+    /// Compare requires stable readback even for controls without an override.
+    #[serde(skip)]
+    pub(crate) comparison: bool,
     pub settling: Range<usize>,
     pub measurement: Range<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -350,6 +379,8 @@ impl Plan {
             settings,
             probe,
             source: None,
+            prepared: None,
+            comparison: false,
             settling: 0..measurement.start,
             measurement,
             fft: None,
@@ -455,9 +486,9 @@ impl Plan {
 
     /// Prepare one buffer per channel. Latency flush is not part of the input.
     pub fn input(&self, latency_frames: u32) -> Result<Vec<Vec<f32>>, Diagnostic> {
-        if let Some(source) = &self.source {
-            check_budget(source.frames, latency_frames)?;
-            return Ok(source.samples.clone());
+        if let Some(samples) = &self.prepared {
+            check_budget(samples[0].len(), latency_frames)?;
+            return Ok(samples.to_vec());
         }
         Ok(vec![
             self.stimulus(latency_frames)?;
@@ -504,7 +535,19 @@ impl Plan {
     }
 }
 
-#[derive(Serialize)]
+/// Fingerprint the full input in frame-major layout order, without latency flush.
+fn sample_sha256(channels: &[Vec<f32>]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    for frame in 0..channels[0].len() {
+        for channel in channels {
+            hash.update(channel[frame].to_le_bytes());
+        }
+    }
+    format!("{:x}", hash.finalize())
+}
+
+#[derive(Clone, Serialize)]
 pub struct Plugin {
     pub bundle: PathBuf,
     pub format: Format,
@@ -527,6 +570,25 @@ pub struct EffectiveParameter {
     pub setting: Option<crate::controls::Setting>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_mismatch: Option<ReadbackMismatch>,
+}
+
+/// Compare readbacks by ID, never enumeration order or read-only meter values.
+pub(crate) fn editable_controls(
+    parameters: &[EffectiveParameter],
+) -> Result<std::collections::BTreeMap<u64, &EffectiveParameter>, Diagnostic> {
+    let mut controls = std::collections::BTreeMap::new();
+    for p in parameters.iter().filter(|p| p.editable) {
+        if p.effective_normalized.is_none() || controls.insert(p.id, p).is_some() {
+            return Err(Diagnostic::invalid(
+                "readback_mismatch",
+                format!(
+                    "missing or ambiguous effective position for #{} {}",
+                    p.id, p.title
+                ),
+            ));
+        }
+    }
+    Ok(controls)
 }
 
 #[derive(Serialize)]
@@ -656,8 +718,17 @@ pub fn analyze_channels(
         )
     };
     let input = inputs[0].as_ref();
-    if let Some(source) = &plan.source {
-        if !source.matches(inputs) {
+    if let Some(prepared) = &plan.prepared {
+        let matches = inputs.len() == prepared.len()
+            && inputs.iter().zip(prepared.iter()).all(|(input, expected)| {
+                let actual = input.as_ref();
+                actual.len() == expected.len()
+                    && actual
+                        .iter()
+                        .zip(expected)
+                        .all(|(a, b)| a.to_bits() == b.to_bits())
+            });
+        if !matches {
             return Err(missing());
         }
     } else if inputs.iter().skip(1).any(|s| s.as_ref() != input) {
@@ -793,6 +864,31 @@ pub struct Report {
     #[serde(rename = "error", skip_serializing_if = "Option::is_none")]
     pub rejection: Option<Diagnostic>,
     pub diagnostics: Vec<String>,
+}
+
+impl Report {
+    /// Show requested edits alongside their resolved positions and readback.
+    pub fn print_settings(&self) {
+        for p in &self.parameters {
+            if let Some(setting) = &p.setting {
+                let rounded = if setting.quantized {
+                    " (quantized)"
+                } else {
+                    ""
+                };
+                println!(
+                    "#{} {}: {} → {}{rounded}, effective {} ({})",
+                    p.id,
+                    p.title,
+                    setting.original.request,
+                    setting.resolved_normalized,
+                    p.effective_normalized
+                        .map_or_else(|| "unknown".into(), |v| v.to_string()),
+                    p.display.as_deref().unwrap_or("unknown")
+                );
+            }
+        }
+    }
 }
 
 pub fn run(

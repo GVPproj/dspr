@@ -10,7 +10,6 @@ use crate::host::Diagnostic;
 use crate::probe::{self, Plan, Probe, Settings};
 use clap::Subcommand;
 use serde::Serialize;
-use std::collections::BTreeMap;
 use std::path::Path;
 
 const MAX_POINTS: usize = 256;
@@ -297,16 +296,7 @@ pub(crate) fn verify_point(
             "no audio returned",
         ));
     }
-    let mut positions = BTreeMap::new();
-    for p in tone.parameters.iter().filter(|p| p.editable) {
-        let value = p.effective_normalized.ok_or_else(|| {
-            Diagnostic::invalid(
-                "readback_mismatch",
-                format!("unknown effective position for #{} {}", p.id, p.title),
-            )
-        })?;
-        positions.insert(p.id, value);
-    }
+    let mut positions = probe::editable_controls(&tone.parameters)?;
     let Some(first) = first else { return Ok(()) };
     let plugin = &first.plugin;
     if plugin.binary_sha256 != tone.plugin.binary_sha256 || plugin.class_id != tone.plugin.class_id
@@ -317,7 +307,11 @@ pub(crate) fn verify_point(
         ));
     }
     for p in first.parameters.iter().filter(|p| p.editable) {
-        if positions.remove(&p.id) != p.effective_normalized {
+        if positions
+            .remove(&p.id)
+            .and_then(|current| current.effective_normalized)
+            != p.effective_normalized
+        {
             return Err(Diagnostic::invalid(
                 "readback_mismatch",
                 format!(
