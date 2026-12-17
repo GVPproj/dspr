@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "dspr compare v1",
+  "type": "object", "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": { "const": 1 },
+    "reference": { "$ref": "#/$defs/side" },
+    "candidate": { "$ref": "#/$defs/side" },
+    "channels": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "#/$defs/comparison" } },
+    "error": { "$ref": "measure-v1.schema.json#/properties/error" },
+    "artifacts": {
+      "$ref": "measure-v1.schema.json#/$defs/artifacts",
+      "properties": {
+        "plots": false,
+        "audio": {
+          "items": { "properties": { "case_index": { "const": 1 } } },
+          "anyOf": [
+            { "prefixItems": [{ "$ref": "#/$defs/point_1" }, { "$ref": "#/$defs/point_2" }], "items": false },
+            { "prefixItems": [{ "$ref": "#/$defs/point_2" }], "items": false }
+          ]
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "required": ["error"], "additionalProperties": false,
+      "properties": { "version": true, "error": true, "artifacts": { "properties": { "audio": { "const": [] } } } }
+    },
+    { "required": ["reference", "candidate", "error"], "properties": { "channels": false } },
+    {
+      "required": ["reference", "candidate", "channels"],
+      "properties": {
+        "error": false,
+        "reference": { "$ref": "#/$defs/usable" }, "candidate": { "$ref": "#/$defs/usable" }
+      },
+      "if": { "properties": { "channels": { "maxItems": 1 } } },
+      "then": { "properties": {
+        "channels": { "$ref": "measure-v1.schema.json#/$defs/mono_capture/properties/outputs" },
+        "reference": { "$ref": "#/$defs/mono" }, "candidate": { "$ref": "#/$defs/mono" }
+      } },
+      "else": { "properties": {
+        "channels": { "$ref": "measure-v1.schema.json#/$defs/stereo_capture/properties/outputs" },
+        "reference": { "$ref": "#/$defs/stereo" }, "candidate": { "$ref": "#/$defs/stereo" }
+      } }
+    }
+  ],
+  "dependentSchemas": {
+    "artifacts": {
+      "if": { "properties": { "reference": { "$ref": "#/$defs/mono" }, "candidate": { "$ref": "#/$defs/mono" } } },
+      "then": { "properties": { "artifacts": { "properties": { "audio": { "items": { "properties": { "channels": { "const": ["mono"] } } } } } } } },
+      "else": { "properties": { "artifacts": { "properties": { "audio": { "items": { "properties": { "channels": { "const": ["left", "right"] } } } } } } } },
+      "allOf": [{
+        "if": { "properties": { "artifacts": { "properties": { "audio": { "contains": { "$ref": "#/$defs/point_1" } } } } } },
+        "then": { "properties": { "reference": { "$ref": "#/$defs/non_finite" } } }
+      }, {
+        "if": { "properties": { "artifacts": { "properties": { "audio": { "contains": { "$ref": "#/$defs/point_2" } } } } } },
+        "then": { "properties": { "candidate": { "$ref": "#/$defs/non_finite" } } }
+      }]
+    }
+  },
+  "$defs": {
+    "side": {
+      "type": "object", "unevaluatedProperties": false,
+      "properties": { "error": { "$ref": "measure-v1.schema.json#/properties/error" } },
+      "oneOf": [
+        { "required": ["error"], "maxProperties": 1 },
+        {
+          "$ref": "measure-v1.schema.json#observation",
+          "required": ["sample_sha256", "frames"],
+          "properties": {
+            "probe": { "properties": { "type": { "enum": ["tone", "wav"] } } },
+            "analyze": false, "distortion_plan": false,
+            "sample_sha256": {
+              "description": "SHA-256 of all input frames as interleaved little-endian float32 in layout order.",
+              "$ref": "measure-v1.schema.json#/$defs/source/properties/sample_sha256"
+            },
+            "frames": { "$ref": "measure-v1.schema.json#/$defs/source/properties/frames" }
+          },
+          "anyOf": [{ "$ref": "#/$defs/mono" }, { "$ref": "#/$defs/stereo" }],
+          "if": { "properties": { "channels": { "items": { "$ref": "measure-v1.schema.json#/$defs/finite_channel" } } } },
+          "then": { "properties": { "first_non_finite": { "type": "null" } } },
+          "else": { "$ref": "#/$defs/non_finite" }
+        }
+      ]
+    },
+    "mono": {
+      "properties": {
+        "settings": { "properties": { "layout": { "const": "mono" } } },
+        "channels": { "$ref": "measure-v1.schema.json#/$defs/mono_capture/properties/outputs" },
+        "first_non_finite": { "properties": { "channel": { "const": "mono" } } }
+      }
+    },
+    "stereo": {
+      "properties": {
+        "settings": { "properties": { "layout": { "const": "stereo" } } },
+        "channels": { "$ref": "measure-v1.schema.json#/$defs/stereo_capture/properties/outputs" },
+        "first_non_finite": { "properties": { "channel": { "enum": ["left", "right"] } } }
+      }
+    },
+    "usable": {
+      "required": ["channels"], "properties": { "error": false, "first_non_finite": { "type": "null" } }
+    },
+    "non_finite": {
+      "required": ["first_non_finite"], "properties": { "first_non_finite": { "type": "object" } },
+      "if": { "properties": { "first_non_finite": { "properties": { "channel": { "const": "right" } } } } },
+      "then": { "properties": { "channels": { "prefixItems": [true, { "not": { "$ref": "measure-v1.schema.json#/$defs/finite_channel" } }] } } },
+      "else": { "properties": { "channels": { "prefixItems": [{ "not": { "$ref": "measure-v1.schema.json#/$defs/finite_channel" } }] } } }
+    },
+    "comparison": {
+      "type": "object", "additionalProperties": false,
+      "required": ["channel", "residual", "deltas"],
+      "properties": {
+        "channel": true,
+        "residual": { "$ref": "measure-v1.schema.json#/$defs/levels" },
+        "deltas": {
+          "type": "array", "minItems": 6, "maxItems": 6,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["metric", "unit", "value"],
+            "properties": { "metric": true, "unit": true, "value": { "type": ["number", "null"] } }
+          },
+          "allOf": [{ "prefixItems": [
+            { "properties": { "metric": { "const": "peak" }, "unit": { "const": "linear" } } },
+            { "properties": { "metric": { "const": "rms" }, "unit": { "const": "linear" } } },
+            { "properties": { "metric": { "const": "peak_dbfs" }, "unit": { "const": "dB" } } },
+            { "properties": { "metric": { "const": "rms_dbfs" }, "unit": { "const": "dB" } } },
+            { "properties": { "metric": { "const": "dc_offset" }, "unit": { "const": "linear" } } },
+            { "properties": { "metric": { "const": "gain_db" }, "unit": { "const": "dB" } } }
+          ] }]
+        }
+      }
+    },
+    "point_1": {
+      "properties": {
+        "point_index": { "const": 1 }, "input": { "const": "case-1-point-1-input.wav" }, "output": { "const": "case-1-point-1-output.wav" }
+      }
+    },
+    "point_2": {
+      "properties": {
+        "point_index": { "const": 2 }, "input": { "const": "case-1-point-2-input.wav" }, "output": { "const": "case-1-point-2-output.wav" }
+      }
+    }
+  }
+}

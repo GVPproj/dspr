@@ -188,5 +188,6 @@ For generated probes, both channels default to the same signal at 48 kHz in bloc
 (end excluded). Low tones get at least ten cycles. The readings already
 account for declared latency.
 
-Next, [check the delay](impulse.md), [measure settling and compressor timing](dynamics.md),
+Next, [compare two builds on the same tone or WAV](compare.md),
+[check the delay](impulse.md), [measure settling and compressor timing](dynamics.md),
 [test a limit](test.md) or [plot a curve](curves.md).

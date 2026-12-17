@@ -192,7 +192,7 @@ impl Bundle {
             [plugin] => Ok(plugin),
             _ => Err(Diagnostic::invalid(
                 "ambiguous_class",
-                "multiple effects; use dspr inspect and pass --class-id",
+                "multiple effects; use dspr inspect and specify the effect class ID",
             )),
         }
     }

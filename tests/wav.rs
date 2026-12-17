@@ -163,18 +163,24 @@ fn window_changes_readings_without_trimming_or_padding_input() {
 }
 
 fn reject(path: &Path, flags: &[&str], kind: &str) {
-    let result = Command::new(env!("CARGO_BIN_EXE_dspr"))
-        .args(["measure", "missing.vst3", "wav"])
-        .arg(path)
-        .args(flags)
-        .arg("--json")
-        .output()
-        .unwrap();
-    let exit = if kind == "non_finite_input" { 1 } else { 2 };
-    assert_eq!(result.status.code(), Some(exit), "{result:?}");
-    let doc: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert_eq!(doc["version"], 1);
-    assert_eq!(doc["error"]["kind"], kind, "{doc}");
+    for args in [
+        &["measure", "missing.vst3", "wav"][..],
+        &["compare", "a.vst3", "b.vst3", "wav"],
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_dspr"))
+            .args(args)
+            .arg(path)
+            .args(flags)
+            .arg("--json")
+            .output()
+            .unwrap();
+        let exit = if kind == "non_finite_input" { 1 } else { 2 };
+        assert_eq!(result.status.code(), Some(exit), "{result:?}");
+        let doc: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(doc["version"], 1);
+        assert_eq!(doc["error"]["kind"], kind, "{doc}");
+        assert!(doc.get("reference").is_none());
+    }
 }
 
 #[test]

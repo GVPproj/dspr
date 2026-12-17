@@ -60,6 +60,32 @@ fn error(args: &[&str], kind: &str) {
 }
 
 #[test]
+fn compare_requires_two_explicit_builds_and_a_valid_input() {
+    let help = run(&["compare", "--help"], 0);
+    for word in [
+        "<REFERENCE>",
+        "<CANDIDATE>",
+        "tone",
+        "wav",
+        "--reference-class-id",
+        "--candidate-class-id",
+        "--artifacts",
+    ] {
+        assert!(help.contains(word), "{help}");
+    }
+    error(&["compare", "ref.vst3", "tone", "--json"], "usage");
+    for (args, kind) in [
+        (&["silence"][..], "usage"),
+        (&["tone", "--frequency-hz", "24000"], "invalid_frequency"),
+        (&["tone", "--set-normalized", "Gain=2"], "invalid_parameter"),
+    ] {
+        let mut command = vec!["compare", "a.vst3", "b.vst3", "--json"];
+        command.extend(args);
+        error(&command, kind);
+    }
+}
+
+#[test]
 fn coherent_line_probes_reject_bad_requests_before_plugin_load() {
     for (probe, flags, kind) in [
         (

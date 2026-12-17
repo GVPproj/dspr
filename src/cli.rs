@@ -47,6 +47,16 @@ pub enum Command {
         #[command(subcommand)]
         probe: crate::curve::Measurement,
     },
+    /// Compare two trusted builds on the same input, candidate minus reference.
+    ///
+    /// Render once per build in fresh helpers. Shared control edits apply to
+    /// both. Remove only declared latency; do not align, normalize or set a
+    /// pass threshold. A completed comparison exits 0 even for a nonzero residual.
+    #[command(
+        mut_subcommands = Overrides::augment_args,
+        after_help = "Example: dspr compare ./old/Filter.vst3 ./new/Filter.vst3 tone --json"
+    )]
+    Compare(crate::compare::Comparison),
     /// Run a v1 YAML suite against a trusted effect, in a fresh instance per point.
     ///
     /// Check distortion at exact drives and harmonic orders, use another
@@ -125,7 +135,7 @@ impl FromArgMatches for Overrides {
 
     fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> Result<(), clap::Error> {
         // Indices restart at the probe. Merge the two flags within each level,
-        // then append the probe's occurrences after measure's.
+        // then append the probe's occurrences after the parent's.
         let probe = matches.subcommand().map(|(_, args)| args);
         for args in std::iter::once(matches).chain(probe) {
             let mut ordered = Vec::new();

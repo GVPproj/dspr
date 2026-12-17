@@ -13,6 +13,7 @@ enum Report {
     Scan { candidates: Vec<Candidate> },
     Inspect(Inspection),
     Measure(Box<dspr::probe::Report>),
+    Compare(Box<dspr::compare::Report>),
     Curve(curve::Report),
     Test(suite::Report),
     Error { error: Diagnostic },
@@ -75,6 +76,7 @@ fn execute(command: Command, artifacts: &mut Artifacts) -> Result<Report, Diagno
                 )?),
             }
         }
+        Command::Compare(options) => Report::Compare(Box::new(options.run(artifacts)?)),
         Command::Test { suite, plugin, .. } => Report::Test(suite::run_with_artifacts(
             &suite,
             plugin.as_deref(),
@@ -106,6 +108,7 @@ impl Document {
         }
         match &self.report {
             Report::Error { error } => error.exit,
+            Report::Compare(r) => r.exit_code(),
             Report::Curve(r) => r.exit_code(),
             Report::Test(r) => r.exit_code,
             Report::Measure(r) => match &r.rejection {
@@ -124,6 +127,7 @@ impl Document {
         match &self.report {
             Report::Error { error } => eprintln!("{}: {}", error.kind, error.message),
             Report::Measure(r) => print_measurement(r),
+            Report::Compare(r) => r.print(),
             Report::Curve(r) => r.print(),
             Report::Test(r) => r.print(),
             Report::Scan { candidates } => print_candidates(candidates),
@@ -137,6 +141,7 @@ impl Document {
 
 fn run(command: Command, json: bool) -> Result<ExitCode, Diagnostic> {
     let mut artifacts = match &command {
+        Command::Compare(options) => options.artifacts.clone().map(Artifacts::new),
         Command::Measure { artifacts, .. } | Command::Test { artifacts, .. } => {
             artifacts.clone().map(Artifacts::new)
         }
@@ -150,6 +155,7 @@ fn run(command: Command, json: bool) -> Result<ExitCode, Diagnostic> {
     if let Some(destination) = &mut artifacts {
         destination.save_settings(match &report {
             Report::Measure(r) => vec![Resolved::new(1, 1, r)],
+            Report::Compare(r) => r.resolved(),
             Report::Curve(r) => r.resolved(),
             Report::Test(r) => r.resolved(),
             _ => Vec::new(),

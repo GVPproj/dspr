@@ -49,10 +49,41 @@ failure raises the code to 3 even when every assertion passed.
 Use a new or empty artifact directory. Resolve links relative to it. Plot and
 WAV numbers start at one in report order, not failure order.
 
+## Read a comparison
+
+For [`dspr compare`](compare.md), exit 0 means the comparison completed,
+**not** that the outputs matched. Start with `version: 1` and check `error`.
+An early failure can return just those two fields. Otherwise:
+
+1. `reference` and `candidate` each contain a `measure` observation directly,
+   without `version` or `artifacts`, plus `frames` and `sample_sha256`. A
+   failed helper leaves only `error` on its side. A rejected observation
+   retains its report alongside `error` for diagnosis. A failed comparison
+   has a top-level `error` instead of top-level `channels`.
+2. Verify each `plugin` (including `binary_sha256`), `parameters` and
+   `latency_frames`. Match rate, layout, block size, `settling`, `measurement`,
+   `frames` and `sample_sha256`. The hash covers all input frames as
+   interleaved little-endian float32, including settling and any WAV frames
+   after the window, excluding latency flush. `source.file_sha256` identifies
+   the WAV bytes instead.
+3. Read each side’s own `channels` for input, output and gain. Top-level
+   `channels` describe **candidate minus reference**. `residual` measures
+   the subtracted samples. Exact silence has `silent: true`, zero linear
+   peak and RMS, and `null` dBFS levels. `deltas` subtracts like readings:
+   select by `metric` and `unit`. `peak`, `rms` and `dc_offset` are linear;
+   `peak_dbfs`, `rms_dbfs` and `gain_db` differences are in dB. A `null`
+   delta `value` means unavailable, not zero.
+
+As with `measure`, `--artifacts` saves the report and settings. Point 1 is
+reference, point 2 candidate. Only non-finite audio triggers failure WAVs,
+not a nonzero residual. The input copy can contain the entire source file’s
+audio. Keep it private and never play invalid output.
+
 ## Version 1 schemas
 
 - [Scan and inspect](catalog-v1.schema.json)
 - [Tone, WAV, silence, spectrum, noise, sweep, impulse, step, envelope, IMD and foldback](measure-v1.schema.json)
+- [Tone and WAV comparisons](compare-v1.schema.json)
 - [Response, transfer and distortion](curve-v1.schema.json)
 - [Suite input](suite-v1.schema.json) and [test report](test-v1.schema.json)
 - [Resolved settings](settings-v1.schema.json)

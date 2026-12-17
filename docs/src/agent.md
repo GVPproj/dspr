@@ -15,11 +15,26 @@ plugin code, and the helper isn’t a sandbox.
 [Install dspr](install.md) on Apple Silicon macOS 15+ and start the agent
 from a shell with `dspr` on `PATH`. For reusable instructions, save
 [dspr-analyze](https://github.com/GVPproj/dspr/blob/main/skills/dspr-analyze/SKILL.md)
-as `.agents/skills/dspr-analyze/SKILL.md` in your project. Ask the agent to
-read it if it doesn’t discover skills automatically.
+or [dspr-compare](https://github.com/GVPproj/dspr/blob/main/skills/dspr-compare/SKILL.md)
+as `.agents/skills/NAME/SKILL.md` in your project, replacing `NAME` with the
+skill name. Ask the agent to read it if it doesn’t discover skills automatically.
 
 If you see `no_host`, nothing was measured. You can give the agent a saved
 JSON report instead. Ask it to label those readings as captured, not reproduced.
+
+## Ask what changed between builds
+
+With the [comparison fixtures and asymmetric WAV](compare.md#try-a-custom-signal),
+substitute the path to your file:
+
+> Use dspr-compare on my trusted `target/fixtures/zero/plughost-test-delay.vst3`
+> (reference) and `target/fixtures/right-half/plughost-test-delay.vst3`
+> (candidate). Run the default tone, then `/path/to/pulses.wav` in blocks
+> of three frames. Before interpreting either result, verify both bundle
+> paths, classes, binary hashes and effective controls. Match the two input
+> sample fingerprints, frame counts and windows within each run. Which
+> channel changed? Show gain and RMS deltas separately from residual RMS
+> and signed DC. Explain the sign of the WAV residual. Don’t save audio.
 
 ## Ask for a filter regression
 
