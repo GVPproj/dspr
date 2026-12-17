@@ -16,6 +16,7 @@
 - [Find a delay with an impulse](impulse.md)
 - [Measure settling and compressor timing](dynamics.md)
 - [Separate harmonics from residual noise](distortion.md)
+- [Check two-tone products and foldback](lines.md)
 - [Ask an agent](agent.md)
 
 # Reference

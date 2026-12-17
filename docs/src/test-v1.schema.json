@@ -213,7 +213,7 @@
         "status": { "$ref": "#/$defs/status" },
         "window_frames": { "type": ["array", "null"], "minItems": 2, "maxItems": 2, "items": { "type": "integer", "minimum": 0 } },
         "assertions": { "type": "array" },
-        "observation": { "$ref": "measure-v1.schema.json" }
+        "observation": { "$ref": "measure-v1.schema.json", "properties": { "line_source": false } }
       },
       "allOf": [
         {

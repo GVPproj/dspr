@@ -4,6 +4,7 @@
 mod distortion;
 mod envelope;
 mod impulse;
+mod lines;
 pub(crate) mod plot;
 mod spectrum;
 mod step;
@@ -205,7 +206,18 @@ impl Artifacts {
         };
         if let (Some(grid), Some(spectrum)) = (&report.plan.fft, &analysis.spectrum) {
             self.save_plot(case_index, "spectrum", |writer| {
-                spectrum::write(writer, case_index, &report.plugin.name, grid, spectrum)
+                if analysis.imd.is_some() || analysis.foldback.is_some() {
+                    lines::write(
+                        writer,
+                        case_index,
+                        &report.plugin.name,
+                        grid,
+                        spectrum,
+                        analysis,
+                    )
+                } else {
+                    spectrum::write(writer, case_index, &report.plugin.name, grid, spectrum)
+                }
             });
             return;
         }

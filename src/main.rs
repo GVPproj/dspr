@@ -187,6 +187,24 @@ fn print_measurement(report: &dspr::probe::Report) {
             level_dbfs_peak,
         } => println!("tone {frequency_hz} Hz at {level_dbfs_peak} dBFS peak"),
         dspr::probe::Probe::Silence => println!("silence"),
+        dspr::probe::Probe::Imd(p) => {
+            println!("{}-style IMD", p.preset);
+            for (label, tone) in ["A", "B"]
+                .iter()
+                .zip(&report.plan.line_source.as_ref().unwrap().components)
+            {
+                println!(
+                    "  {label}: {} Hz {:.4} dBFS peak, sine phase {}°",
+                    tone.frequency_hz,
+                    20. * tone.peak.log10(),
+                    tone.phase_deg
+                );
+            }
+        }
+        dspr::probe::Probe::Foldback(p) => println!(
+            "foldback {:?} {} Hz at {} dBFS sample peak, H2–H{}",
+            p.waveform, p.frequency_hz, p.level_dbfs_peak, p.max_order
+        ),
         dspr::probe::Probe::Impulse(pulse) => println!("{pulse}"),
         dspr::probe::Probe::Step(step) => println!("{step}"),
         dspr::probe::Probe::Envelope(envelope) => println!("{envelope}"),
@@ -199,7 +217,7 @@ fn print_measurement(report: &dspr::probe::Report) {
         eprintln!("{}: {}", error.kind, error.message);
     }
     if report.analysis.is_some() {
-        if report.rejection.is_some() {
+        if report.parameters.iter().any(|p| p.first_mismatch.is_some()) {
             println!("Rejected settings: readings are diagnostic only");
         }
         println!(
@@ -283,6 +301,12 @@ fn print_measurement(report: &dspr::probe::Report) {
     analysis.print_timing();
     if let (Some(fft), Some(spectrum)) = (&report.plan.fft, &analysis.spectrum) {
         spectrum.print(fft);
+    }
+    if let Some(imd) = &analysis.imd {
+        imd.print();
+    }
+    if let Some(foldback) = &analysis.foldback {
+        foldback.print();
     }
 }
 

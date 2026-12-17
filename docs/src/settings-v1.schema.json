@@ -15,7 +15,7 @@
         "dependentSchemas": {
           "analyze": { "$ref": "measure-v1.schema.json#analysis_fft" },
           "distortion_plan": { "$ref": "measure-v1.schema.json#/$defs/distortion_tone" },
-          "fft": { "properties": { "probe": { "properties": { "type": { "enum": ["tone", "noise"] } } } } }
+          "probe": { "$ref": "measure-v1.schema.json#/$defs/fft_plan" }
         },
         "properties": {
           "case_index": { "type": "integer", "minimum": 1 },
@@ -27,6 +27,7 @@
           "probe": { "$ref": "measure-v1.schema.json#probe" },
           "analyze": { "$ref": "measure-v1.schema.json#analyze" },
           "fft": { "$ref": "measure-v1.schema.json#/$defs/fft" },
+          "line_source": { "$ref": "measure-v1.schema.json#/$defs/line_source" },
           "distortion_plan": { "$ref": "measure-v1.schema.json#/$defs/distortion_plan" },
           "stimulus": { "$ref": "measure-v1.schema.json#/$defs/stimulus" },
           "settling": { "$ref": "measure-v1.schema.json#/$defs/window" },
