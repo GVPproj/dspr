@@ -156,8 +156,10 @@ once, even for a shorter measurement. File plus latency must fit in
 2,880,000 frames. By default all source frames count. `--settle-ms` skips
 a prefix **for analysis only**; `--measure-ms` selects a length after it
 (default: through EOF). Both round up to frames. An empty or incomplete
-window fails before loading the plugin (exit 2). A NaN or infinity anywhere
-in the file also stops the run before loading (exit 1).
+window fails before loading the plugin (exit 2). dspr checks the rate, layout
+and window before checking samples. For a valid request, a NaN or infinity
+anywhere in the file stops the run before loading (exit 1). A device read
+failure is an execution error (exit 3).
 
 Compare `source.sample_sha256` (here `728f888c…`) over **all** decoded
 samples as interleaved little-endian float32, along with rate, layout,

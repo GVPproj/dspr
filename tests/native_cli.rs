@@ -33,6 +33,8 @@ mod suite;
 mod sweep;
 #[path = "native_cli/wav.rs"]
 mod wav;
+#[path = "support/wav.rs"]
+mod wav_fixture;
 
 const DSPR: &str = env!("CARGO_BIN_EXE_dspr");
 const VST: &str = "target/fixtures/plughost-test-delay.vst3";

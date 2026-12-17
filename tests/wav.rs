@@ -2,7 +2,7 @@
 mod wav;
 
 use dspr::probe::{Layout, Options, Plan, analyze_channels};
-use hound::{SampleFormat, WavSpec, WavWriter};
+use hound::{SampleFormat, WavSpec};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -17,7 +17,7 @@ const OPTIONS: Options = Options {
 };
 
 fn float(path: &Path, channels: u16, samples: &[f32]) {
-    let mut writer = WavWriter::create(
+    wav::write(
         path,
         WavSpec {
             channels,
@@ -25,12 +25,8 @@ fn float(path: &Path, channels: u16, samples: &[f32]) {
             bits_per_sample: 32,
             sample_format: SampleFormat::Float,
         },
-    )
-    .unwrap();
-    for sample in samples {
-        writer.write_sample(*sample).unwrap();
-    }
-    writer.finalize().unwrap();
+        samples,
+    );
 }
 
 #[test]
@@ -105,6 +101,45 @@ fn pcm_identity_covers_every_sample_but_not_the_path_header_or_flush() {
 }
 
 #[test]
+fn exact_frame_boundaries_round_trip_but_any_extra_time_rounds_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("boundary.wav");
+    for (sample_rate, frames) in [(50_000, 7), (44_100, 3)] {
+        let spec = WavSpec {
+            channels: 1,
+            sample_rate,
+            bits_per_sample: 16,
+            sample_format: SampleFormat::Int,
+        };
+        wav::write(&path, spec, &vec![1_i16; frames]);
+        let ms = Plan::wav(&path, OPTIONS).unwrap().settings.measure_ms;
+        let options = Options {
+            measure_ms: Some(ms),
+            ..OPTIONS
+        };
+        assert_eq!(Plan::wav(&path, options).unwrap().measurement, 0..frames);
+        let longer = Options {
+            measure_ms: Some(ms.next_up()),
+            ..OPTIONS
+        };
+        assert_eq!(
+            Plan::wav(&path, longer).err().unwrap().kind,
+            "unavailable_window"
+        );
+
+        wav::write(&path, spec, &vec![1_i16; frames * 2]);
+        let options = Options {
+            settle_ms: Some(ms),
+            ..options
+        };
+        assert_eq!(
+            Plan::wav(&path, options).unwrap().measurement,
+            frames..2 * frames
+        );
+    }
+}
+
+#[test]
 fn window_changes_readings_without_trimming_or_padding_input() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("window.wav");
@@ -176,6 +211,10 @@ fn bad_files_and_requests_fail_before_loading_a_plugin() {
         float(&path, 1, &[0., 0., bad]);
         reject(&path, &["--measure-ms", "0.02"], "non_finite_input");
     }
+    // Invalid requests take precedence over non-finite samples.
+    reject(&path, &["--layout", "stereo"], "source_mismatch");
+    reject(&path, &["--sample-rate-hz", "48000"], "source_mismatch");
+    reject(&path, &["--measure-ms", "1"], "unavailable_window");
     fs::File::create(&path)
         .unwrap()
         .set_len(24_000_000)

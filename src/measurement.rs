@@ -1,4 +1,4 @@
-#[derive(Debug, Clone, Copy, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub struct Levels {
     pub peak: f64,
     pub rms: f64,

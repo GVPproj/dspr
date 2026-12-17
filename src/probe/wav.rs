@@ -2,12 +2,12 @@
 //! a decoder stopping at the first data chunk alone could miss a truncated file
 //! or a second region of audio.
 
-use super::{FRAME_BUDGET, Layout, Options, Plan, Probe, SAMPLE_RATES, Settings};
+use super::{FRAME_BUDGET, Layout, Options, Plan, Probe, SAMPLE_RATES, Settings, duration_frames};
 use crate::host::Diagnostic;
 use hound::{SampleFormat, WavReader};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::Path;
 
 #[derive(Debug, Serialize)]
@@ -21,6 +21,34 @@ pub struct Source {
     pub(super) samples: Vec<Vec<f32>>,
 }
 
+impl Source {
+    pub(super) fn matches(&self, inputs: &[impl AsRef<[f32]>]) -> bool {
+        inputs.len() == self.samples.len()
+            && inputs.iter().zip(&self.samples).all(|(input, expected)| {
+                let actual = input.as_ref();
+                actual.len() == self.frames
+                    && actual
+                        .iter()
+                        .zip(expected)
+                        .all(|(a, b)| a.to_bits() == b.to_bits())
+            })
+    }
+}
+
+fn io_error(path: &Path, error: io::Error) -> Diagnostic {
+    use io::ErrorKind::*;
+    let message = format!("{}: {error}", path.display());
+    match error.kind() {
+        NotFound | NotADirectory | PermissionDenied | InvalidInput | IsADirectory
+        | InvalidFilename => invalid(message),
+        _ => Diagnostic {
+            kind: "wav_io",
+            message,
+            exit: 3,
+        },
+    }
+}
+
 fn invalid(message: impl Into<String>) -> Diagnostic {
     Diagnostic::invalid("invalid_wav", message)
 }
@@ -30,7 +58,7 @@ impl Plan {
     /// selected analysis window ends early. No generated pre-roll or padding.
     pub fn wav(path: &Path, options: Options) -> Result<Self, Diagnostic> {
         const LIMIT: u64 = (FRAME_BUDGET * 8 + 68) as u64;
-        let io = |e: std::io::Error| invalid(format!("{}: {e}", path.display()));
+        let io = |e| io_error(path, e);
         if !path.metadata().map_err(io)?.is_file() {
             return Err(invalid("expected a regular WAV file"));
         }
@@ -40,7 +68,15 @@ impl Plan {
         }
         let mut bytes = Vec::new();
         file.take(LIMIT + 1).read_to_end(&mut bytes).map_err(io)?;
-        let (source, sample_rate_hz, layout) = decode(&bytes)?;
+        decode(&bytes, options)
+    }
+
+    fn wav_window(
+        options: Options,
+        sample_rate_hz: u32,
+        layout: Layout,
+        frames: usize,
+    ) -> Result<Self, Diagnostic> {
         if options.sample_rate_hz.is_some_and(|r| r != sample_rate_hz)
             || options.layout.is_some_and(|l| l != layout)
         {
@@ -53,8 +89,8 @@ impl Plan {
         }
         let rate = f64::from(sample_rate_hz);
         let settle_ms = options.settle_ms.unwrap_or(0.0);
-        let start = (settle_ms * rate / 1000.0).ceil() as usize;
-        let remaining = source.frames.saturating_sub(start);
+        let start = duration_frames(settle_ms, rate) as usize;
+        let remaining = frames.saturating_sub(start);
         let measure_ms = options
             .measure_ms
             .unwrap_or(remaining as f64 * 1000.0 / rate);
@@ -75,33 +111,31 @@ impl Plan {
         // Never round-trip the default end through floating-point milliseconds.
         let length = options
             .measure_ms
-            .map_or(remaining, |ms| (ms * rate / 1000.0).ceil() as usize);
+            .map_or(remaining, |ms| duration_frames(ms, rate) as usize);
         if length == 0 || length > remaining {
             return Err(Diagnostic::invalid(
                 "unavailable_window",
                 "measurement must fit entirely in the WAV",
             ));
         }
-        let mut plan = Self::base(settings, Probe::Wav, start..start + length);
-        plan.source = Some(Box::new(source));
-        Ok(plan)
+        Ok(Self::base(settings, Probe::Wav, start..start + length))
     }
 }
 
-fn decode(bytes: &[u8]) -> Result<(Source, u32, Layout), Diagnostic> {
+fn decode(bytes: &[u8], options: Options) -> Result<Plan, Diagnostic> {
     let malformed = || invalid("expected complete RIFF/WAVE with one fmt and one data chunk");
     if bytes.len() < 44 || &bytes[..4] != b"RIFF" || &bytes[8..16] != b"WAVEfmt " {
         return Err(malformed());
     }
     let word = |i| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap()) as usize;
-    let fmt = word(16);
+    let fmt_len = word(16);
     if word(4) != bytes.len() - 8
-        || !matches!(fmt, 16 | 18 | 40)
-        || bytes.len() < 28 + fmt
-        || (fmt == 40 && bytes[20..22] != 0xfffe_u16.to_le_bytes())
-        || (fmt == 18 && bytes[36..38] != [0, 0])
-        || &bytes[20 + fmt..24 + fmt] != b"data"
-        || word(24 + fmt) != bytes.len() - (28 + fmt)
+        || !matches!(fmt_len, 16 | 18 | 40)
+        || bytes.len() < 28 + fmt_len
+        || (fmt_len == 40 && bytes[20..22] != 0xfffe_u16.to_le_bytes())
+        || (fmt_len == 18 && bytes[36..38] != [0, 0])
+        || &bytes[20 + fmt_len..24 + fmt_len] != b"data"
+        || word(24 + fmt_len) != bytes.len() - (28 + fmt_len)
     {
         return Err(malformed());
     }
@@ -121,7 +155,7 @@ fn decode(bytes: &[u8]) -> Result<(Source, u32, Layout), Diagnostic> {
     if !SAMPLE_RATES.contains(&i64::from(spec.sample_rate))
         || bytes[32..34] != stride.to_le_bytes()
         || bytes[34..36] != spec.bits_per_sample.to_le_bytes()
-        || (fmt == 40
+        || (fmt_len == 40
             && !matches!(
                 (layout, word(40)),
                 (_, 0) | (Layout::Mono, 1 | 4) | (Layout::Stereo, 3)
@@ -132,12 +166,12 @@ fn decode(bytes: &[u8]) -> Result<(Source, u32, Layout), Diagnostic> {
         ));
     }
     let frames = reader.duration() as usize;
-    if frames == 0 || frames * usize::from(stride) != word(24 + fmt) {
+    if frames == 0 || frames * usize::from(stride) != word(24 + fmt_len) {
         return Err(malformed());
     }
-    if frames > FRAME_BUDGET {
-        return Err(super::budget_error());
-    }
+    super::check_budget(frames, 0)?;
+    // Reject incompatible requests (exit 2) before checking samples (exit 1).
+    let mut plan = Plan::wav_window(options, spec.sample_rate, layout, frames)?;
     let mut samples: Vec<_> = layout
         .channels()
         .iter()
@@ -180,5 +214,15 @@ fn decode(bytes: &[u8]) -> Result<(Source, u32, Layout), Diagnostic> {
         sample_sha256: format!("{:x}", hash.finalize()),
         samples,
     };
-    Ok((source, spec.sample_rate, layout))
+    plan.source = Some(Box::new(source));
+    Ok(plan)
+}
+
+#[test]
+fn failed_io_is_not_a_malformed_wav() {
+    let error = io_error(
+        Path::new("input.wav"),
+        io::Error::other("device read failed"),
+    );
+    assert_eq!((error.kind, error.exit), ("wav_io", 3));
 }

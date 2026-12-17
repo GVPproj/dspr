@@ -1,8 +1,8 @@
-use hound::{SampleFormat, WavSpec, WavWriter};
+use hound::{Sample, SampleFormat, WavSpec, WavWriter};
 use std::path::Path;
 
 pub fn pcm(path: &Path, channels: u16, samples: &[i16]) {
-    let mut writer = WavWriter::create(
+    write(
         path,
         WavSpec {
             channels,
@@ -10,8 +10,12 @@ pub fn pcm(path: &Path, channels: u16, samples: &[i16]) {
             bits_per_sample: 16,
             sample_format: SampleFormat::Int,
         },
-    )
-    .unwrap();
+        samples,
+    );
+}
+
+pub fn write<T: Sample + Copy>(path: &Path, spec: WavSpec, samples: &[T]) {
+    let mut writer = WavWriter::create(path, spec).unwrap();
     for sample in samples {
         writer.write_sample(*sample).unwrap();
     }

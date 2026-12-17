@@ -172,10 +172,50 @@ fn missing_gain_and_silent_levels_do_not_become_zero_db_deltas() {
 fn unavailable_gain_is_not_inferred_from_finite_levels() {
     let reference = Capture::tone(Layout::Mono, |x| vec![x.to_vec()]);
     let mut candidate = Capture::tone(Layout::Mono, |x| vec![x.to_vec()]);
-    candidate.metrics[0].gain_db = None;
-    let rows = compare(&reference.observation(), &candidate.observation()).unwrap();
-    assert_eq!(delta(&rows[0], "gain_db", "dB"), None);
-    assert_eq!(delta(&rows[0], "rms_dbfs", "dB"), Some(0.0));
+    for unavailable in [None, Some(f64::NAN)] {
+        candidate.metrics[0].gain_db = unavailable;
+        let rows = compare(&reference.observation(), &candidate.observation()).unwrap();
+        assert_eq!(delta(&rows[0], "gain_db", "dB"), None);
+        assert_eq!(delta(&rows[0], "rms_dbfs", "dB"), Some(0.0));
+    }
+}
+
+#[test]
+fn stale_readings_cannot_contradict_an_exact_null() {
+    let unity = Capture::tone(Layout::Mono, |x| vec![x.to_vec()]);
+    let half = Capture::tone(Layout::Mono, |x| vec![x.iter().map(|s| s * 0.5).collect()]);
+    let a = unity.observation();
+    let mut b = a.clone();
+    b.channels[0].metrics = &half.metrics[0];
+    assert_eq!(compare(&a, &b).unwrap_err().kind, "inconsistent_metrics");
+
+    let mut stale = Capture::tone(Layout::Mono, |x| vec![x.to_vec()]);
+    stale.metrics[0].input = half.metrics[0].output.unwrap();
+    assert_eq!(
+        compare(&a, &stale.observation()).unwrap_err().kind,
+        "incompatible_observations"
+    );
+    stale.metrics[0].input = unity.metrics[0].input;
+    stale.metrics[0].gain_db = half.metrics[0].gain_db;
+    assert_eq!(
+        compare(&a, &stale.observation()).unwrap_err().kind,
+        "inconsistent_metrics"
+    );
+}
+
+#[test]
+fn missing_frames_take_precedence_over_non_finite_audio_in_either_observation() {
+    let capture = Capture::tone(Layout::Stereo, |x| vec![x.to_vec(), x.to_vec()]);
+    let mut invalid = capture.observation();
+    let mut short = invalid.clone();
+    let mut samples = invalid.channels[0].output.to_vec();
+    samples[0] = f32::NAN;
+    invalid.channels[0].output = &samples;
+    short.channels[1].output = &[];
+    for (a, b) in [(&invalid, &short), (&short, &invalid)] {
+        let error = compare(a, b).unwrap_err();
+        assert_eq!((error.kind, error.exit), ("unavailable_window", 2));
+    }
 }
 
 #[test]

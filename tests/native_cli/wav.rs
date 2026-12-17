@@ -1,9 +1,7 @@
 use super::*;
 use measure::{MEASURE, MEASURE_SCHEMA, json_report};
 
-#[path = "../support/wav.rs"]
-mod fixture;
-use fixture::{HASH, PULSES, pcm};
+use wav_fixture::{HASH, PULSES, pcm};
 
 fn measure_file(build: &str, path: &Path) -> Command {
     let mut cmd = Command::new(DSPR);

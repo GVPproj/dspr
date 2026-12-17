@@ -2,7 +2,7 @@
 //! before comparison. No gain matching, delay estimation or shifting is performed.
 
 use crate::host::Diagnostic;
-use crate::measurement::{Levels, measure_f64};
+use crate::measurement::{Levels, measure, measure_f64};
 use crate::probe::{self, Layout};
 use serde::Serialize;
 use std::ops::Range;
@@ -29,8 +29,8 @@ pub struct Observation<'a> {
 pub struct Channel<'a> {
     /// One output sample per input frame, excluding latency prefix and tail.
     pub output: &'a [f32],
-    /// Readings for this measurement window. Use the original gain availability
-    /// decision rather than inferring a gain from the output alone.
+    /// Unrounded readings from probe analysis for this measurement window.
+    /// Levels and finite gain must agree with the samples; unavailable gain stays unavailable.
     pub metrics: &'a probe::Channel,
 }
 
@@ -54,7 +54,7 @@ pub struct Delta {
 }
 
 impl Observation<'_> {
-    fn validate(&self) -> Result<(), Diagnostic> {
+    fn validate_shape(&self) -> Result<(), Diagnostic> {
         if self.sample_sha256.len() != 64
             || !self.sample_sha256.bytes().all(|b| b.is_ascii_hexdigit())
         {
@@ -99,15 +99,33 @@ impl Observation<'_> {
                     format!("expected {} output frames on {name}", self.frames),
                 ));
             }
-            if channel.metrics.non_finite_count != 0
-                || channel.output.iter().any(|x| !x.is_finite())
-            {
-                return Err(Diagnostic {
-                    kind: "invalid_audio",
-                    message: format!("non-finite audio on {name}"),
-                    exit: 1,
-                });
-            }
+        }
+        Ok(())
+    }
+}
+
+impl Channel<'_> {
+    fn validate_readings(&self, window: Range<usize>) -> Result<(), Diagnostic> {
+        let metrics = self.metrics;
+        let name = metrics.channel;
+        if metrics.non_finite_count != 0 || self.output.iter().any(|x| !x.is_finite()) {
+            return Err(Diagnostic {
+                kind: "invalid_audio",
+                message: format!("non-finite audio on {name}"),
+                exit: 1,
+            });
+        }
+        let levels = measure(&self.output[window]).expect("nonempty finite window");
+        if metrics.output.is_some_and(|reported| reported != levels)
+            || metrics
+                .gain_db
+                .filter(|gain| gain.is_finite())
+                .is_some_and(|gain| Some(gain) != levels.rms_gain_db_from(&metrics.input))
+        {
+            return Err(Diagnostic::invalid(
+                "inconsistent_metrics",
+                format!("readings do not match the measurement window on {name}"),
+            ));
         }
         Ok(())
     }
@@ -140,10 +158,29 @@ pub fn compare(
     if reference.settling != candidate.settling || reference.measurement != candidate.measurement {
         return Err(mismatch("input-time windows"));
     }
-    reference.validate()?;
-    candidate.validate()?;
+    reference.validate_shape()?;
+    candidate.validate_shape()?;
+    if reference
+        .channels
+        .iter()
+        .zip(&candidate.channels)
+        .any(|(a, b)| a.metrics.input != b.metrics.input)
+    {
+        return Err(mismatch("input readings"));
+    }
 
     let window = reference.measurement.clone();
+    // A bad reading (exit 2) takes precedence over invalid audio (exit 1)
+    // regardless of observation or channel order.
+    if let Some(error) = reference
+        .channels
+        .iter()
+        .chain(&candidate.channels)
+        .filter_map(|channel| channel.validate_readings(window.clone()).err())
+        .max_by_key(|error| error.exit)
+    {
+        return Err(error);
+    }
     Ok(reference
         .channels
         .iter()

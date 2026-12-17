@@ -319,6 +319,24 @@ pub struct Plan {
     pub analyze: Vec<Analyzer>,
 }
 
+// Compare in the caller's units: converting an exact frame duration back to
+// frames can overshoot by an ulp. A genuinely longer duration still rounds up.
+fn duration_frames(ms: f64, rate: f64) -> f64 {
+    let nearest = (ms * rate / 1000.0).round();
+    if ms > nearest * 1000.0 / rate {
+        nearest + 1.0
+    } else {
+        nearest
+    }
+}
+
+fn check_budget(frames: usize, latency_frames: u32) -> Result<(), Diagnostic> {
+    if frames.saturating_add(latency_frames as usize) > FRAME_BUDGET {
+        return Err(budget_error());
+    }
+    Ok(())
+}
+
 fn budget_error() -> Diagnostic {
     Diagnostic::invalid(
         "frame_budget",
@@ -381,8 +399,8 @@ impl Plan {
                 (10.0 * rate / frequency_hz).ceil()
             }
         };
-        let start = (settings.settle_ms * rate / 1000.0).ceil();
-        let end = start + (settings.measure_ms * rate / 1000.0).ceil().max(minimum);
+        let start = duration_frames(settings.settle_ms, rate);
+        let end = start + duration_frames(settings.measure_ms, rate).max(minimum);
         if end > FRAME_BUDGET as f64 {
             return Err(budget_error());
         }
@@ -438,9 +456,7 @@ impl Plan {
     /// Prepare one buffer per channel. Latency flush is not part of the input.
     pub fn input(&self, latency_frames: u32) -> Result<Vec<Vec<f32>>, Diagnostic> {
         if let Some(source) = &self.source {
-            if source.frames.saturating_add(latency_frames as usize) > FRAME_BUDGET {
-                return Err(budget_error());
-            }
+            check_budget(source.frames, latency_frames)?;
             return Ok(source.samples.clone());
         }
         Ok(vec![
@@ -452,9 +468,7 @@ impl Plan {
     /// Generate one shared channel, checking the declared latency before allocation.
     pub fn stimulus(&self, latency_frames: u32) -> Result<Vec<f32>, Diagnostic> {
         let frames = self.measurement.end;
-        if frames.saturating_add(latency_frames as usize) > FRAME_BUDGET {
-            return Err(budget_error());
-        }
+        check_budget(frames, latency_frames)?;
         match self.probe {
             Probe::Wav => Err(Diagnostic::invalid(
                 "invalid_wav",
@@ -643,16 +657,8 @@ pub fn analyze_channels(
     };
     let input = inputs[0].as_ref();
     if let Some(source) = &plan.source {
-        for (channel, expected) in inputs.iter().zip(&source.samples) {
-            let actual = channel.as_ref();
-            if actual.len() != source.frames
-                || !actual
-                    .iter()
-                    .zip(expected)
-                    .all(|(a, b)| a.to_bits() == b.to_bits())
-            {
-                return Err(missing());
-            }
+        if !source.matches(inputs) {
+            return Err(missing());
         }
     } else if inputs.iter().skip(1).any(|s| s.as_ref() != input) {
         // Generated spectra, timing and fingerprints use one shared reference.
