@@ -21,15 +21,17 @@ for preset in smpte ccif; do
     --sample-rate-hz 96000 --measure-ms 100 --artifacts "$out/$preset" \
     --json > "$out/$preset.json"
   jq '{tones: .line_source.components, combined: .channels[0].input.peak_dbfs,
-       reference: .imd.reference, left: .imd.outputs[0]}' "$out/$preset.json"
+       reference: .imd.reference, overlaps: .imd.fourth_order_overlaps_hz,
+       left: .imd.outputs[0]}' "$out/$preset.json"
 done
 ```
 
 These are diagnostic presets, **not standards tests**. `--level-dbfs-peak`
 sets the lower tone A, not the combined peak. B follows the amplitude ratio.
-The sum of the two **linear** peaks must not exceed 1, regardless of
-`--phase-a-deg` and `--phase-b-deg` (sine phases at frame zero). Find the
-actual combined sample peak in `channels[].input`, not by adding dB values.
+The combined **sample peak** must not exceed 1. Before loading the plugin,
+dspr checks a full period at the requested rate and starting sine phases
+(`--phase-a-deg`, `--phase-b-deg`). Changing either phase or the rate can
+change headroom. Read the measured peak in `channels[].input`.
 
 | Preset | A and B (Hz) | A:B | Selected products (Hz) | Output reference |
 | --- | --- | --- | --- | --- |
@@ -40,8 +42,8 @@ Read `case-1-spectrum.svg` under each preset directory. Each product has
 an absolute peak in dBFS and a level in dBc: `20 log10(product / reference)`.
 For `aggregate_percent`, take the square root of the sum of **squared
 linear peaks** of resolved selected products, divide by the same channel's
-reference and multiply by 100. This excludes pure harmonics, other mixing
-products, DC and noise outside those bins. It is not THD+N.
+reference and multiply by 100. This excludes all other bins, including DC.
+It cannot separate contributions at the same frequency. It is not THD+N.
 
 For SMPTE, the peaks here are A ≈ 0.25 and B ≈ 0.0625. Expanding the cube
 gives `3A²B/4` at each B±2A: **−50.664 dBFS peak**, or **−27.383 dBc**
@@ -51,13 +53,22 @@ look for **−38.622 dBFS peak** at 18 and 21 kHz and **4.110%** overall
 a quadratic term `kx²`, not present here, would contribute `|kAB|` there.
 
 - A resolved line reaches −120 dBFS peak and has at least 4× the amplitude
-  of both adjacent bins. Below-floor products are omitted. If none resolve,
+  of both adjacent bins. A `below_floor` product remains in the report with
+  null levels but contributes nothing to the aggregate. If none resolve,
   a clean render can succeed with a `null` aggregate, not a measured zero.
 - A weak reference, insufficient contrast above the floor or a collision
   makes the aggregate unavailable (exit 2). Inspect `reference_status` and
   each product's `status`. The collision check includes folded harmonics
-  and mixing products through third order only. Try a different coherent
-  rate. All selected lines must be strictly below Nyquist.
+  and mixing products through `imd.collision_guard_max_order` (3). All
+  selected lines must be strictly below Nyquist.
+
+**Check for higher-order overlap.** `imd.fourth_order_overlaps_hz` lists
+tones and selected products that fourth-order terms could reach. These
+warnings do not suppress readings or prove a fourth-order term is present.
+For CCIF at 96 kHz, 2A+2B (78 kHz) folds to 18 kHz, the same bin as 2A−B.
+Both reference tones also have possible overlaps. Repeat with
+`--sample-rate-hz 192000 --measure-ms 100` to separate those frequencies.
+Orders above four are not checked.
 
 ## Repeat a suspected alias at another rate
 

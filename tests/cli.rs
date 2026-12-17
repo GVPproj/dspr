@@ -67,7 +67,11 @@ fn coherent_line_probes_reject_bad_requests_before_plugin_load() {
             "--preset ccif --sample-rate-hz 40000",
             "invalid_rate",
         ),
-        ("imd", "--preset ccif --level-dbfs-peak -6", "invalid_level"),
+        (
+            "imd",
+            "--preset ccif --level-dbfs-peak -6 --phase-a-deg 90 --phase-b-deg 90",
+            "invalid_level",
+        ),
         ("imd", "--level-dbfs-peak -1", "invalid_level"),
         ("imd", "--phase-a-deg NaN", "invalid_phase"),
         ("imd", "--measure-ms 1", "unresolved_window"),

@@ -92,6 +92,61 @@ fn actual_two_tone_signal_and_quadratic_products_at_96k() {
 }
 
 #[test]
+fn headroom_uses_the_actual_combined_sample_peak() {
+    let plan = plan(
+        Probe::Imd(Imd {
+            preset: Preset::Ccif,
+            level_dbfs_peak: -6.,
+            phase_a_deg: 0.,
+            phase_b_deg: 0.,
+        }),
+        48000,
+        127,
+    );
+    let peak = plan
+        .stimulus(0)
+        .unwrap()
+        .into_iter()
+        .map(f32::abs)
+        .fold(0., f32::max);
+    // 48 samples span a full cycle of the 19 + 20 kHz pair.
+    assert!((peak - 0.96422386).abs() < 1e-7);
+}
+
+#[test]
+fn fourth_order_folds_are_flagged_without_claiming_a_cubic_origin() {
+    let probe = Probe::Imd(Imd {
+        preset: Preset::Ccif,
+        level_dbfs_peak: db(0.25),
+        phase_a_deg: 0.,
+        phase_b_deg: 0.,
+    });
+    for rate in [96000, 192000] {
+        let plan = plan(probe, rate, 127);
+        let input = plan.stimulus(0).unwrap();
+        let quartic = input.iter().map(|x| x + x.powi(4)).collect();
+        let imd = analyze(&plan, &input, &[quartic, input.clone()], 0, 0)
+            .unwrap()
+            .imd
+            .unwrap();
+        assert_eq!(imd.collision_guard_max_order, 3);
+        let line = imd.outputs[0]
+            .products
+            .iter()
+            .find(|p| p.frequency_hz == 18000.)
+            .unwrap();
+        if rate == 96000 {
+            // 2A+2B = 78 kHz folds to 18 kHz. 3A+B and 4A hit the references.
+            assert_eq!(imd.fourth_order_overlaps_hz, [18000, 19000, 20000]);
+            close(line.dbfs_peak, db(0.75 * 0.25_f64.powi(4)));
+        } else {
+            assert!(imd.fourth_order_overlaps_hz.is_empty());
+            assert_eq!(line.status, Status::BelowFloor);
+        }
+    }
+}
+
+#[test]
 fn cubic_sidebands_are_referenced_to_the_changed_output_carriers() {
     let a = 0.375;
     for (preset, b, sidebands) in [

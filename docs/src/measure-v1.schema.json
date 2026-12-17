@@ -673,10 +673,14 @@
     },
     "imd_analysis": {
       "type": "object", "additionalProperties": false,
-      "required": ["reference", "aggregation", "outputs"],
+      "required": ["reference", "aggregation", "collision_guard_max_order", "fourth_order_overlaps_hz", "outputs"],
       "properties": {
         "reference": { "enum": ["output_b", "rss_output_a_b"] },
         "aggregation": { "const": "rss_resolved_products_percent" },
+        "collision_guard_max_order": { "const": 3 },
+        "fourth_order_overlaps_hz": {
+          "type": "array", "uniqueItems": true, "items": { "type": "integer", "exclusiveMinimum": 0 }
+        },
         "outputs": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "#/$defs/imd_output" } }
       }
     },
@@ -691,13 +695,21 @@
         "products": { "type": "array", "items": { "$ref": "#/$defs/imd_product" } }
       },
       "if": { "properties": { "reference_status": { "const": "resolved" } } },
-      "then": { "properties": {
-        "reference_dbfs_peak": { "type": "number" },
-        "products": { "items": {
-          "if": { "properties": { "status": { "const": "resolved" } } },
-          "then": { "properties": { "dbc": { "type": "number" } } }
-        } }
-      } },
+      "then": {
+        "properties": {
+          "reference_dbfs_peak": { "type": "number" },
+          "products": { "items": {
+            "if": { "properties": { "status": { "const": "resolved" } } },
+            "then": { "properties": { "dbc": { "type": "number" } } }
+          } }
+        },
+        "if": { "properties": { "products": {
+          "contains": { "properties": { "status": { "const": "resolved" } } },
+          "items": { "properties": { "status": { "enum": ["resolved", "below_floor"] } } }
+        } } },
+        "then": { "properties": { "aggregate_percent": { "type": "number" } } },
+        "else": { "properties": { "aggregate_percent": { "type": "null" } } }
+      },
       "else": { "properties": {
         "reference_dbfs_peak": { "type": "null" }, "aggregate_percent": { "type": "null" },
         "products": { "items": { "properties": { "dbc": { "type": "null" } } } }
@@ -866,7 +878,7 @@
     "has_products": { "properties": { "reference_status": { "not": { "const": "invalid_audio" } }, "products": { "minItems": 1 } } },
     "no_products": { "properties": { "reference_status": { "const": "invalid_audio" }, "products": { "const": [] } } },
     "has_lines": { "properties": { "lines": { "minItems": 1 } } },
-    "no_lines": { "properties": { "lines": { "const": [] } } },
+    "no_lines": { "properties": { "lines": { "const": [] }, "unclassified_rms_dbfs": { "type": "null" } } },
     "spectrum_channels": {
       "$comment": "Outputs follow channels in layout order. Only non-finite raw audio makes a whole trace null.",
       "allOf": [

@@ -217,11 +217,7 @@ fn print_measurement(report: &dspr::probe::Report) {
         eprintln!("{}: {}", error.kind, error.message);
     }
     if report.analysis.is_some() {
-        if report
-            .rejection
-            .as_ref()
-            .is_some_and(|e| e.kind != "unavailable_imd")
-        {
+        if report.parameters.iter().any(|p| p.first_mismatch.is_some()) {
             println!("Rejected settings: readings are diagnostic only");
         }
         println!(

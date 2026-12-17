@@ -132,8 +132,11 @@ coherent window (e.g. 100 ms at 96 kHz for the two-tone presets). Match
 `line_source.components`, the measured combined peak and `fft.frames`.
 For IMD, the requested peak sets tone A. Name the preset and output
 reference, check `reference_status`, and quote each selected product's
-status, dBFS peak and dBc. The aggregate excludes other bins. Don't claim
-standards compliance or turn a missing ratio into zero.
+status, dBFS peak and dBc. The aggregate excludes other bins, not other
+causes in the same bin. Check `imd.collision_guard_max_order` and
+`imd.fourth_order_overlaps_hz`. Repeat at a rate that separates suspected
+folds before attributing a product. Don't claim standards compliance or
+turn a missing ratio into zero.
 
 For foldback the requested peak sets the whole waveform. Check
 `foldback.outputs[].lines` against the matched input. Report one reading

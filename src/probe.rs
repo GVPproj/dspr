@@ -121,7 +121,8 @@ pub enum Single {
     /// Use one coherent rectangular FFT (even, ≤65536 frames). Report
     /// peak dBFS, dBc and root-sum-square percent relative to the output
     /// reference. Lines must reach −120 dBFS peak and 4× both neighbors.
-    /// Check collisions through third order.
+    /// Guard against collisions through third order. Flag fourth-order
+    /// overlaps without excluding them. A bin match does not prove origin.
     #[command(
         after_help = "Example: dspr measure ./Shaper.vst3 imd --preset ccif --sample-rate-hz 96000 --artifacts trace --json"
     )]

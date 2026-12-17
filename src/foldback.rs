@@ -168,6 +168,15 @@ pub struct Line {
     pub dbfs_peak: Option<f64>,
 }
 
+impl Line {
+    pub(crate) fn other_orders(&self) -> impl Iterator<Item = usize> + '_ {
+        self.orders
+            .iter()
+            .copied()
+            .filter(|&order| Some(order) != self.source_order)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Class {
@@ -208,10 +217,8 @@ impl Capture {
                     }
                     print!(" H{order}");
                 }
-                for &order in &l.orders {
-                    if l.source_order != Some(order) {
-                        print!(" H{order}");
-                    }
+                for order in l.other_orders() {
+                    print!(" H{order}");
                 }
                 println!(": {} → {}", db(l.input_dbfs_peak), db(l.dbfs_peak));
             }

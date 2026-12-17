@@ -4,6 +4,14 @@ const CUBIC: &str = "target/fixtures/cubic/plughost-test-delay.vst3";
 const INFINITY: &str = "target/fixtures/infinity/plughost-test-delay.vst3";
 const MEASURE: &str = include_str!("../../docs/src/measure-v1.schema.json");
 
+fn imd(plugin: &str, preset: &str, block: &str, phase: &str) -> Command {
+    let mut cmd = Command::new(DSPR);
+    cmd.args(["measure", plugin, "imd", "--preset", preset])
+        .args(["--sample-rate-hz", "96000", "--measure-ms", "100"])
+        .args(["--block-frames", block, "--phase-b-deg", phase]);
+    cmd
+}
+
 fn plot(dir: &Path, labels: &[&str]) {
     let svg = std::fs::read_to_string(dir.join("case-1-spectrum.svg")).unwrap();
     roxmltree::Document::parse(&svg).unwrap();
@@ -14,26 +22,49 @@ fn plot(dir: &Path, labels: &[&str]) {
 
 #[test]
 #[ignore = "requires native fixtures"]
+fn unity_adds_no_products_across_presets_phases_and_blocks() {
+    let schema = contract::validator(MEASURE);
+    for preset in ["smpte", "ccif"] {
+        for (block, phase) in [("512", "0"), ("127", "61")] {
+            let mut cmd = imd(VST, preset, block, phase);
+            let mut doc: Value = serde_json::from_str(&run(cmd.arg("--json"), 0)).unwrap();
+            schema.validate(&doc).unwrap();
+            assert_eq!(doc["line_source"]["floor_dbfs_peak"], -120.);
+            for channel in doc["imd"]["outputs"].as_array().unwrap() {
+                assert_eq!(channel["reference_status"], "resolved");
+                assert!(channel["aggregate_percent"].is_null());
+                for product in channel["products"].as_array().unwrap() {
+                    assert_eq!(product["status"], "below_floor");
+                }
+            }
+            doc["imd"]["outputs"][0]["aggregate_percent"] = json!(1.0);
+            assert!(!schema.is_valid(&doc));
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn ccif_warns_about_fourth_order_overlaps_in_all_formats() {
+    let mut cmd = imd(CUBIC, "ccif", "127", "0");
+    let warning = "Possible fourth-order overlaps: 18000, 19000, 20000 Hz (not excluded)";
+    assert!(run(&mut cmd, 0).contains(warning));
+    let dir = tempfile::tempdir().unwrap();
+    let (doc, _) = artifacts::capture(&mut cmd, dir.path(), 0, MEASURE);
+    assert_eq!(doc["imd"]["collision_guard_max_order"], 3);
+    assert_eq!(
+        doc["imd"]["fourth_order_overlaps_hz"],
+        json!([18000, 19000, 20000])
+    );
+    plot(dir.path(), &[warning, "RSS of output A and B"]);
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
 fn cubic_imd_is_stable_across_phases_and_blocks() {
     for (block, phase) in [("512", "0"), ("127", "61")] {
-        let mut cmd = Command::new(DSPR);
-        cmd.args([
-            "measure",
-            CUBIC,
-            "imd",
-            "--preset",
-            "smpte",
-            "--sample-rate-hz",
-            "96000",
-            "--measure-ms",
-            "100",
-            "--block-frames",
-            block,
-            "--phase-b-deg",
-            phase,
-            "--level-dbfs-peak",
-            "-12.0412",
-        ]);
+        let mut cmd = imd(CUBIC, "smpte", block, phase);
+        cmd.args(["--level-dbfs-peak", "-12.0412"]);
         let text = run(&mut cmd, 0);
         for part in [
             "60 Hz",
@@ -68,6 +99,17 @@ fn cubic_imd_is_stable_across_phases_and_blocks() {
         doc["imd"]["reference"] = json!("rss_output_a_b");
         assert!(!schema.is_valid(&doc));
         doc["imd"]["reference"] = json!("output_b");
+        let aggregate = doc["imd"]["outputs"][0]["aggregate_percent"].take();
+        assert!(!schema.is_valid(&doc));
+        for status in ["collision", "unresolved"] {
+            doc["imd"]["outputs"][0]["products"][0]["status"] = json!(status);
+            schema.validate(&doc).unwrap();
+            doc["imd"]["outputs"][0]["aggregate_percent"] = aggregate.clone();
+            assert!(!schema.is_valid(&doc));
+            doc["imd"]["outputs"][0]["aggregate_percent"] = Value::Null;
+        }
+        doc["imd"]["outputs"][0]["products"][0]["status"] = json!("below_floor");
+        doc["imd"]["outputs"][0]["aggregate_percent"] = aggregate;
         doc["imd"]["outputs"][0]["products"][0]["dbc"] = json!(0.0);
         assert!(!schema.is_valid(&doc));
     }
@@ -135,7 +177,7 @@ fn invalid_audio_and_weak_references_keep_the_other_evidence() {
         if code == 2 {
             cmd.args(["--set-normalized", "Gain=0"]);
         }
-        let doc: Value = serde_json::from_str(&run(&mut cmd, code)).unwrap();
+        let mut doc: Value = serde_json::from_str(&run(&mut cmd, code)).unwrap();
         schema.validate(&doc).unwrap();
         let right = &doc[probe]["outputs"][1];
         if code == 1 {
@@ -143,6 +185,10 @@ fn invalid_audio_and_weak_references_keep_the_other_evidence() {
             let collection = if probe == "imd" { "products" } else { "lines" };
             assert_eq!(right[collection], json!([]));
             assert_ne!(doc[probe]["outputs"][0][collection], json!([]));
+            if probe == "foldback" {
+                doc[probe]["outputs"][1]["unclassified_rms_dbfs"] = json!(-40.);
+                assert!(!schema.is_valid(&doc));
+            }
         } else {
             assert!(right["aggregate_percent"].is_null());
             if code == 2 {

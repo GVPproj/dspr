@@ -47,7 +47,7 @@ pub(super) fn write(
         .flat_map(|c| &c.outputs)
         .map(|o| o.products.len())
         .sum();
-    let mut top = 146;
+    let mut top = if imd.is_some() { 146 + ROW } else { 146 };
     let height = top + PANEL * (1 + spectrum.outputs.len()) + ROW * rows;
     let title = if imd.is_some() { "IMD" } else { "Foldback" };
     let name = label(plugin);
@@ -61,17 +61,13 @@ pub(super) fn write(
         grid.fft_length, grid.window, grid.bin_spacing_hz
     )?;
     if let Some(capture) = imd {
-        let source = match capture.reference {
-            "output_b" => "SMPTE · A = 60 Hz · B = 7000 Hz · dBc reference: output B",
-            "rss_output_a_b" => {
-                "CCIF · A = 19000 Hz · B = 20000 Hz · dBc reference: RSS of output A and B"
-            }
-            _ => unreachable!("IMD reference"),
-        };
+        let source = capture.preset.caption();
+        let note = capture.collision_note();
         let (_, color, shape) = symbol(Class::Source);
         writeln!(
             out,
-            r#"<path fill="{color}" d="M34 77{shape}"/><text x="46" y="82">{source} · Guides: product locations</text>"#
+            r#"<path fill="{color}" d="M34 77{shape}"/><text x="46" y="82">{source} · Guides: product locations</text>
+<text x="28" y="104">{note}</text>"#
         )?;
     } else {
         legend(out)?;
@@ -263,10 +259,8 @@ impl Axes {
             if let Some(order) = line.source_order {
                 write!(out, " · source H{order}")?;
             }
-            for &order in &line.orders {
-                if Some(order) != line.source_order {
-                    write!(out, " · H{order}")?;
-                }
+            for order in line.other_orders() {
+                write!(out, " · H{order}")?;
             }
             writeln!(
                 out,

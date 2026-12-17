@@ -1,6 +1,7 @@
 //! Selected two-tone products, not standards-compliance measurements. Look
 //! for competing folds of *all* second- and third-order lines, even those
-//! omitted from the preset's numerator.
+//! omitted from the preset's numerator. Fourth-order overlaps are advisory:
+//! a single render can't distinguish multiple sources at one frequency.
 
 use crate::curve::FLOOR_DBFS_PEAK;
 use crate::host::Diagnostic;
@@ -10,6 +11,8 @@ use crate::spectrum::{Grid, Spectrum, Trace};
 use clap::{Args, ValueEnum};
 use serde::Serialize;
 use std::fmt;
+
+const COLLISION_GUARD_MAX_ORDER: usize = 3;
 
 #[derive(Clone, Copy, Debug, Serialize, ValueEnum)]
 #[serde(rename_all = "lowercase")]
@@ -24,7 +27,7 @@ pub enum Preset {
 pub struct Imd {
     #[arg(long, value_enum, default_value_t = Preset::Smpte)]
     pub preset: Preset,
-    /// Lower tone A in dBFS peak (−100 to 0). A+B peak amplitudes must sum to ≤1.
+    /// Lower tone A in dBFS peak (−100 to 0). Combined sample peak must be ≤1.
     #[arg(long, allow_hyphen_values = true, default_value_t = -12.)]
     pub level_dbfs_peak: f64,
     /// Starting sine phase for A in degrees (−360 to 360).
@@ -41,6 +44,7 @@ struct Selection {
     ratio: f64,
     products: &'static [(&'static str, usize)],
     reference: &'static str,
+    reference_label: &'static str,
 }
 
 impl fmt::Display for Preset {
@@ -55,42 +59,71 @@ impl fmt::Display for Preset {
 impl Preset {
     fn selection(self) -> Selection {
         match self {
-            Self::Smpte => Selection {
-                a: 60,
-                b: 7000,
-                ratio: 4.,
-                reference: "output_b",
-                products: &[("B-A", 6940), ("B+A", 7060), ("B-2A", 6880), ("B+2A", 7120)],
-            },
-            Self::Ccif => Selection {
-                a: 19000,
-                b: 20000,
-                ratio: 1.,
-                reference: "rss_output_a_b",
-                products: &[("B-A", 1000), ("2A-B", 18000), ("2B-A", 21000)],
-            },
+            Self::Smpte => {
+                const A: usize = 60;
+                const B: usize = 7000;
+                Selection {
+                    a: A,
+                    b: B,
+                    ratio: 4.,
+                    reference: "output_b",
+                    reference_label: "output B",
+                    products: &[
+                        ("B-A", B - A),
+                        ("B+A", B + A),
+                        ("B-2A", B - 2 * A),
+                        ("B+2A", B + 2 * A),
+                    ],
+                }
+            }
+            Self::Ccif => {
+                const A: usize = 19000;
+                const B: usize = 20000;
+                Selection {
+                    a: A,
+                    b: B,
+                    ratio: 1.,
+                    reference: "rss_output_a_b",
+                    reference_label: "RSS of output A and B",
+                    products: &[("B-A", B - A), ("2A-B", 2 * A - B), ("2B-A", 2 * B - A)],
+                }
+            }
         }
+    }
+
+    pub(crate) fn caption(self) -> String {
+        let selection = self.selection();
+        format!(
+            "{self} · A = {} Hz · B = {} Hz · dBc reference: {}",
+            selection.a, selection.b, selection.reference_label
+        )
     }
 }
 
 impl Selection {
-    fn candidates(&self, rate: u32) -> [usize; 12] {
-        let (a, b) = (self.a, self.b);
-        [
-            a,
-            b,
-            2 * a,
-            2 * b,
-            b - a,
-            b + a,
-            3 * a,
-            3 * b,
-            (2 * a).abs_diff(b),
-            2 * a + b,
-            2 * b - a,
-            2 * b + a,
-        ]
-        .map(|hz| lines::fold(hz, rate as usize))
+    fn frequencies(&self) -> impl Iterator<Item = usize> {
+        [self.a, self.b]
+            .into_iter()
+            .chain(self.products.iter().map(|&(_, hz)| hz))
+    }
+
+    // Include each distinct combination once, before folding. A pure harmonic
+    // has no separate difference term. Keep coincident folds for counting.
+    fn folded_order(&self, rate: u32, order: usize) -> impl Iterator<Item = usize> {
+        (0..=order).flat_map(move |i| {
+            let a = i * self.a;
+            let b = (order - i) * self.b;
+            [Some(a + b), (a != 0 && b != 0).then_some(a.abs_diff(b))]
+                .into_iter()
+                .flatten()
+                .map(move |hz| lines::fold(hz, rate as usize))
+        })
+    }
+
+    fn candidates(&self, rate: u32) -> Vec<usize> {
+        (1..=COLLISION_GUARD_MAX_ORDER)
+            .flat_map(|order| self.folded_order(rate, order))
+            .collect()
     }
 }
 
@@ -99,12 +132,6 @@ impl Imd {
         let preset = self.preset.selection();
         let a = lines::level(self.level_dbfs_peak)?;
         let b = a / preset.ratio;
-        if a + b > 1. {
-            return Err(Diagnostic::invalid(
-                "invalid_level",
-                "sum of tone peaks exceeds full scale; reduce --level-dbfs-peak",
-            ));
-        }
         if [self.phase_a_deg, self.phase_b_deg]
             .iter()
             .any(|p| !(-360.0..=360.).contains(p))
@@ -115,10 +142,7 @@ impl Imd {
             ));
         }
         let candidates = preset.candidates(grid.sample_rate_hz);
-        for hz in [preset.a, preset.b]
-            .into_iter()
-            .chain(preset.products.iter().map(|&(_, hz)| hz))
-        {
+        for hz in preset.frequencies() {
             if 2 * hz >= grid.sample_rate_hz as usize {
                 return Err(Diagnostic::invalid(
                     "invalid_rate",
@@ -137,21 +161,32 @@ impl Imd {
                 ));
             }
         }
-        Ok(Source::new(
+        let source = Source::new(
             grid,
             [
                 (lines::carrier(grid, preset.a as f64)?, a, self.phase_a_deg),
                 (lines::carrier(grid, preset.b as f64)?, b, self.phase_b_deg),
             ],
             None,
-        ))
+        );
+        if source.exceeds_full_scale() {
+            return Err(Diagnostic::invalid(
+                "invalid_level",
+                "combined sample peak exceeds full scale; reduce --level-dbfs-peak",
+            ));
+        }
+        Ok(source)
     }
 }
 
 #[derive(Debug, Serialize)]
 pub struct Capture {
+    #[serde(skip)]
+    pub(crate) preset: Preset,
     pub reference: &'static str,
     aggregation: &'static str,
+    pub collision_guard_max_order: usize,
+    pub fourth_order_overlaps_hz: Vec<usize>,
     pub outputs: Vec<Output>,
 }
 
@@ -263,7 +298,16 @@ impl Preset {
                 result
             })
             .collect();
+        let mut fourth_order_overlaps_hz: Vec<_> = preset
+            .folded_order(grid.sample_rate_hz, 4)
+            .filter(|&hz| preset.frequencies().any(|selected| selected == hz))
+            .collect();
+        fourth_order_overlaps_hz.sort_unstable();
+        fourth_order_overlaps_hz.dedup();
         Capture {
+            preset: self,
+            collision_guard_max_order: COLLISION_GUARD_MAX_ORDER,
+            fourth_order_overlaps_hz,
             reference: preset.reference,
             aggregation: "rss_resolved_products_percent",
             outputs,
@@ -284,7 +328,25 @@ impl Output {
 }
 
 impl Capture {
+    pub(crate) fn collision_note(&self) -> String {
+        let guard = format!(
+            "Collision guard through order {}",
+            self.collision_guard_max_order
+        );
+        if self.fourth_order_overlaps_hz.is_empty() {
+            return guard;
+        }
+        let frequencies = self
+            .fourth_order_overlaps_hz
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("{guard} · Possible fourth-order overlaps: {frequencies} Hz (not excluded)")
+    }
+
     pub fn print(&self) {
+        println!("  {}", self.collision_note());
         println!(
             "  Reference: {}. Aggregate: RSS of resolved products / reference (%). Floor {FLOOR_DBFS_PEAK} dBFS peak.",
             self.reference

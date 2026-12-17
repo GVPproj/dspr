@@ -103,6 +103,10 @@ impl Source {
         }
     }
 
+    pub(crate) fn exceeds_full_scale(&self) -> bool {
+        self.period.iter().any(|sample| sample.abs() > 1.)
+    }
+
     pub(crate) fn generate(&self, frames: usize) -> Vec<f32> {
         self.period.iter().copied().cycle().take(frames).collect()
     }
