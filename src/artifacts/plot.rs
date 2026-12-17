@@ -61,7 +61,7 @@ impl Point<'_> {
 }
 
 // Only insert plugin text into text nodes. XML 1.0 also forbids most C0 controls.
-fn label(text: &str) -> String {
+pub(super) fn label(text: &str) -> String {
     text.chars()
         .filter(|c| !c.is_control() && !matches!(c, '\u{fffe}' | '\u{ffff}'))
         .take(80)
@@ -73,13 +73,13 @@ fn label(text: &str) -> String {
 
 const HEIGHT: f64 = 172.0;
 
-// Share a scale between channels and include all visible reference bars.
-struct Scale {
-    low: f64,
-    high: f64,
+pub(super) struct Scale {
+    pub(super) low: f64,
+    pub(super) high: f64,
 }
 
 impl Scale {
+    // Share a scale between channels and include all visible reference bars.
     fn new(curve: Curve, points: &[Point<'_>], channels: &[&str]) -> Self {
         let mut scale = Scale { low: -1., high: 1. };
         for point in points {
@@ -98,10 +98,31 @@ impl Scale {
         scale
     }
 
-    fn y(&self, value: f64) -> f64 {
+    pub(super) fn y(&self, value: f64) -> f64 {
         // Halve first: even two finite bounds can span more than f64::MAX.
         HEIGHT * ((self.high / 2. - value / 2.) / (self.high / 2. - self.low / 2.))
     }
+
+    pub(super) fn ticks(&self, out: &mut impl Write) -> io::Result<()> {
+        for tick in 0..=4 {
+            let fraction = f64::from(tick) / 4.;
+            let value = self.high * (1. - fraction) + self.low * fraction;
+            let y = fraction * HEIGHT;
+            writeln!(
+                out,
+                r##"<path stroke="#d3dee7" d="M92 {y}H844"/><text x="80" y="{}" text-anchor="end">{value:.2}</text>"##,
+                y + 5.
+            )?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn x_tick(out: &mut impl Write, x: f64, value: f64) -> io::Result<()> {
+    writeln!(
+        out,
+        r##"<path stroke="#e6edf2" d="M{x} 0V172"/><text x="{x}" y="195" text-anchor="middle">{value:.2}</text>"##
+    )
 }
 
 pub(super) fn write(
@@ -166,23 +187,11 @@ pub(super) fn write(
             r#"<g transform="translate(0 {top})" data-channel="{channel}">
 <text x="28" y="-16" font-weight="bold">{channel} · {y_label}</text>"#
         )?;
-        for tick in 0..=4 {
-            let fraction = f64::from(tick) / 4.;
-            let gain = scale.high * (1. - fraction) + scale.low * fraction;
-            let y = fraction * HEIGHT;
-            writeln!(
-                out,
-                r##"<path stroke="#d3dee7" d="M92 {y}H844"/><text x="80" y="{}" text-anchor="end">{gain:.2}</text>"##,
-                y + 5.
-            )?;
-        }
+        scale.ticks(out)?;
         let mut last_tick = -100.;
         for &GridPoint { stimulus, x, .. } in &grid {
             if x - last_tick >= 100. && (x <= 744. || x == 844.) {
-                writeln!(
-                    out,
-                    r##"<path stroke="#e6edf2" d="M{x} 0V172"/><text x="{x}" y="195" text-anchor="middle">{stimulus:.2}</text>"##
-                )?;
+                x_tick(out, x, stimulus)?;
                 last_tick = x;
             }
         }

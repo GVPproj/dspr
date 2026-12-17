@@ -163,11 +163,21 @@
       ]
     },
     "check": {
-      "type": "object", "additionalProperties": false,
+      "type": "object", "unevaluatedProperties": false,
       "required": ["channel", "metric", "expected", "status", "actual", "signed_error"],
+      "oneOf": [
+        { "properties": { "metric": { "$ref": "suite-v1.schema.json#/$defs/metric" } } },
+        {
+          "required": ["frequency_hz", "bin"],
+          "properties": {
+            "metric": { "enum": ["response_gain_db", "coherence"] },
+            "frequency_hz": { "type": "number", "minimum": 0 },
+            "bin": { "type": "integer", "minimum": 0 }
+          }
+        }
+      ],
       "properties": {
         "channel": { "$ref": "suite-v1.schema.json#/$defs/channel" },
-        "metric": { "$ref": "suite-v1.schema.json#/$defs/metric" },
         "expected": { "$ref": "suite-v1.schema.json#/$defs/rule", "properties": { "channel": false } },
         "status": { "enum": ["pass", "fail", "unavailable", "invalid_audio", "not_run"] },
         "actual": true, "signed_error": true

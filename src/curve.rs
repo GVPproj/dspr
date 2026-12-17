@@ -19,7 +19,7 @@ const STIMULUS_BUDGET: usize = 28_800_000;
 #[derive(Subcommand, Debug)]
 pub enum Measurement {
     #[command(flatten)]
-    Single(Probe),
+    Single(probe::Single),
     /// Fit fundamental gain at a fixed peak level, one fresh tone per frequency.
     ///
     /// Use --frequencies-hz or all three logarithmic grid options. At most 256
@@ -89,7 +89,7 @@ impl Measurement {
             )
         };
         let plans = match self {
-            Self::Single(probe) => vec![Plan::new(settings, *probe)?],
+            Self::Single(single) => vec![single.plan(settings)?],
             Self::Response {
                 frequencies_hz,
                 from_hz,

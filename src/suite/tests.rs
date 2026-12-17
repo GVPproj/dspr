@@ -297,6 +297,7 @@ fn artifacts_are_one_based_once_per_failed_render_even_with_multiple_bad_channel
 }
 
 mod plots;
+mod signal;
 
 #[test]
 fn reject_malformed_and_incompatible_requests_before_hosting() {

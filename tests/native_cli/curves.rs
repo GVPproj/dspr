@@ -24,6 +24,69 @@ fn close(value: &Value, expected: f64, tolerance: f64) {
     );
 }
 
+fn lowpass_db(hz: f64) -> f64 {
+    // H(z) = 0.25 / (1 - 0.75 z^-1), independent of the sample recurrence.
+    let w = TAU * hz / 48000.0;
+    20.0 * (0.25 / (1.0 - 0.75 * w.cos()).hypot(0.75 * w.sin())).log10()
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn lowpass_fixture_h1_matches_stepped_sines_and_the_digital_prediction() {
+    let stepped = curve(
+        LOWPASS,
+        &["response", "--frequencies-hz", "100,1000,2200,10000"],
+        0,
+    );
+    // The analytic gain varies by <0.039 dB within ±20 Hz (first Hann nulls).
+    for color in ["pink", "white", "brown"] {
+        let noise = measure::json_report(
+            Command::new(DSPR).args(["measure", LOWPASS]).args([
+                "noise",
+                "--color",
+                color,
+                "--seed",
+                "42",
+                "--level-dbfs-rms",
+                "-18",
+                "--settle-ms",
+                "0",
+                "--measure-ms",
+                "10000",
+                "--fft-length",
+                "4800",
+                "--window",
+                "hann",
+                "--overlap-frames",
+                "2400",
+            ]),
+            0,
+        );
+        for (i, hz) in [100, 1000, 2200, 10000].into_iter().enumerate() {
+            let point = &stepped["points"][i];
+            assert_eq!(point["probe"]["frequency_hz"], hz as f64);
+            let db = lowpass_db(hz as f64);
+            for channel in 0..2 {
+                let b = &noise["spectrum"]["outputs"][channel]["response"][hz / 10];
+                assert_eq!(b["frequency_hz"], hz as f64);
+                assert!(
+                    b["unavailable"].is_null() && b["coherence"].as_f64().unwrap() >= 0.9,
+                    "{color} {b}"
+                );
+                let h1 = b["gain_db"].as_f64().unwrap();
+                let sine = point["fundamental"][channel]["fundamental_gain_db"]
+                    .as_f64()
+                    .unwrap();
+                assert!((sine - db).abs() <= 0.01, "{hz} Hz: sine {sine} vs {db} dB");
+                assert!(
+                    (h1 - db).abs() <= 0.05 && (h1 - sine).abs() <= 0.05,
+                    "{color} {b} vs {db} dB, sine {sine} dB"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 #[ignore = "requires native fixtures"]
 fn response_matches_the_digital_one_pole_on_both_channels() {
@@ -52,9 +115,7 @@ fn response_matches_the_digital_one_pole_on_both_channels() {
         assert_eq!(point["probe"]["level_dbfs_peak"], -18.0);
         assert_eq!(point["parameters"][0]["effective_normalized"], 1.0);
         assert_eq!(point["measurement"], json!({"start":24000,"end":48000}));
-        // Evaluate H(z) = 0.25 / (1 - 0.75 z^-1), independently of the sample recurrence.
-        let w = TAU * hz / 48000.0;
-        let gain = 20.0 * (0.25 / (1.0 - 0.75 * w.cos()).hypot(0.75 * w.sin())).log10();
+        let gain = lowpass_db(hz);
         for (i, channel) in ["left", "right"].iter().enumerate() {
             let fit = &point["fundamental"][i];
             assert_eq!(fit["channel"], *channel);

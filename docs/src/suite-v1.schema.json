@@ -26,16 +26,11 @@
   },
   "$defs": {
     "case": {
-      "type": "object", "additionalProperties": false,
-      "required": ["id", "probe"],
+      "type": "object", "unevaluatedProperties": false,
+      "required": ["id"],
+      "oneOf": [{ "$ref": "#/$defs/named_case" }, { "$ref": "#/$defs/signal_case" }],
       "properties": {
         "id": { "type": "string", "pattern": "\\S" },
-        "probe": { "enum": ["tone", "silence", "response", "transfer"] },
-        "frequency_hz": { "$ref": "#/$defs/frequency", "default": 1000 },
-        "level_dbfs_peak": { "$ref": "#/$defs/level", "default": -18 },
-        "frequencies_hz": { "$ref": "#/$defs/grid", "items": { "$ref": "#/$defs/frequency" } },
-        "levels_dbfs_peak": { "$ref": "#/$defs/grid", "items": { "$ref": "#/$defs/level" } },
-        "expect_points": { "type": "array", "minItems": 1, "maxItems": 256, "uniqueItems": true, "items": { "$ref": "#/$defs/point" } },
         "settle_ms": { "type": "number", "minimum": 0, "default": 500 },
         "measure_ms": { "type": "number", "exclusiveMinimum": 0, "default": 500 },
         "expect": {
@@ -43,6 +38,17 @@
           "propertyNames": { "$ref": "#/$defs/metric" },
           "additionalProperties": { "$ref": "#/$defs/rule" }
         }
+      }
+    },
+    "named_case": {
+      "required": ["probe"],
+      "properties": {
+        "probe": { "enum": ["tone", "silence", "response", "transfer"] },
+        "frequency_hz": { "$ref": "#/$defs/frequency", "default": 1000 },
+        "level_dbfs_peak": { "$ref": "#/$defs/level", "default": -18 },
+        "frequencies_hz": { "$ref": "#/$defs/grid", "items": { "$ref": "#/$defs/frequency" } },
+        "levels_dbfs_peak": { "$ref": "#/$defs/grid", "items": { "$ref": "#/$defs/level" } },
+        "expect_points": { "type": "array", "minItems": 1, "maxItems": 256, "uniqueItems": true, "items": { "$ref": "#/$defs/point" } }
       },
       "oneOf": [
         {
@@ -69,6 +75,88 @@
           }
         }
       ]
+    },
+    "signal_case": {
+      "required": ["signal", "analyze"],
+      "anyOf": [{ "required": ["expect"] }, { "required": ["expect_bins"] }],
+      "properties": {
+        "signal": { "$ref": "#/$defs/signal" },
+        "analyze": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": { "enum": ["rms", "peak", "dc", "response"] }
+        },
+        "expect": { "properties": { "gain_db": false } }
+      },
+      "if": { "properties": { "analyze": { "contains": { "const": "response" } } } },
+      "then": {
+        "required": ["fft"],
+        "properties": {
+          "signal": { "properties": { "type": { "const": "noise" } } },
+          "fft": { "$ref": "#/$defs/fft" },
+          "expect_bins": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/bin" } }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "analyze": { "contains": { "const": "rms" } } } },
+          "else": { "properties": { "expect": { "properties": { "rms": false, "rms_dbfs": false } } } }
+        },
+        {
+          "if": { "properties": { "analyze": { "contains": { "const": "peak" } } } },
+          "else": { "properties": { "expect": { "properties": { "peak": false, "peak_dbfs": false } } } }
+        },
+        {
+          "if": { "properties": { "analyze": { "contains": { "const": "dc" } } } },
+          "else": { "properties": { "expect": { "properties": { "dc_offset": false } } } }
+        }
+      ]
+    },
+    "signal": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["type", "color", "seed", "from_hz", "to_hz", "level_dbfs_rms"],
+          "properties": {
+            "type": { "const": "noise" },
+            "color": { "enum": ["white", "pink", "brown"] },
+            "seed": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
+            "from_hz": { "type": "number", "exclusiveMinimum": 0 },
+            "to_hz": { "type": "number", "exclusiveMinimum": 0 },
+            "level_dbfs_rms": { "type": "number", "exclusiveMaximum": 0 }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["type", "frequency_hz", "level_dbfs_peak"],
+          "properties": {
+            "type": { "const": "tone" },
+            "frequency_hz": { "type": "number", "exclusiveMinimum": 0 },
+            "level_dbfs_peak": { "$ref": "#/$defs/level" }
+          }
+        },
+        { "const": { "type": "silence" } }
+      ]
+    },
+    "fft": {
+      "type": "object", "additionalProperties": false,
+      "required": ["fft_length", "window", "overlap_frames"],
+      "properties": {
+        "fft_length": { "type": "integer", "minimum": 4, "maximum": 65536, "multipleOf": 2 },
+        "window": { "enum": ["rectangular", "hann"] },
+        "overlap_frames": { "type": "integer", "minimum": 0 },
+        "band_from_hz": { "type": "number", "minimum": 0 },
+        "band_to_hz": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "bin": {
+      "type": "object", "additionalProperties": false,
+      "required": ["frequency_hz"],
+      "anyOf": [{ "required": ["response_gain_db"] }, { "required": ["coherence"] }],
+      "properties": {
+        "frequency_hz": { "$ref": "#/$defs/frequency" },
+        "response_gain_db": { "$ref": "#/$defs/rule" },
+        "coherence": { "$ref": "#/$defs/rule" }
+      }
     },
     "frequency": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 192000 },
     "level": { "type": "number", "maximum": 0 },
