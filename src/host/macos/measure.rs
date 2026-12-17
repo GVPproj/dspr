@@ -95,31 +95,39 @@ fn process_blocks(
     edits: &mut Edits,
 ) -> Result<Audio, Diagnostic> {
     Process::<f32>::begin_render(chain)?;
-    let mut input = plan.stimulus(latency)?;
-    let body = input.len();
-    input.resize(body + latency as usize, 0.0);
-    let count = plan.settings.layout.channels().len();
+    let mut input = plan.input(latency)?;
+    let body = input[0].len();
+    let total = body + latency as usize;
+    for channel in &mut input {
+        channel.resize(total, 0.0);
+    }
+    let count = input.len();
     let block = plan.settings.block_frames as usize;
-    let mut output = vec![vec![0.0; input.len()]; count];
+    let mut output = vec![vec![0.0; total]; count];
     let events = Events::new();
     let mut produced = Events::for_block();
-    for (index, chunk) in input.chunks(block).enumerate() {
-        let start = index * block;
-        let range = start..start + chunk.len();
+    for start in (0..total).step_by(block) {
+        let end = (start + block).min(total);
+        let range = start..end;
+        let inputs: &[&[f32]] = match input.as_slice() {
+            [mono] => &[&mono[range.clone()]],
+            [left, right] => &[&left[range.clone()], &right[range.clone()]],
+            _ => unreachable!("only mono or stereo"),
+        };
         let channels: &mut [&mut [f32]] = match output.as_mut_slice() {
             [mono] => &mut [&mut mono[range]],
             [left, right] => &mut [&mut left[range.clone()], &mut right[range]],
             _ => unreachable!("only mono or stereo"),
         };
         chain.process_audio_f32(
-            &BlockContext::new(chunk.len()),
-            &[chunk; 2][..count],
+            &BlockContext::new(end - start),
+            inputs,
             channels,
             &[],
             &events,
             &mut produced,
         )?;
-        edits.check_boundary(chain, start + chunk.len())?;
+        edits.check_boundary(chain, end)?;
         if chain.latency() != latency {
             return Err(Diagnostic::invalid(
                 "unavailable_window",
@@ -127,7 +135,9 @@ fn process_blocks(
             ));
         }
     }
-    input.truncate(body);
+    for channel in &mut input {
+        channel.truncate(body);
+    }
     Ok(Audio { input, output })
 }
 

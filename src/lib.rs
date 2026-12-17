@@ -1,5 +1,6 @@
 pub mod artifacts;
 pub mod cli;
+pub mod compare;
 pub mod controls;
 pub mod curve;
 pub mod distortion;

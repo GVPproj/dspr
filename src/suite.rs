@@ -583,7 +583,7 @@ impl Reading {
                         level_dbfs_peak,
                     } => print!("  tone {frequency_hz} Hz at {level_dbfs_peak} dBFS peak"),
                     Probe::Silence => print!("  silence"),
-                    Probe::Imd(_) | Probe::Foldback(_) | Probe::Sweep(_) => {
+                    Probe::Wav | Probe::Imd(_) | Probe::Foldback(_) | Probe::Sweep(_) => {
                         unreachable!("measure-only probes")
                     }
                     Probe::Impulse(pulse) => print!("  {pulse}"),

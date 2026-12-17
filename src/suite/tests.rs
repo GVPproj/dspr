@@ -47,10 +47,10 @@ fn synthetic_with(
     plan: Plan,
     process: impl FnOnce(&mut [Vec<f32>]),
 ) -> (probe::Report, Option<probe::Audio>) {
-    let input = plan.stimulus(0).unwrap();
-    let mut output = vec![input.clone(); plan.settings.layout.channels().len()];
+    let input = plan.input(0).unwrap();
+    let mut output = input.clone();
     process(&mut output);
-    let analysis = probe::analyze(&plan, &input, &output, 0, 0).unwrap();
+    let analysis = probe::analyze_channels(&plan, &input, &output, 0, 0).unwrap();
     let report = probe::Report {
         tool_version: env!("CARGO_PKG_VERSION"),
         host_version: "synthetic",
@@ -188,8 +188,9 @@ fn response_pins_only_listed_points_and_uses_the_fit_not_rms() {
             for sample in &mut buffers.output[0] {
                 *sample += 0.25;
             }
-            data.analysis =
-                Some(probe::analyze(&data.plan, &buffers.input, &buffers.output, 0, 0).unwrap());
+            data.analysis = Some(
+                probe::analyze_channels(&data.plan, &buffers.input, &buffers.output, 0, 0).unwrap(),
+            );
             Ok((data, audio))
         }),
         0,

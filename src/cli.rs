@@ -40,7 +40,7 @@ pub enum Command {
         #[arg(long, global = true, value_name = "DIR")]
         artifacts: Option<PathBuf>,
         #[command(flatten)]
-        settings: crate::probe::Settings,
+        settings: crate::probe::Options,
         // Read both sets of matches before clap extracts the probe subcommand.
         #[command(flatten)]
         controls: Overrides,

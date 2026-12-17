@@ -1,5 +1,9 @@
-//! A single continuous, frame-budgeted observation. All channels share the same
-//! input. Validate raw output before measuring in the input timebase.
+//! A single continuous, frame-budgeted observation. Generated inputs are
+//! shared across channels; a supplied WAV preserves each channel separately.
+//! Validate raw output before measuring in the input timebase.
+
+mod wav;
+pub use wav::Source;
 
 use crate::host::{self, Diagnostic, Format};
 use crate::measurement::{Levels, measure};
@@ -12,7 +16,7 @@ const FRAME_BUDGET: usize = 2_880_000;
 const SAMPLE_RATES: std::ops::RangeInclusive<i64> = 8000..=384000;
 const BLOCK_SIZES: std::ops::RangeInclusive<i64> = 1..=8192;
 
-#[derive(Clone, Copy, Debug, Serialize, serde::Deserialize, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize, ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum Layout {
     Mono,
@@ -38,28 +42,89 @@ pub(crate) const DEFAULT_SETTINGS: Settings = Settings {
 pub(crate) const DEFAULT_FREQUENCY_HZ: f64 = 1000.0;
 pub(crate) const DEFAULT_LEVEL_DBFS_PEAK: f64 = -18.0;
 
-#[derive(Args, Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, Serialize)]
 pub struct Settings {
-    /// Offline sample rate, 8000–384000 Hz.
-    #[arg(long, global = true, default_value_t = DEFAULT_SETTINGS.sample_rate_hz, value_parser = clap::value_parser!(u32).range(SAMPLE_RATES))]
     pub sample_rate_hz: u32,
+    pub block_frames: u32,
+    pub layout: Layout,
+    pub settle_ms: f64,
+    pub measure_ms: f64,
+}
+
+impl Settings {
+    fn validate(self) -> Result<(), Diagnostic> {
+        if !SAMPLE_RATES.contains(&i64::from(self.sample_rate_hz))
+            || !BLOCK_SIZES.contains(&i64::from(self.block_frames))
+        {
+            return Err(Diagnostic::invalid(
+                "invalid_settings",
+                "expected 8000–384000 Hz and 1–8192 frames per block",
+            ));
+        }
+        if !self.settle_ms.is_finite()
+            || self.settle_ms < 0.0
+            || !self.measure_ms.is_finite()
+            || self.measure_ms <= 0.0
+        {
+            return Err(Diagnostic::invalid(
+                "invalid_duration",
+                "expected finite --settle-ms >= 0 and --measure-ms > 0",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Keep explicit requests distinct from defaults until the source is known.
+#[derive(Args, Clone, Copy, Debug)]
+pub struct Options {
+    /// Offline rate, 8000–384000 Hz (default: 48000, or match the WAV).
+    #[arg(long, global = true, value_parser = clap::value_parser!(u32).range(SAMPLE_RATES))]
+    pub sample_rate_hz: Option<u32>,
     /// Maximum processing block size, 1–8192 frames.
     #[arg(long, global = true, default_value_t = DEFAULT_SETTINGS.block_frames, value_parser = clap::value_parser!(u32).range(BLOCK_SIZES))]
     pub block_frames: u32,
-    /// Matching input and output layout.
-    #[arg(long, global = true, value_enum, default_value_t = DEFAULT_SETTINGS.layout)]
-    pub layout: Layout,
-    /// Initial time to discard, rounded up to whole frames.
-    #[arg(long, global = true, default_value_t = DEFAULT_SETTINGS.settle_ms)]
-    pub settle_ms: f64,
-    /// Requested window, rounded up to whole frames.
-    #[arg(long, global = true, default_value_t = DEFAULT_SETTINGS.measure_ms)]
-    pub measure_ms: f64,
+    /// Matching input and output layout (default: stereo, or match the WAV).
+    #[arg(long, global = true, value_enum)]
+    pub layout: Option<Layout>,
+    /// Initial time to discard, rounded up to frames (default: 500 ms, WAV: 0).
+    #[arg(long, global = true)]
+    pub settle_ms: Option<f64>,
+    /// Window rounded up to frames (default: 500 ms, WAV: through EOF).
+    #[arg(long, global = true)]
+    pub measure_ms: Option<f64>,
+}
+
+impl Options {
+    pub fn generated(self) -> Settings {
+        Settings {
+            sample_rate_hz: self
+                .sample_rate_hz
+                .unwrap_or(DEFAULT_SETTINGS.sample_rate_hz),
+            block_frames: self.block_frames,
+            layout: self.layout.unwrap_or(DEFAULT_SETTINGS.layout),
+            settle_ms: self.settle_ms.unwrap_or(DEFAULT_SETTINGS.settle_ms),
+            measure_ms: self.measure_ms.unwrap_or(DEFAULT_SETTINGS.measure_ms),
+        }
+    }
+}
+
+impl From<Settings> for Options {
+    fn from(settings: Settings) -> Self {
+        Self {
+            sample_rate_hz: Some(settings.sample_rate_hz),
+            block_frames: settings.block_frames,
+            layout: Some(settings.layout),
+            settle_ms: Some(settings.settle_ms),
+            measure_ms: Some(settings.measure_ms),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Probe {
+    Wav,
     Silence,
     Tone {
         frequency_hz: f64,
@@ -84,8 +149,20 @@ pub struct Tone {
     level_dbfs_peak: f64,
 }
 
-#[derive(Subcommand, Clone, Copy, Debug)]
+#[derive(Subcommand, Clone, Debug)]
 pub enum Single {
+    /// Measure per-channel peak, RMS, signed DC and RMS gain on a local WAV.
+    ///
+    /// Use a mono or stereo PCM16 or finite float32 RIFF file with only
+    /// fmt and data chunks. Play all frames once from a fresh start, without
+    /// conversion or padding. Rate and layout flags must match. Settling
+    /// consumes file frames; the measurement must fit entirely in the file.
+    /// On non-finite output, --artifacts includes a copy of the input audio.
+    #[command(after_help = "Example: dspr measure ./Filter.vst3 wav ./input.wav --json")]
+    Wav {
+        /// Local input file, up to 2,880,000 frames including latency flush.
+        path: PathBuf,
+    },
     /// Render zeros and measure output peak, RMS and signed DC without gain.
     Silence,
     /// Measure peak, RMS, signed DC and RMS gain over at least ten sine cycles.
@@ -184,7 +261,9 @@ pub enum Single {
 }
 
 impl Single {
-    pub fn plan(self, settings: Settings) -> Result<Plan, Diagnostic> {
+    pub fn plan(self, options: impl Into<Options>) -> Result<Plan, Diagnostic> {
+        let options = options.into();
+        let settings = options.generated();
         let sine = |tone: Tone| {
             Plan::new(
                 settings,
@@ -195,6 +274,7 @@ impl Single {
             )
         };
         match self {
+            Self::Wav { path } => Plan::wav(&path, options),
             Self::Silence => Plan::new(settings, Probe::Silence),
             Self::Tone(tone) => sine(tone),
             Self::Sweep(p) => Plan::new(settings, Probe::Sweep(p)),
@@ -225,6 +305,8 @@ pub enum Analyzer {
 pub struct Plan {
     pub settings: Settings,
     pub probe: Probe,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<Box<Source>>,
     pub settling: Range<usize>,
     pub measurement: Range<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -240,32 +322,35 @@ pub struct Plan {
 fn budget_error() -> Diagnostic {
     Diagnostic::invalid(
         "frame_budget",
-        format!("settling + measurement + latency exceeds {FRAME_BUDGET} frames"),
+        format!("total input + latency exceeds {FRAME_BUDGET} frames"),
     )
 }
 
 impl Plan {
+    fn base(settings: Settings, probe: Probe, measurement: Range<usize>) -> Self {
+        Self {
+            settings,
+            probe,
+            source: None,
+            settling: 0..measurement.start,
+            measurement,
+            fft: None,
+            line_source: None,
+            distortion: None,
+            analyze: Vec::new(),
+        }
+    }
+
     pub fn new(settings: Settings, probe: Probe) -> Result<Self, Diagnostic> {
-        if !SAMPLE_RATES.contains(&i64::from(settings.sample_rate_hz))
-            || !BLOCK_SIZES.contains(&i64::from(settings.block_frames))
-        {
-            return Err(Diagnostic::invalid(
-                "invalid_settings",
-                "expected 8000–384000 Hz and 1–8192 frames per block",
-            ));
-        }
+        settings.validate()?;
         let rate = f64::from(settings.sample_rate_hz);
-        if !settings.settle_ms.is_finite()
-            || settings.settle_ms < 0.0
-            || !settings.measure_ms.is_finite()
-            || settings.measure_ms <= 0.0
-        {
-            return Err(Diagnostic::invalid(
-                "invalid_duration",
-                "expected finite --settle-ms >= 0 and --measure-ms > 0",
-            ));
-        }
         let minimum = match probe {
+            Probe::Wav => {
+                return Err(Diagnostic::invalid(
+                    "invalid_wav",
+                    "expected a WAV file; use Plan::wav",
+                ));
+            }
             Probe::Silence
             | Probe::Noise(_)
             | Probe::Sweep(_)
@@ -302,16 +387,7 @@ impl Plan {
             return Err(budget_error());
         }
         let measurement = start as usize..end as usize;
-        let mut plan = Self {
-            settings,
-            probe,
-            settling: 0..measurement.start,
-            measurement,
-            fft: None,
-            line_source: None,
-            distortion: None,
-            analyze: Vec::new(),
-        };
+        let mut plan = Self::base(settings, probe, measurement);
         match probe {
             Probe::Imd(p) => plan.prepare_lines(|grid| p.source(grid))?,
             Probe::Foldback(p) => plan.prepare_lines(|grid| p.source(grid))?,
@@ -338,6 +414,12 @@ impl Plan {
     }
 
     pub fn with_fft(mut self, options: crate::spectrum::Options) -> Result<Self, Diagnostic> {
+        if self.source.is_some() {
+            return Err(Diagnostic::invalid(
+                "invalid_fft",
+                "WAV supports levels only",
+            ));
+        }
         if self.line_source.is_some() {
             return Err(Diagnostic::invalid(
                 "invalid_fft",
@@ -353,13 +435,31 @@ impl Plan {
         self.measurement.start + latency..self.measurement.end + latency
     }
 
-    /// Check the instance's declared latency before allocating audio buffers.
+    /// Prepare one buffer per channel. Latency flush is not part of the input.
+    pub fn input(&self, latency_frames: u32) -> Result<Vec<Vec<f32>>, Diagnostic> {
+        if let Some(source) = &self.source {
+            if source.frames.saturating_add(latency_frames as usize) > FRAME_BUDGET {
+                return Err(budget_error());
+            }
+            return Ok(source.samples.clone());
+        }
+        Ok(vec![
+            self.stimulus(latency_frames)?;
+            self.settings.layout.channels().len()
+        ])
+    }
+
+    /// Generate one shared channel, checking the declared latency before allocation.
     pub fn stimulus(&self, latency_frames: u32) -> Result<Vec<f32>, Diagnostic> {
         let frames = self.measurement.end;
         if frames.saturating_add(latency_frames as usize) > FRAME_BUDGET {
             return Err(budget_error());
         }
         match self.probe {
+            Probe::Wav => Err(Diagnostic::invalid(
+                "invalid_wav",
+                "use Plan::input for channel-specific audio",
+            )),
             Probe::Silence => Ok(vec![0.0; frames]),
             Probe::Imd(_) | Probe::Foldback(_) => {
                 Ok(self.line_source.as_ref().unwrap().generate(frames))
@@ -424,7 +524,7 @@ pub struct ReadbackMismatch {
 }
 
 pub(crate) struct Audio {
-    pub input: Vec<f32>,
+    pub input: Vec<Vec<f32>>,
     pub output: Vec<Vec<f32>>,
 }
 
@@ -505,11 +605,34 @@ pub fn analyze(
     latency: usize,
     tail: usize,
 ) -> Result<Analysis, Diagnostic> {
-    let names = plan.settings.layout.channels();
-    if output.len() != names.len() {
+    if plan.source.is_some() {
         return Err(Diagnostic::invalid(
             "invalid_layout",
-            "unexpected output channel count",
+            "use analyze_channels for channel-specific audio",
+        ));
+    }
+    analyze_channels(
+        plan,
+        &[input; 2][..plan.settings.layout.channels().len()],
+        output,
+        latency,
+        tail,
+    )
+}
+
+/// Analyze independent input channels in layout order, without latency flush.
+pub fn analyze_channels(
+    plan: &Plan,
+    inputs: &[impl AsRef<[f32]>],
+    output: &[Vec<f32>],
+    latency: usize,
+    tail: usize,
+) -> Result<Analysis, Diagnostic> {
+    let names = plan.settings.layout.channels();
+    if inputs.len() != names.len() || output.len() != names.len() {
+        return Err(Diagnostic::invalid(
+            "invalid_layout",
+            "unexpected input or output channel count",
         ));
     }
     let missing = || {
@@ -518,6 +641,26 @@ pub fn analyze(
             "missing or invalid measurement samples",
         )
     };
+    let input = inputs[0].as_ref();
+    if let Some(source) = &plan.source {
+        for (channel, expected) in inputs.iter().zip(&source.samples) {
+            let actual = channel.as_ref();
+            if actual.len() != source.frames
+                || !actual
+                    .iter()
+                    .zip(expected)
+                    .all(|(a, b)| a.to_bits() == b.to_bits())
+            {
+                return Err(missing());
+            }
+        }
+    } else if inputs.iter().skip(1).any(|s| s.as_ref() != input) {
+        // Generated spectra, timing and fingerprints use one shared reference.
+        return Err(Diagnostic::invalid(
+            "invalid_stimulus",
+            "generated input must match on all channels",
+        ));
+    }
     let raw_frames = input
         .len()
         .checked_add(latency)
@@ -535,13 +678,13 @@ pub fn analyze(
         None
     };
     let stimulus = input.get(plan.measurement.clone()).ok_or_else(missing)?;
-    let input = measure(stimulus).ok_or_else(missing)?;
-    let weak_reference = matches!(plan.probe, Probe::Envelope(_))
-        && input.rms_dbfs < crate::envelope::FLOOR_DBFS_RMS;
     let window = plan.output_window(latency);
     let mut channels = Vec::new();
     let mut first_non_finite: Option<SampleFault> = None;
-    for (&channel, samples) in names.iter().zip(output) {
+    for ((&channel, samples), source) in names.iter().zip(output).zip(inputs) {
+        let input = measure(&source.as_ref()[plan.measurement.clone()]).ok_or_else(missing)?;
+        let weak_reference = matches!(plan.probe, Probe::Envelope(_))
+            && input.rms_dbfs < crate::envelope::FLOOR_DBFS_RMS;
         let mut non_finite_count = 0;
         for (raw_frame, sample) in samples.iter().enumerate() {
             if !sample.is_finite() {
@@ -731,7 +874,7 @@ pub(crate) fn render(
         .audio
         .as_ref()
         .map(|audio| {
-            analyze(
+            analyze_channels(
                 &plan,
                 &audio.input,
                 &audio.output,

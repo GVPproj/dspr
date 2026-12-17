@@ -100,7 +100,9 @@ pub enum Measurement {
 
 impl Measurement {
     /// Expand and validate every point, including low-frequency window extensions.
-    pub fn plans(&self, settings: Settings) -> Result<Vec<Plan>, Diagnostic> {
+    pub fn plans(&self, options: impl Into<probe::Options>) -> Result<Vec<Plan>, Diagnostic> {
+        let options = options.into();
+        let settings = options.generated();
         let invalid = || {
             Diagnostic::invalid(
                 "invalid_grid",
@@ -119,7 +121,7 @@ impl Measurement {
             )
         };
         let plans = match self {
-            Self::Single(single) => vec![single.plan(settings)?],
+            Self::Single(single) => vec![single.clone().plan(options)?],
             Self::Response {
                 frequencies_hz,
                 from_hz,
@@ -225,7 +227,7 @@ pub(crate) fn fit_channels(tone: &probe::Report, audio: &probe::Audio) -> Vec<Fu
     let Probe::Tone { frequency_hz, .. } = plan.probe else {
         unreachable!()
     };
-    let input = &audio.input[plan.measurement.clone()];
+    let input = &audio.input[0][plan.measurement.clone()];
     let window = plan.output_window(tone.latency_frames as usize);
     let analysis = tone
         .analysis
