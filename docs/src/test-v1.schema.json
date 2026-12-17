@@ -64,8 +64,8 @@
     "curve": {
       "required": ["curve", "points", "worst_error"],
       "properties": {
-        "curve": { "enum": ["response", "transfer"] },
-        "points": { "type": "array", "minItems": 1, "maxItems": 256, "items": { "$ref": "#/$defs/point" } },
+        "curve": { "enum": ["response", "transfer", "distortion"] },
+        "points": { "type": "array", "minItems": 1, "maxItems": 256 },
         "worst_error": {
           "type": ["object", "null"], "unevaluatedProperties": false,
           "$ref": "#/$defs/stimulus",
@@ -75,6 +75,16 @@
             "metric": { "const": "gain_db" }, "signed_error": { "type": "number" }
           }
         }
+      },
+      "if": { "properties": { "curve": { "const": "distortion" } } },
+      "then": { "properties": {
+        "points": { "items": { "$ref": "#/$defs/distortion_point" } },
+        "worst_error": { "type": "null" }
+      } },
+      "else": {
+        "properties": { "points": { "items": { "$ref": "#/$defs/point" } } },
+        "if": { "properties": { "status": { "enum": ["pass", "fail"] } } },
+        "then": { "properties": { "worst_error": { "type": "object" } } }
       },
       "allOf": [
         {
@@ -92,15 +102,13 @@
             "points": {
               "items": { "properties": { "status": { "const": "pass" } } },
               "contains": { "properties": { "assertions": { "minItems": 1 } } }
-            },
-            "worst_error": { "type": "object" }
+            }
           } }
         },
         {
           "if": { "properties": { "status": { "const": "fail" } } },
           "then": { "properties": {
-            "points": { "contains": { "properties": { "status": { "const": "fail" } } } },
-            "worst_error": { "type": "object" }
+            "points": { "contains": { "properties": { "status": { "const": "fail" } } } }
           } }
         }
       ]
@@ -129,12 +137,31 @@
         "fundamental": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "curve-v1.schema.json#/$defs/fit" } }
       }
     },
+    "distortion_point": {
+      "type": "object", "unevaluatedProperties": false,
+      "allOf": [{ "$ref": "#/$defs/stimulus" }, { "$ref": "#/$defs/reading_fields" }],
+      "properties": {
+        "assertions": { "items": { "$ref": "#/$defs/distortion_check" } },
+        "observation": { "dependentRequired": { "probe": ["distortion_plan"] } }
+      },
+      "if": { "properties": { "status": { "const": "pass" } } },
+      "then": { "properties": { "observation": { "properties": {
+        "distortion": { "items": { "properties": { "fundamental_dbfs_peak": { "type": "number" } } } }
+      } } } }
+    },
     "reading": {
+      "$ref": "#/$defs/reading_fields",
+      "properties": {
+        "assertions": { "items": { "$ref": "#/$defs/check" } },
+        "observation": { "properties": { "distortion_plan": false } }
+      }
+    },
+    "reading_fields": {
       "required": ["status", "window_frames", "assertions", "observation"],
       "properties": {
         "status": { "$ref": "#/$defs/status" },
         "window_frames": { "type": ["array", "null"], "minItems": 2, "maxItems": 2, "items": { "type": "integer", "minimum": 0 } },
-        "assertions": { "type": "array", "items": { "$ref": "#/$defs/check" } },
+        "assertions": { "type": "array" },
         "observation": { "$ref": "measure-v1.schema.json" }
       },
       "allOf": [
@@ -247,9 +274,23 @@
       "$ref": "suite-v1.schema.json#/$defs/transition_selector",
       "properties": { "metric": { "enum": ["duration_ms", "overshoot_db"] } }
     },
+    "distortion_check": {
+      "type": "object", "unevaluatedProperties": false,
+      "$ref": "#/$defs/check_fields",
+      "oneOf": [
+        {
+          "required": ["order"],
+          "properties": {
+            "metric": { "enum": ["harmonic_dbfs_peak", "harmonic_dbc"] },
+            "order": { "$ref": "suite-v1.schema.json#/$defs/order" }
+          }
+        },
+        { "properties": { "metric": { "enum": ["thd_percent", "thdn_percent"] } } }
+      ]
+    },
     "check": {
       "type": "object", "unevaluatedProperties": false,
-      "required": ["channel", "metric", "expected", "status", "actual", "signed_error"],
+      "$ref": "#/$defs/check_fields",
       "oneOf": [
         { "properties": { "metric": { "$ref": "suite-v1.schema.json#/$defs/metric" } } },
         { "$ref": "#/$defs/transition_check" },
@@ -261,7 +302,10 @@
             "bin": { "type": "integer", "minimum": 0 }
           }
         }
-      ],
+      ]
+    },
+    "check_fields": {
+      "required": ["channel", "metric", "expected", "status", "actual", "signed_error"],
       "properties": {
         "channel": { "$ref": "suite-v1.schema.json#/$defs/channel" },
         "expected": { "$ref": "suite-v1.schema.json#/$defs/rule", "properties": { "channel": false } },

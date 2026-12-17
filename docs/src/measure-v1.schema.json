@@ -110,7 +110,17 @@
       "$anchor": "observation",
       "required": ["tool_version", "host_version", "os", "cpu", "plugin", "parameters", "sample_format", "settings", "probe", "settling", "measurement", "latency_frames", "diagnostics"],
       "anyOf": [{ "required": ["channels"] }, { "required": ["error"] }],
-      "dependentRequired": { "channels": ["first_non_finite"], "first_non_finite": ["channels"] },
+      "dependentRequired": {
+        "channels": ["first_non_finite"], "first_non_finite": ["channels"],
+        "distortion": ["distortion_plan", "channels"]
+      },
+      "dependentSchemas": {
+        "distortion_plan": {
+          "$ref": "#/$defs/distortion_tone",
+          "if": { "required": ["channels"] },
+          "then": { "required": ["distortion"], "$ref": "#/$defs/distortion_channels" }
+        }
+      },
       "if": { "properties": { "parameters": { "contains": { "required": ["first_mismatch"] } } } },
       "then": { "required": ["error"] },
       "properties": {
@@ -166,6 +176,8 @@
         },
         "settling": { "$ref": "#/$defs/window" }, "measurement": { "$ref": "#/$defs/window" },
         "latency_frames": { "type": "integer", "minimum": 0 },
+        "distortion_plan": { "$ref": "#/$defs/distortion_plan" },
+        "distortion": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "#/$defs/distortion_output" } },
         "channels": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "#/$defs/channel" } },
         "first_non_finite": {
           "type": ["object", "null"], "additionalProperties": false,
@@ -196,7 +208,7 @@
             "required": ["case_index", "svg"],
             "properties": {
               "case_index": { "type": "integer", "minimum": 1 },
-              "svg": { "type": "string", "pattern": "^case-[1-9][0-9]*-(response|transfer|spectrum|impulse|step|envelope)[.]svg$" }
+              "svg": { "type": "string", "pattern": "^case-[1-9][0-9]*-(response|transfer|distortion|spectrum|impulse|step|envelope)[.]svg$" }
             }
           }
         },
@@ -559,6 +571,80 @@
         "coherent_gain": { "type": "number", "exclusiveMinimum": 0 },
         "noise_bandwidth_hz": { "type": "number", "exclusiveMinimum": 0 }
       }
+    },
+    "distortion_tone": {
+      "properties": { "probe": { "properties": { "type": { "const": "tone" } } }, "fft": false, "analyze": false }
+    },
+    "order": { "type": "integer", "minimum": 2, "maximum": 32 },
+    "distortion_plan": {
+      "type": "object", "additionalProperties": false,
+      "required": ["grid", "carrier_bin", "max_order", "last_order", "floor_dbfs_peak", "reference", "leakage_policy", "residual_method", "effective_band_hz"],
+      "properties": {
+        "grid": {
+          "$ref": "#/$defs/fft",
+          "properties": {
+            "window": { "const": "rectangular" }, "overlap_frames": { "const": 0 },
+            "segments": { "const": 1 }, "coherent_gain": { "const": 1 }
+          }
+        },
+        "carrier_bin": { "type": "integer", "minimum": 1 },
+        "max_order": { "$ref": "#/$defs/order" }, "last_order": { "$ref": "#/$defs/order" },
+        "floor_dbfs_peak": { "const": -120 },
+        "reference": { "const": "output_fundamental" },
+        "leakage_policy": { "const": "coherent_only_exclude_nyquist_and_higher_orders" },
+        "residual_method": { "const": "in_band_rms_excluding_dc_and_carrier_bin" },
+        "effective_band_hz": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number", "exclusiveMinimum": 0 } }
+      }
+    },
+    "harmonic": {
+      "type": "object", "additionalProperties": false,
+      "required": ["order", "frequency_hz", "dbfs_peak", "dbc"],
+      "properties": {
+        "order": { "$ref": "#/$defs/order" },
+        "frequency_hz": { "type": "number", "exclusiveMinimum": 0 },
+        "dbfs_peak": { "type": ["number", "null"], "minimum": -120 }, "dbc": { "type": ["number", "null"] }
+      },
+      "if": { "properties": { "dbfs_peak": { "type": "null" } } },
+      "then": { "properties": { "dbc": { "type": "null" } } }
+    },
+    "distortion_output": {
+      "type": "object", "additionalProperties": false,
+      "required": ["channel", "fundamental_dbfs_peak", "harmonics", "thd_percent", "thdn_percent"],
+      "properties": {
+        "channel": { "enum": ["mono", "left", "right"] },
+        "fundamental_dbfs_peak": { "type": ["number", "null"], "minimum": -120 },
+        "harmonics": { "type": "array", "maxItems": 31, "items": { "$ref": "#/$defs/harmonic" } },
+        "thd_percent": { "type": ["number", "null"], "minimum": 0 },
+        "thdn_percent": { "type": ["number", "null"], "minimum": 0 }
+      },
+      "if": { "properties": { "fundamental_dbfs_peak": { "type": "null" } } },
+      "then": { "properties": {
+        "harmonics": { "items": { "properties": { "dbc": { "type": "null" } } } },
+        "thd_percent": { "type": "null" }, "thdn_percent": { "type": "null" }
+      } },
+      "else": { "properties": { "harmonics": { "items": {
+        "if": { "properties": { "dbfs_peak": { "type": "number" } } },
+        "then": { "properties": { "dbc": { "type": "number" } } }
+      } } } }
+    },
+    "has_harmonics": { "properties": { "harmonics": { "minItems": 1 } } },
+    "no_harmonics": { "properties": { "harmonics": { "const": [] }, "fundamental_dbfs_peak": { "type": "null" } } },
+    "distortion_channels": {
+      "if": { "properties": { "channels": { "maxItems": 1 } } },
+      "then": { "properties": { "distortion": { "$ref": "#/$defs/mono_capture/properties/outputs" } } },
+      "else": { "properties": { "distortion": { "$ref": "#/$defs/stereo_capture/properties/outputs" } } },
+      "allOf": [
+        {
+          "if": { "properties": { "channels": { "prefixItems": [{ "$ref": "#/$defs/finite_channel" }] } } },
+          "then": { "properties": { "distortion": { "prefixItems": [{ "$ref": "#/$defs/has_harmonics" }] } } },
+          "else": { "properties": { "distortion": { "prefixItems": [{ "$ref": "#/$defs/no_harmonics" }] } } }
+        },
+        {
+          "if": { "properties": { "channels": { "prefixItems": [true, { "$ref": "#/$defs/finite_channel" }] } } },
+          "then": { "properties": { "distortion": { "prefixItems": [true, { "$ref": "#/$defs/has_harmonics" }] } } },
+          "else": { "properties": { "distortion": { "prefixItems": [true, { "$ref": "#/$defs/no_harmonics" }] } } }
+        }
+      ]
     },
     "response_bin": {
       "type": "object", "additionalProperties": false,

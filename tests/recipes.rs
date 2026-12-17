@@ -90,12 +90,61 @@ fn timing_example_keeps_static_gains_and_crossing_evidence_together() {
     }
 }
 
+fn check_distortion(case: &Value, svg: &str) {
+    let plot = roxmltree::Document::parse(svg).unwrap();
+    let mut panels = plot
+        .descendants()
+        .filter(|n| n.has_attribute("data-channel"));
+    for point in case["points"].as_array().unwrap() {
+        let drive = point["level_dbfs_peak"].as_f64().unwrap();
+        let a = 10_f64.powf(drive / 20.);
+        let third = a.powi(3) / 4.;
+        let ratio = 100. * third / (a + 3. * third);
+        for output in point["observation"]["distortion"].as_array().unwrap() {
+            let panel = panels.next().unwrap();
+            assert_eq!(panel.attribute("data-channel"), output["channel"].as_str());
+            assert_eq!(
+                panel
+                    .attribute("data-level-dbfs-peak")
+                    .unwrap()
+                    .parse::<f64>()
+                    .unwrap(),
+                drive
+            );
+            let h3 = panel
+                .children()
+                .find(|n| n.attribute("data-order") == Some("3"))
+                .unwrap();
+            assert_eq!(h3.attribute("data-frequency-hz"), Some("3000"));
+            let level: f64 = h3
+                .descendants()
+                .find_map(|n| n.attribute("data-dbfs-peak"))
+                .unwrap()
+                .parse()
+                .unwrap();
+            assert!((level - 20. * third.log10()).abs() < 0.01);
+            for metric in ["thd_percent", "thdn_percent"] {
+                assert!((output[metric].as_f64().unwrap() - ratio).abs() < 0.01);
+            }
+        }
+    }
+    assert!(panels.next().is_none());
+}
+
 #[test]
 fn recipe_plots_and_settings_match_the_passing_suites() {
-    let guide = include_str!("../docs/src/curves.md");
+    let curves = include_str!("../docs/src/curves.md");
     let reports = contract::validator(include_str!("../docs/src/test-v1.schema.json"));
     let settings = contract::validator(include_str!("../docs/src/settings-v1.schema.json"));
-    for (curve, fixture) in [("response", "lowpass"), ("transfer", "compressor")] {
+    for (curve, fixture, guide) in [
+        ("response", "lowpass", curves),
+        ("transfer", "compressor", curves),
+        (
+            "distortion",
+            "cubic",
+            include_str!("../docs/src/distortion.md"),
+        ),
+    ] {
         let dir = Path::new("docs/src/recipes").join(curve);
         let read = |file: &str| {
             assert!(guide.contains(&format!("recipes/{curve}/{file}")));
@@ -112,7 +161,11 @@ fn recipe_plots_and_settings_match_the_passing_suites() {
         assert_eq!(case["curve"], curve);
         assert_eq!(case["status"], "pass");
         let svg = read(files["plots"][0]["svg"].as_str().unwrap());
-        plot::check(case, &svg);
+        if curve == "distortion" {
+            check_distortion(case, &svg);
+        } else {
+            plot::check(case, &svg);
+        }
 
         let points = case["points"].as_array().unwrap();
         assert_eq!(points.len(), saved["points"].as_array().unwrap().len());
@@ -126,6 +179,7 @@ fn recipe_plots_and_settings_match_the_passing_suites() {
                 "probe",
                 "settings",
                 "parameters",
+                "distortion_plan",
                 "settling",
                 "measurement",
             ] {

@@ -53,6 +53,14 @@ enum TestProbe {
         level_dbfs_peak: Option<f64>,
         expect_points: Vec<PointRule>,
     },
+    Distortion {
+        frequency_hz: f64,
+        levels_dbfs_peak: Vec<f64>,
+        band_from_hz: f64,
+        band_to_hz: f64,
+        max_order: usize,
+        expect_points: Vec<PointRule>,
+    },
     Transfer {
         frequency_hz: Option<f64>,
         levels_dbfs_peak: Vec<f64>,
@@ -61,11 +69,12 @@ enum TestProbe {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct PointRule {
     frequency_hz: Option<f64>,
     level_dbfs_peak: Option<f64>,
-    gain_db: Rule,
+    order: Option<usize>,
+    #[serde(flatten)]
+    metric: Mapping,
 }
 
 #[derive(Deserialize)]
@@ -210,6 +219,23 @@ impl Test {
                 };
                 curve(id, settings, measurement, expect_points)
             }
+            TestProbe::Distortion {
+                frequency_hz,
+                levels_dbfs_peak,
+                band_from_hz,
+                band_to_hz,
+                max_order,
+                expect_points,
+            } => {
+                let measurement = Measurement::Distortion {
+                    frequency_hz,
+                    levels_dbfs_peak,
+                    band_from_hz,
+                    band_to_hz: Some(band_to_hz),
+                    max_order,
+                };
+                curve(id, settings, measurement, expect_points)
+            }
             TestProbe::Transfer {
                 levels_dbfs_peak,
                 frequency_hz,
@@ -298,6 +324,9 @@ fn curve(
         Measurement::Transfer {
             levels_dbfs_peak, ..
         } => (Curve::Transfer, levels_dbfs_peak),
+        Measurement::Distortion {
+            levels_dbfs_peak, ..
+        } => (Curve::Distortion, levels_dbfs_peak),
         Measurement::Single(_) => unreachable!(),
     };
     for (i, value) in grid.iter().enumerate() {
@@ -317,12 +346,14 @@ fn curve(
     for rule in rules {
         let value = match (curve, rule.frequency_hz, rule.level_dbfs_peak) {
             (Curve::Response, Some(hz), None) => hz,
-            (Curve::Transfer, None, Some(level)) => level,
+            (Curve::Transfer | Curve::Distortion, None, Some(level)) => level,
             (Curve::Response, ..) => {
                 return Err(invalid("select response points by frequency_hz only"));
             }
-            (Curve::Transfer, ..) => {
-                return Err(invalid("select transfer points by level_dbfs_peak only"));
+            (Curve::Transfer | Curve::Distortion, ..) => {
+                return Err(invalid(format!(
+                    "select {curve} points by level_dbfs_peak only"
+                )));
             }
         };
         let index = grid
@@ -330,12 +361,47 @@ fn curve(
             .position(|&v| v == value)
             .ok_or_else(|| invalid(format!("no curve point matches {value}")))?;
         let point = &mut points[index];
-        if !point.assertions.is_empty() {
+        if rule.metric.len() != 1 {
+            return Err(invalid("expect_points requires one metric per selector"));
+        }
+        let (name, limits) = rule.metric.into_iter().next().unwrap();
+        let (metric, selector) = match (&point.plan.distortion, name.as_str(), rule.order) {
+            (None, Some("gain_db"), None) => (Metric::GainDb, None),
+            (Some(_), Some("thd_percent"), None) => (Metric::ThdPercent, None),
+            (Some(_), Some("thdn_percent"), None) => (Metric::ThdnPercent, None),
+            (Some(plan), Some(key @ ("harmonic_dbfs_peak" | "harmonic_dbc")), Some(order))
+                if (2..=plan.last_order).contains(&order) =>
+            {
+                let metric = if key == "harmonic_dbc" {
+                    Metric::HarmonicDbc
+                } else {
+                    Metric::HarmonicDbfsPeak
+                };
+                (metric, Some(Selector::Harmonic { order }))
+            }
+            (Some(plan), ..) => {
+                return Err(invalid(format!(
+                    "expected thd_percent or thdn_percent without order, or harmonic_dbfs_peak or harmonic_dbc with order 2–{}",
+                    plan.last_order
+                )));
+            }
+            _ => return Err(invalid("expected gain_db without order")),
+        };
+        let limits: Rule = yaml_serde::from_value(limits).map_err(invalid)?;
+        let checks = limits.expand(metric, settings.layout, selector)?;
+        // Gain curves still allow only one rule per point. Distortion can
+        // check several orders/units, but never twice on the same channel.
+        if point.assertions.iter().any(|a| {
+            point.plan.distortion.is_none()
+                || (a.metric == metric
+                    && a.selector == selector
+                    && checks.iter().any(|c| c.channel == a.channel))
+        }) {
             return Err(invalid(format!(
                 "duplicate selector for curve point {value}"
             )));
         }
-        point.assertions = rule.gain_db.expand(Metric::GainDb, settings.layout, None)?;
+        point.assertions.extend(checks);
     }
     Ok(Case::Curve { id, curve, points })
 }

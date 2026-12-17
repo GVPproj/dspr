@@ -37,6 +37,9 @@ failure raises the code to 3 even when every assertion passed.
    pass. Never substitute zero for `null`.
 3. Report `test_id`, channel, metric, `actual`, `expected` and `signed_error`.
    Include `transition` and `repetition` for compressor timing checks.
+   For distortion, use the point’s `level_dbfs_peak` and any harmonic
+   `order`. Read each assertion: `worst_error` is null because dB and
+   percentage-point errors aren’t comparable.
    Compare `observation.plugin.binary_sha256` and effective parameters across
    runs. A class ID alone can’t distinguish rebuilds.
 
@@ -47,7 +50,7 @@ WAV numbers start at one in report order, not failure order.
 
 - [Scan and inspect](catalog-v1.schema.json)
 - [Tone, silence, spectrum, noise, impulse, step and envelope](measure-v1.schema.json)
-- [Response and transfer](curve-v1.schema.json)
+- [Response, transfer and distortion](curve-v1.schema.json)
 - [Suite input](suite-v1.schema.json) and [test report](test-v1.schema.json)
 - [Resolved settings](settings-v1.schema.json)
 - [Host smoke example](host-smoke-v1.schema.json)

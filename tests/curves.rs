@@ -116,6 +116,31 @@ fn full_request_is_checked_before_loading_a_plugin() {
             "response --from-hz 0.18 --to-hz 0.19 --points 12",
             "frame_budget",
         ),
+        ("distortion --levels-dbfs-peak=-24,1", "invalid_level"),
+        (
+            "distortion --levels-dbfs-peak=-18 --frequency-hz 997",
+            "invalid_carrier",
+        ),
+        (
+            "distortion --levels-dbfs-peak=-18 --band-to-hz 1999",
+            "invalid_band",
+        ),
+        (
+            "distortion --levels-dbfs-peak=-18 --max-order 33",
+            "invalid_order",
+        ),
+        (
+            "distortion --levels-dbfs-peak=-18 --frequency-hz 8000 --max-order 4",
+            "overlapping_orders",
+        ),
+        (
+            "distortion --levels-dbfs-peak=-18 --measure-ms 1500",
+            "invalid_fft",
+        ),
+        (
+            "distortion --levels-dbfs-peak=-18,-12,-6,-3,-1,0,-12,-18,-9,-5,-4 --settle-ms 55000",
+            "frame_budget",
+        ),
         ("transfer --levels-dbfs-peak=-24,1", "invalid_level"),
         ("transfer --levels-dbfs-peak=-24,-10000", "invalid_level"),
         ("transfer --levels-dbfs-peak=-24,NaN", "invalid_level"),

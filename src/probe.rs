@@ -187,6 +187,8 @@ pub struct Plan {
     pub measurement: Range<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fft: Option<Box<crate::spectrum::Grid>>,
+    #[serde(rename = "distortion_plan", skip_serializing_if = "Option::is_none")]
+    pub distortion: Option<Box<crate::distortion::AnalysisPlan>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub analyze: Vec<Analyzer>,
 }
@@ -267,6 +269,7 @@ impl Plan {
             settling: 0..start as usize,
             measurement: start as usize..end as usize,
             fft: None,
+            distortion: None,
             analyze: Vec::new(),
         })
     }
@@ -383,6 +386,8 @@ pub struct Analysis {
     pub first_non_finite: Option<SampleFault>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spectrum: Option<crate::spectrum::Spectrum>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub distortion: Option<Vec<crate::distortion::Output>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub impulse: Option<crate::impulse::Capture>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -511,7 +516,9 @@ pub fn analyze(
         };
         grid.analyze(stimulus, aligned(), source)
     });
+    let distortion = plan.distortion.as_ref().map(|plan| plan.analyze(aligned()));
     Ok(Analysis {
+        distortion,
         channels,
         first_non_finite,
         spectrum,

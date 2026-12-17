@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "dspr measure response and transfer v1",
+  "title": "dspr measure response, transfer and distortion v1",
   "type": "object", "additionalProperties": false,
   "required": ["version"],
   "properties": {
     "version": { "const": 1 },
     "artifacts": { "$ref": "measure-v1.schema.json#/$defs/artifacts" },
     "error": { "$ref": "measure-v1.schema.json#/properties/error" },
-    "curve": { "enum": ["response", "transfer"] },
+    "curve": { "enum": ["response", "transfer", "distortion"] },
     "floor_dbfs_peak": { "const": -120 },
     "points": {
       "type": "array", "minItems": 1, "maxItems": 256,
@@ -29,14 +29,21 @@
           "properties": {
             "curve": { "const": "response" },
             "artifacts": { "properties": { "plots": { "const": [{ "case_index": 1, "svg": "case-1-response.svg" }] } } },
-            "points": { "items": { "dependentRequired": { "channels": ["fundamental"] } } }
+            "points": { "items": { "dependentRequired": { "channels": ["fundamental"] }, "properties": { "distortion_plan": false } } }
           }
         },
         {
           "properties": {
             "curve": { "const": "transfer" }, "floor_dbfs_peak": false,
             "artifacts": { "properties": { "plots": { "const": [{ "case_index": 1, "svg": "case-1-transfer.svg" }] } } },
-            "points": { "items": { "properties": { "fundamental": false } } }
+            "points": { "items": { "properties": { "fundamental": false, "distortion_plan": false } } }
+          }
+        },
+        {
+          "properties": {
+            "curve": { "const": "distortion" }, "floor_dbfs_peak": false,
+            "artifacts": { "properties": { "plots": { "const": [{ "case_index": 1, "svg": "case-1-distortion.svg" }] } } },
+            "points": { "items": { "required": ["distortion_plan"], "properties": { "fundamental": false } } }
           }
         }
       ]

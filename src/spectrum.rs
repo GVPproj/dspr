@@ -53,7 +53,7 @@ pub struct Grid {
     pub coherent_gain: f64,
     pub noise_bandwidth_hz: f64,
     #[serde(skip)]
-    bins: Range<usize>,
+    pub(crate) bins: Range<usize>,
 }
 
 impl Options {
@@ -233,7 +233,7 @@ fn power_db(power: f64) -> Option<f64> {
     (power > 0.0).then(|| 10.0 * power.log10())
 }
 
-struct Transform {
+pub(crate) struct Transform {
     fft: Arc<dyn Fft<f64>>,
     window: Vec<f64>,
     scratch: Vec<Complex64>,
@@ -241,7 +241,7 @@ struct Transform {
 }
 
 impl Transform {
-    fn new(grid: &Grid) -> Self {
+    pub(crate) fn new(grid: &Grid) -> Self {
         let n = grid.fft_length;
         let fft = FftPlanner::new().plan_fft_forward(n);
         let window = (0..n)
@@ -258,7 +258,7 @@ impl Transform {
         }
     }
 
-    fn segment(&mut self, samples: &[f32]) -> &[Complex64] {
+    pub(crate) fn segment(&mut self, samples: &[f32]) -> &[Complex64] {
         debug_assert_eq!(samples.len(), self.buffer.len());
         for ((v, &x), &weight) in self.buffer.iter_mut().zip(samples).zip(&self.window) {
             *v = Complex64::new(f64::from(x) * weight, 0.0);
@@ -270,7 +270,7 @@ impl Transform {
 }
 
 impl Grid {
-    fn frequency_hz(&self, bin: usize) -> f64 {
+    pub(crate) fn frequency_hz(&self, bin: usize) -> f64 {
         bin as f64 * f64::from(self.sample_rate_hz) / self.fft_length as f64
     }
 

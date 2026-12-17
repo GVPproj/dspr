@@ -1,0 +1,237 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 1608" font-family="system-ui, sans-serif" font-size="14" fill="#19334b">
+<title>Distortion · case 1 · plughost test delay</title>
+<rect width="100%" height="100%" fill="white"/>
+<text x="28" y="32" font-size="20" font-weight="bold">Distortion · case 1 · plughost test delay</text>
+<text x="28" y="58">Sine at 1000 Hz · 48000 Hz sample rate · 512 frames/block · 100 ms settle · 500 ms requested window</text>
+<text x="28" y="81">Gain: 100.000 units</text>
+<text x="28" y="105">Rectangular FFT · 24000 frames · band 20–20000 Hz · H2–H5 (max H5) · floor -120 dBFS peak</text>
+<text x="28" y="129">Bars: dBFS peak · reference for dBc, THD and THD+N: output fundamental (H1) · gaps: unavailable</text>
+<g transform="translate(0 168)" data-point-index="1" data-channel="left" data-level-dbfs-peak="-18">
+<path stroke="#d3dee7" d="M28 -21H872"/>
+<text x="28" y="0" font-weight="bold">#1 · left · drive -18 dBFS peak</text>
+<text x="872" y="0" text-anchor="end">THD 0.3916% · THD+N 0.3916%</text>
+<text x="28" y="24">Order</text><text x="146" y="24" text-anchor="end">Hz</text>
+<text x="770" y="24" text-anchor="end">dBFS peak</text><text x="872" y="24" text-anchor="end">dBc</text>
+<path stroke="#d3dee7" d="M190 32V149"/><text x="190" y="24" text-anchor="middle">-120</text>
+<path stroke="#d3dee7" d="M310 32V149"/><text x="310" y="24" text-anchor="middle">-90</text>
+<path stroke="#d3dee7" d="M430 32V149"/><text x="430" y="24" text-anchor="middle">-60</text>
+<path stroke="#d3dee7" d="M550 32V149"/><text x="550" y="24" text-anchor="middle">-30</text>
+<path stroke="#d3dee7" d="M670 32V149"/><text x="670" y="24" text-anchor="middle">0</text>
+<g transform="translate(0 48)" data-order="1" data-frequency-hz="1000">
+<text x="28">H1</text><text x="146" text-anchor="end">1000.00</text>
+<text x="770" text-anchor="end">-17.90</text><text x="872" text-anchor="end">ref</text>
+<path stroke="#674297" stroke-width="3" d="M190 -5H598.4105508989685"/>
+<circle cx="598.4105508989685" cy="-5" r="5" fill="#674297" data-dbfs-peak="-17.897362275257876"><title>H1 · 1000 Hz · -17.897362275257876 dBFS peak</title></circle>
+</g>
+<g transform="translate(0 72)" data-order="2" data-frequency-hz="2000">
+<text x="28">H2</text><text x="146" text-anchor="end">2000.00</text>
+<text x="770" text-anchor="end">—</text><text x="872" text-anchor="end">—</text>
+</g>
+<g transform="translate(0 96)" data-order="3" data-frequency-hz="3000">
+<text x="28">H3</text><text x="146" text-anchor="end">3000.00</text>
+<text x="770" text-anchor="end">-66.04</text><text x="872" text-anchor="end">-48.14</text>
+<path stroke="#006994" stroke-width="3" d="M190 -5H405.83535742940575"/>
+<circle cx="405.83535742940575" cy="-5" r="5" fill="#006994" data-dbfs-peak="-66.04116064264856"><title>H3 · 3000 Hz · -66.04116064264856 dBFS peak · -48.14379836739069 dBc</title></circle>
+</g>
+<g transform="translate(0 120)" data-order="4" data-frequency-hz="4000">
+<text x="28">H4</text><text x="146" text-anchor="end">4000.00</text>
+<text x="770" text-anchor="end">—</text><text x="872" text-anchor="end">—</text>
+</g>
+<g transform="translate(0 144)" data-order="5" data-frequency-hz="5000">
+<text x="28">H5</text><text x="146" text-anchor="end">5000.00</text>
+<text x="770" text-anchor="end">—</text><text x="872" text-anchor="end">—</text>
+</g>
+</g>
+<g transform="translate(0 360)" data-point-index="1" data-channel="right" data-level-dbfs-peak="-18">
+<path stroke="#d3dee7" d="M28 -21H872"/>
+<text x="28" y="0" font-weight="bold">#1 · right · drive -18 dBFS peak</text>
+<text x="872" y="0" text-anchor="end">THD 0.3916% · THD+N 0.3916%</text>
+<text x="28" y="24">Order</text><text x="146" y="24" text-anchor="end">Hz</text>
+<text x="770" y="24" text-anchor="end">dBFS peak</text><text x="872" y="24" text-anchor="end">dBc</text>
+<path stroke="#d3dee7" d="M190 32V149"/><text x="190" y="24" text-anchor="middle">-120</text>
+<path stroke="#d3dee7" d="M310 32V149"/><text x="310" y="24" text-anchor="middle">-90</text>
+<path stroke="#d3dee7" d="M430 32V149"/><text x="430" y="24" text-anchor="middle">-60</text>
+<path stroke="#d3dee7" d="M550 32V149"/><text x="550" y="24" text-anchor="middle">-30</text>
+<path stroke="#d3dee7" d="M670 32V149"/><text x="670" y="24" text-anchor="middle">0</text>
+<g transform="translate(0 48)" data-order="1" data-frequency-hz="1000">
+<text x="28">H1</text><text x="146" text-anchor="end">1000.00</text>
+<text x="770" text-anchor="end">-17.90</text><text x="872" text-anchor="end">ref</text>
+<path stroke="#674297" stroke-width="3" d="M190 -5H598.4105508989685"/>
+<circle cx="598.4105508989685" cy="-5" r="5" fill="#674297" data-dbfs-peak="-17.897362275257876"><title>H1 · 1000 Hz · -17.897362275257876 dBFS peak</title></circle>
+</g>
+<g transform="translate(0 72)" data-order="2" data-frequency-hz="2000">
+<text x="28">H2</text><text x="146" text-anchor="end">2000.00</text>
+<text x="770" text-anchor="end">—</text><text x="872" text-anchor="end">—</text>
+</g>
+<g transform="translate(0 96)" data-order="3" data-frequency-hz="3000">
+<text x="28">H3</text><text x="146" text-anchor="end">3000.00</text>
+<text x="770" text-anchor="end">-66.04</text><text x="872" text-anchor="end">-48.14</text>
+<path stroke="#006994" stroke-width="3" d="M190 -5H405.83535742940575"/>
+<circle cx="405.83535742940575" cy="-5" r="5" fill="#006994" data-dbfs-peak="-66.04116064264856"><title>H3 · 3000 Hz · -66.04116064264856 dBFS peak · -48.14379836739069 dBc</title></circle>
+</g>
+<g transform="translate(0 120)" data-order="4" data-frequency-hz="4000">
+<text x="28">H4</text><text x="146" text-anchor="end">4000.00</text>
+<text x="770" text-anchor="end">—</text><text x="872" text-anchor="end">—</text>
+</g>
+<g transform="translate(0 144)" data-order="5" data-frequency-hz="5000">
+<text x="28">H5</text><text x="146" text-anchor="end">5000.00</text>
+<text x="770" text-anchor="end">—</text><text x="872" text-anchor="end">—</text>
+</g>
+</g>
+<g transform="translate(0 552)" data-point-index="2" data-channel="left" data-level-dbfs-peak="-12.0412">
+<path stroke="#d3dee7" d="M28 -21H872"/>
+<text x="28" y="0" font-weight="bold">#2 · left · drive -12.0412 dBFS peak</text>
+<text x="872" y="0" text-anchor="end">THD 1.4925% · THD+N 1.4925%</text>
+<text x="28" y="24">Order</text><text x="146" y="24" text-anchor="end">Hz</text>
+<text x="770" y="24" text-anchor="end">dBFS peak</text><text x="872" y="24" text-anchor="end">dBc</text>
+<path stroke="#d3dee7" d="M190 32V149"/><text x="190" y="24" text-anchor="middle">-120</text>
+<path stroke="#d3dee7" d="M310 32V149"/><text x="310" y="24" text-anchor="middle">-90</text>
+<path stroke="#d3dee7" d="M430 32V149"/><text x="430" y="24" text-anchor="middle">-60</text>
+<path stroke="#d3dee7" d="M550 32V149"/><text x="550" y="24" text-anchor="middle">-30</text>
+<path stroke="#d3dee7" d="M670 32V149"/><text x="670" y="24" text-anchor="middle">0</text>
+<g transform="translate(0 48)" data-order="1" data-frequency-hz="1000">
+<text x="28">H1</text><text x="146" text-anchor="end">1000.00</text>
+<text x="770" text-anchor="end">-11.64</text><text x="872" text-anchor="end">ref</text>
+<path stroke="#674297" stroke-width="3" d="M190 -5H623.4267864135942"/>
+<circle cx="623.4267864135942" cy="-5" r="5" fill="#674297" data-dbfs-peak="-11.64330339660145"><title>H1 · 1000 Hz · -11.64330339660145 dBFS peak</title></circle>
+</g>
+<g transform="translate(0 72)" data-order="2" data-frequency-hz="2000">
+<text x="28">H2</text><text x="146" text-anchor="end">2000.00</text>
+<text x="770" text-anchor="end">—</text><text x="872" text-anchor="end">—</text>
+</g>
+<g transform="translate(0 96)" data-order="3" data-frequency-hz="3000">
+<text x="28">H3</text><text x="146" text-anchor="end">3000.00</text>
+<text x="770" text-anchor="end">-48.16</text><text x="872" text-anchor="end">-36.52</text>
+<path stroke="#006994" stroke-width="3" d="M190 -5H477.34078872899414"/>
+<circle cx="477.34078872899414" cy="-5" r="5" fill="#006994" data-dbfs-peak="-48.164802817751465"><title>H3 · 3000 Hz · -48.164802817751465 dBFS peak · -36.52149942115001 dBc</title></circle>
+</g>
+<g transform="translate(0 120)" data-order="4" data-frequency-hz="4000">
+<text x="28">H4</text><text x="146" text-anchor="end">4000.00</text>
+<text x="770" text-anchor="end">—</text><text x="872" text-anchor="end">—</text>
+</g>
+<g transform="translate(0 144)" data-order="5" data-frequency-hz="5000">
+<text x="28">H5</text><text x="146" text-anchor="end">5000.00</text>
+<text x="770" text-anchor="end">—</text><text x="872" text-anchor="end">—</text>
+</g>
+<text x="28" y="168" fill="#007258" data-status="pass" data-metric="thd_percent" data-actual="1.4925367348425478" data-max="1.75" font-size="14"><tspan font-weight="bold">PASS</tspan> · THD (%) · actual 1.4925367348425478 · expected max 1.75</text>
+<text x="28" y="192" fill="#007258" data-status="pass" data-metric="thdn_percent" data-actual="1.4925367348439458" data-max="1.75" font-size="14"><tspan font-weight="bold">PASS</tspan> · THD+N (%) · actual 1.4925367348439458 · expected max 1.75</text>
+</g>
+<g transform="translate(0 792)" data-point-index="2" data-channel="right" data-level-dbfs-peak="-12.0412">
+<path stroke="#d3dee7" d="M28 -21H872"/>
+<text x="28" y="0" font-weight="bold">#2 · right · drive -12.0412 dBFS peak</text>
+<text x="872" y="0" text-anchor="end">THD 1.4925% · THD+N 1.4925%</text>
+<text x="28" y="24">Order</text><text x="146" y="24" text-anchor="end">Hz</text>
+<text x="770" y="24" text-anchor="end">dBFS peak</text><text x="872" y="24" text-anchor="end">dBc</text>
+<path stroke="#d3dee7" d="M190 32V149"/><text x="190" y="24" text-anchor="middle">-120</text>
+<path stroke="#d3dee7" d="M310 32V149"/><text x="310" y="24" text-anchor="middle">-90</text>
+<path stroke="#d3dee7" d="M430 32V149"/><text x="430" y="24" text-anchor="middle">-60</text>
+<path stroke="#d3dee7" d="M550 32V149"/><text x="550" y="24" text-anchor="middle">-30</text>
+<path stroke="#d3dee7" d="M670 32V149"/><text x="670" y="24" text-anchor="middle">0</text>
+<g transform="translate(0 48)" data-order="1" data-frequency-hz="1000">
+<text x="28">H1</text><text x="146" text-anchor="end">1000.00</text>
+<text x="770" text-anchor="end">-11.64</text><text x="872" text-anchor="end">ref</text>
+<path stroke="#674297" stroke-width="3" d="M190 -5H623.4267864135942"/>
+<circle cx="623.4267864135942" cy="-5" r="5" fill="#674297" data-dbfs-peak="-11.64330339660145"><title>H1 · 1000 Hz · -11.64330339660145 dBFS peak</title></circle>
+</g>
+<g transform="translate(0 72)" data-order="2" data-frequency-hz="2000">
+<text x="28">H2</text><text x="146" text-anchor="end">2000.00</text>
+<text x="770" text-anchor="end">—</text><text x="872" text-anchor="end">—</text>
+</g>
+<g transform="translate(0 96)" data-order="3" data-frequency-hz="3000">
+<text x="28">H3</text><text x="146" text-anchor="end">3000.00</text>
+<text x="770" text-anchor="end">-48.16</text><text x="872" text-anchor="end">-36.52</text>
+<path stroke="#006994" stroke-width="3" d="M190 -5H477.34078872899414"/>
+<circle cx="477.34078872899414" cy="-5" r="5" fill="#006994" data-dbfs-peak="-48.164802817751465"><title>H3 · 3000 Hz · -48.164802817751465 dBFS peak · -36.52149942115001 dBc</title></circle>
+</g>
+<g transform="translate(0 120)" data-order="4" data-frequency-hz="4000">
+<text x="28">H4</text><text x="146" text-anchor="end">4000.00</text>
+<text x="770" text-anchor="end">—</text><text x="872" text-anchor="end">—</text>
+</g>
+<g transform="translate(0 144)" data-order="5" data-frequency-hz="5000">
+<text x="28">H5</text><text x="146" text-anchor="end">5000.00</text>
+<text x="770" text-anchor="end">—</text><text x="872" text-anchor="end">—</text>
+</g>
+<text x="28" y="168" fill="#007258" data-status="pass" data-metric="thd_percent" data-actual="1.4925367348425478" data-max="1.75" font-size="14"><tspan font-weight="bold">PASS</tspan> · THD (%) · actual 1.4925367348425478 · expected max 1.75</text>
+<text x="28" y="192" fill="#007258" data-status="pass" data-metric="thdn_percent" data-actual="1.4925367348439458" data-max="1.75" font-size="14"><tspan font-weight="bold">PASS</tspan> · THD+N (%) · actual 1.4925367348439458 · expected max 1.75</text>
+</g>
+<g transform="translate(0 1032)" data-point-index="3" data-channel="left" data-level-dbfs-peak="-6.0206">
+<path stroke="#d3dee7" d="M28 -21H872"/>
+<text x="28" y="0" font-weight="bold">#3 · left · drive -6.0206 dBFS peak</text>
+<text x="872" y="0" text-anchor="end">THD 5.2632% · THD+N 5.2632%</text>
+<text x="28" y="24">Order</text><text x="146" y="24" text-anchor="end">Hz</text>
+<text x="770" y="24" text-anchor="end">dBFS peak</text><text x="872" y="24" text-anchor="end">dBc</text>
+<path stroke="#d3dee7" d="M190 32V149"/><text x="190" y="24" text-anchor="middle">-120</text>
+<path stroke="#d3dee7" d="M310 32V149"/><text x="310" y="24" text-anchor="middle">-90</text>
+<path stroke="#d3dee7" d="M430 32V149"/><text x="430" y="24" text-anchor="middle">-60</text>
+<path stroke="#d3dee7" d="M550 32V149"/><text x="550" y="24" text-anchor="middle">-30</text>
+<path stroke="#d3dee7" d="M670 32V149"/><text x="670" y="24" text-anchor="middle">0</text>
+<g transform="translate(0 48)" data-order="1" data-frequency-hz="1000">
+<text x="28">H1</text><text x="146" text-anchor="end">1000.00</text>
+<text x="770" text-anchor="end">-4.53</text><text x="872" text-anchor="end">ref</text>
+<path stroke="#674297" stroke-width="3" d="M190 -5H651.8882889276957"/>
+<circle cx="651.8882889276957" cy="-5" r="5" fill="#674297" data-dbfs-peak="-4.527927768076064"><title>H1 · 1000 Hz · -4.527927768076064 dBFS peak</title></circle>
+</g>
+<g transform="translate(0 72)" data-order="2" data-frequency-hz="2000">
+<text x="28">H2</text><text x="146" text-anchor="end">2000.00</text>
+<text x="770" text-anchor="end">—</text><text x="872" text-anchor="end">—</text>
+</g>
+<g transform="translate(0 96)" data-order="3" data-frequency-hz="3000">
+<text x="28">H3</text><text x="146" text-anchor="end">3000.00</text>
+<text x="770" text-anchor="end">-30.10</text><text x="872" text-anchor="end">-25.58</text>
+<path stroke="#006994" stroke-width="3" d="M190 -5H549.5879977935328"/>
+<circle cx="549.5879977935328" cy="-5" r="5" fill="#006994" data-dbfs-peak="-30.103000551616784"><title>H3 · 3000 Hz · -30.103000551616784 dBFS peak · -25.57507278354072 dBc</title></circle>
+</g>
+<g transform="translate(0 120)" data-order="4" data-frequency-hz="4000">
+<text x="28">H4</text><text x="146" text-anchor="end">4000.00</text>
+<text x="770" text-anchor="end">—</text><text x="872" text-anchor="end">—</text>
+</g>
+<g transform="translate(0 144)" data-order="5" data-frequency-hz="5000">
+<text x="28">H5</text><text x="146" text-anchor="end">5000.00</text>
+<text x="770" text-anchor="end">—</text><text x="872" text-anchor="end">—</text>
+</g>
+<text x="28" y="168" fill="#007258" data-status="pass" data-metric="harmonic_dbfs_peak" data-order="3" data-actual="-30.103000551616784" data-target="-30.103" data-tolerance="0.25" font-size="14"><tspan font-weight="bold">PASS</tspan> · H3 (dBFS peak) · actual -30.103000551616784 · expected -30.103 ± 0.25</text>
+<text x="28" y="192" fill="#007258" data-status="pass" data-metric="harmonic_dbc" data-order="3" data-actual="-25.57507278354072" data-target="-25.575" data-tolerance="0.25" font-size="14"><tspan font-weight="bold">PASS</tspan> · H3 (dBc) · actual -25.57507278354072 · expected -25.575 ± 0.25</text>
+<text x="28" y="216" fill="#007258" data-status="pass" data-metric="thd_percent" data-actual="5.263157431502709" data-max="5.42" font-size="14"><tspan font-weight="bold">PASS</tspan> · THD (%) · actual 5.263157431502709 · expected max 5.42</text>
+<text x="28" y="240" fill="#007258" data-status="pass" data-metric="thdn_percent" data-actual="5.263157431503454" data-max="5.42" font-size="14"><tspan font-weight="bold">PASS</tspan> · THD+N (%) · actual 5.263157431503454 · expected max 5.42</text>
+</g>
+<g transform="translate(0 1320)" data-point-index="3" data-channel="right" data-level-dbfs-peak="-6.0206">
+<path stroke="#d3dee7" d="M28 -21H872"/>
+<text x="28" y="0" font-weight="bold">#3 · right · drive -6.0206 dBFS peak</text>
+<text x="872" y="0" text-anchor="end">THD 5.2632% · THD+N 5.2632%</text>
+<text x="28" y="24">Order</text><text x="146" y="24" text-anchor="end">Hz</text>
+<text x="770" y="24" text-anchor="end">dBFS peak</text><text x="872" y="24" text-anchor="end">dBc</text>
+<path stroke="#d3dee7" d="M190 32V149"/><text x="190" y="24" text-anchor="middle">-120</text>
+<path stroke="#d3dee7" d="M310 32V149"/><text x="310" y="24" text-anchor="middle">-90</text>
+<path stroke="#d3dee7" d="M430 32V149"/><text x="430" y="24" text-anchor="middle">-60</text>
+<path stroke="#d3dee7" d="M550 32V149"/><text x="550" y="24" text-anchor="middle">-30</text>
+<path stroke="#d3dee7" d="M670 32V149"/><text x="670" y="24" text-anchor="middle">0</text>
+<g transform="translate(0 48)" data-order="1" data-frequency-hz="1000">
+<text x="28">H1</text><text x="146" text-anchor="end">1000.00</text>
+<text x="770" text-anchor="end">-4.53</text><text x="872" text-anchor="end">ref</text>
+<path stroke="#674297" stroke-width="3" d="M190 -5H651.8882889276957"/>
+<circle cx="651.8882889276957" cy="-5" r="5" fill="#674297" data-dbfs-peak="-4.527927768076064"><title>H1 · 1000 Hz · -4.527927768076064 dBFS peak</title></circle>
+</g>
+<g transform="translate(0 72)" data-order="2" data-frequency-hz="2000">
+<text x="28">H2</text><text x="146" text-anchor="end">2000.00</text>
+<text x="770" text-anchor="end">—</text><text x="872" text-anchor="end">—</text>
+</g>
+<g transform="translate(0 96)" data-order="3" data-frequency-hz="3000">
+<text x="28">H3</text><text x="146" text-anchor="end">3000.00</text>
+<text x="770" text-anchor="end">-30.10</text><text x="872" text-anchor="end">-25.58</text>
+<path stroke="#006994" stroke-width="3" d="M190 -5H549.5879977935328"/>
+<circle cx="549.5879977935328" cy="-5" r="5" fill="#006994" data-dbfs-peak="-30.103000551616784"><title>H3 · 3000 Hz · -30.103000551616784 dBFS peak · -25.57507278354072 dBc</title></circle>
+</g>
+<g transform="translate(0 120)" data-order="4" data-frequency-hz="4000">
+<text x="28">H4</text><text x="146" text-anchor="end">4000.00</text>
+<text x="770" text-anchor="end">—</text><text x="872" text-anchor="end">—</text>
+</g>
+<g transform="translate(0 144)" data-order="5" data-frequency-hz="5000">
+<text x="28">H5</text><text x="146" text-anchor="end">5000.00</text>
+<text x="770" text-anchor="end">—</text><text x="872" text-anchor="end">—</text>
+</g>
+<text x="28" y="168" fill="#007258" data-status="pass" data-metric="harmonic_dbfs_peak" data-order="3" data-actual="-30.103000551616784" data-target="-30.103" data-tolerance="0.25" font-size="14"><tspan font-weight="bold">PASS</tspan> · H3 (dBFS peak) · actual -30.103000551616784 · expected -30.103 ± 0.25</text>
+<text x="28" y="192" fill="#007258" data-status="pass" data-metric="harmonic_dbc" data-order="3" data-actual="-25.57507278354072" data-target="-25.575" data-tolerance="0.25" font-size="14"><tspan font-weight="bold">PASS</tspan> · H3 (dBc) · actual -25.57507278354072 · expected -25.575 ± 0.25</text>
+<text x="28" y="216" fill="#007258" data-status="pass" data-metric="thd_percent" data-actual="5.263157431502709" data-max="5.42" font-size="14"><tspan font-weight="bold">PASS</tspan> · THD (%) · actual 5.263157431502709 · expected max 5.42</text>
+<text x="28" y="240" fill="#007258" data-status="pass" data-metric="thdn_percent" data-actual="5.263157431503454" data-max="5.42" font-size="14"><tspan font-weight="bold">PASS</tspan> · THD+N (%) · actual 5.263157431503454 · expected max 5.42</text>
+</g>
+</svg>

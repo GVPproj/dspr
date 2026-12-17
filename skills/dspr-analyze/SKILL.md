@@ -1,6 +1,6 @@
 ---
 name: dspr-analyze
-description: Inspect a trusted VST3 or Audio Unit build with dspr, verify controls, explain levels, check filter response and diagnose compressor timing. Also works with captured dspr JSON.
+description: Inspect a trusted VST3 or Audio Unit build with dspr, verify controls, explain levels, check filter response, compare distortion and diagnose compressor timing. Also works with captured dspr JSON.
 ---
 
 # Analyze an effect
@@ -104,6 +104,22 @@ If unavailable, give the reason. An unstable plateau calls for a separate
 longer observation, not a new tolerance. For `below_resolution`, check
 whether at least two windows fall between the crossings. Repeat the unchanged experiment
 on both builds; label a different window or detector as a different experiment.
+
+## Trace a distortion failure
+
+Check `dspr measure "$plugin" distortion --help`. For a trusted suite, keep
+the same carrier, ordered drives, controls, band, order cap and window.
+Match `results[].points[]` by exact `level_dbfs_peak`; quote each failed
+assertion’s channel, metric, order if present, actual, limit and signed error.
+Check `observation.distortion_plan` and the same channel in
+`observation.distortion[]`. Match harmonics by order, not array index.
+Report peak dBFS separately from dBc relative to that output’s fundamental.
+
+Example: at −6.0206 dBFS peak the noisy cubic fixture’s left THD is 5.28%
+(pass), but THD+N is 5.71% (limit 5.42%). That establishes excess residual
+relative to the carrier, not its cause. Check the fundamental, H3 and
+higher lines before suggesting added noise, modulation or drift. A null
+ratio isn't zero; never relax a limit to make an unavailable check pass.
 
 ## Check a noise suite
 

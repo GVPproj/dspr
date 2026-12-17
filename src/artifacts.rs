@@ -1,6 +1,7 @@
 //! Optional run evidence. Paths in the manifest are relative to the requested
 //! directory. Only one-based ordinals, never plugin or suite text, form names.
 
+mod distortion;
 mod envelope;
 mod impulse;
 pub(crate) mod plot;

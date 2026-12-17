@@ -42,6 +42,15 @@ With the [timing suite](dynamics.md) and both example builds, try:
 > times and signed error. Repeat the original experiment in fresh artifact
 > directories. Do not change the limits or treat missing evidence as zero.
 
+## Ask about distortion
+
+Try the [distortion suite](distortion.md) with the three fixture builds:
+
+> Compare cubic, cubic-strong and cubic-noise at −6.0206 dBFS peak. Match
+> settings, windows, references and bands. Which checks fail on each channel?
+> Show H3 in dBFS peak and dBc alongside THD and THD+N. If only the residual
+> exceeds its limit, what else besides added noise could explain it?
+
 ## Check the answer
 
 Match the resolved bundle, format, class ID, plugin version and `binary_sha256`

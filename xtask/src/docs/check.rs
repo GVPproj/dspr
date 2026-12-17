@@ -69,6 +69,7 @@ pub(super) fn book(reference: &str) -> Result<()> {
         ("impulse", "impulse"),
         ("dynamics", "step"),
         ("dynamics", "timing"),
+        ("distortion", "distortion"),
     ] {
         let yaml = fs::read_to_string(format!("examples/{name}.yaml"))?;
         if !fs::read_to_string(markdown.join(format!("{chapter}.md")))?.contains(yaml.trim_end()) {
