@@ -14,6 +14,63 @@ fn suite(cmd: &mut Command, exit: i32) -> Value {
 
 #[test]
 #[ignore = "requires native fixtures"]
+fn impulse_suite_distinguishes_completed_failed_and_unavailable_tails() {
+    let root = tempfile::tempdir().unwrap();
+    for (name, budget, exit, length, summary) in [
+        ("delay37", "12", 0, 1, "tail complete: 1 frame"),
+        ("hidden37", "12", 1, 1, "tail complete: 1 frame"),
+        ("lowpass", "12", 1, 17, "tail complete: 17 frames"),
+        ("lowpass", "11.25", 2, 17, "tail truncated: ≥17 frames"),
+    ] {
+        let dir = root.path().join(format!("{name}-{budget}"));
+        let path = root.path().join("case.yaml");
+        let yaml = include_str!("../../examples/impulse.yaml")
+            .replace("measure_ms: 12", &format!("measure_ms: {budget}"));
+        std::fs::write(&path, yaml).unwrap();
+        let plugin = format!("target/fixtures/{name}/plughost-test-delay.vst3");
+        let mut cmd = Command::new(DSPR);
+        cmd.arg("test").arg(&path).args(["--plugin", &plugin]);
+        let human = run(&mut cmd, exit);
+        assert_eq!(human.matches(summary).count(), 2);
+        let (report, settings) = artifacts::capture(&mut cmd, &dir, exit, artifacts::TEST);
+        let case = &report["results"][0];
+        let obs = &case["observation"];
+        assert_eq!(settings["points"][0]["probe"], obs["probe"]);
+        let svg = std::fs::read_to_string(dir.join("case-1-impulse.svg")).unwrap();
+        assert_eq!(svg.matches(summary).count(), 2);
+        assert_eq!(
+            report["artifacts"]["audio"].as_array().unwrap().len(),
+            usize::from(exit == 1)
+        );
+        for i in 0..2 {
+            let tail = &obs["impulse"]["outputs"][i]["tail"];
+            let delay = &case["assertions"][i];
+            let hidden = name == "hidden37";
+            assert_eq!(delay["actual"], if hidden { 37.0 } else { 0.0 });
+            assert_eq!(delay["status"], if hidden { "fail" } else { "pass" });
+            let check = &case["assertions"][i + 2];
+            assert_eq!(check["metric"], "tail_duration_frames");
+            if exit == 2 {
+                assert_eq!(tail["lower_bound_frames"], length);
+                assert_eq!(tail["quiet_frames"], 12);
+                assert_eq!(check["status"], "unavailable");
+                assert!(check["actual"].is_null());
+            } else {
+                assert_eq!(tail["duration_frames"], length);
+                assert_eq!(check["actual"], f64::from(length));
+                assert_eq!(check["status"], if length > 1 { "fail" } else { "pass" });
+            }
+        }
+        if name == "lowpass" {
+            assert_eq!(svg.matches("post-peak +0.09375 at frame 512").count(), 2);
+            assert!(human.contains("last active 527 (-39.980 dB vs peak)"));
+            assert!(svg.contains("last active 527 (-39.980 dB vs peak)"));
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
 fn pink_noise_suite_detects_only_the_flat_replacements_high_frequency_gain() {
     use sha2::{Digest, Sha256};
 

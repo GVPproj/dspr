@@ -47,6 +47,17 @@ use `spectrum.outputs[].response` by exact `bin` and `frequency_hz`. Report
 coherence and check `unavailable` and `spectrum.estimator` before quoting
 `gain_db`. Don't infer gain from a quiet bin or assume linearity.
 
+For timing, check `dspr measure "$plugin" impulse --help`. Record the
+amplitude, threshold, stimulus frame and capture window. Compare each
+`impulse.outputs[].arrival` with its signed peak. Delays are relative to
+the impulse, **after** declared latency removal. Never shift again or
+treat a missing arrival as zero delay. For tails, report the hold frames,
+`post_peak`, `decay_db` (last active sample relative to peak) and `tail.status`.
+If truncated, give only `lower_bound_frames` and suggest a longer
+`--measure-ms` with the same settings. In a suite, check
+`residual_delay_frames` and `tail_duration_frames` separately. Only a
+complete tail has a duration; an unavailable check is not a pass.
+
 Use editable controls from this class. Prefer unique choices in a complete
 list. Quote `--set 'CONTROL=TEXT'` with units and an exact title or `id:ID`.
 Set programs first. Use `--set-normalized` only for known positions.

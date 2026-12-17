@@ -139,6 +139,12 @@
       },
       "allOf": [
         {
+          "if": { "properties": { "assertions": { "contains": { "properties": {
+            "metric": { "enum": ["residual_delay_frames", "tail_duration_frames"] }
+          } } } } },
+          "then": { "$ref": "#/$defs/timing_evidence" }
+        },
+        {
           "if": { "properties": { "status": { "enum": ["environment_error", "execution_error"] } } },
           "then": { "properties": {
             "observation": { "required": ["error"] },
@@ -159,6 +165,59 @@
         {
           "if": { "properties": { "status": { "const": "fail" } } },
           "then": { "properties": { "assertions": { "contains": { "properties": { "status": { "const": "fail" } } } } } }
+        }
+      ]
+    },
+    "scored_delay": {
+      "properties": { "metric": { "const": "residual_delay_frames" }, "status": { "enum": ["pass", "fail"] } }
+    },
+    "scored_duration": {
+      "properties": { "metric": { "const": "tail_duration_frames" }, "status": { "enum": ["pass", "fail"] } }
+    },
+    "detected": { "properties": { "status": { "const": "detected" } } },
+    "complete": { "properties": { "tail": { "type": "object", "required": ["duration_frames"] } } },
+    "timing_evidence": {
+      "properties": { "observation": {
+        "if": { "required": ["channels"] },
+        "then": { "required": ["impulse", "analyze"], "properties": { "analyze": { "contains": { "const": "impulse" } } } }
+      } },
+      "$comment": "A scored check needs evidence on its own channel. A truncated tail still supports delay, but not duration.",
+      "allOf": [
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_delay", "properties": { "channel": { "const": "mono" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "impulse": { "properties": { "outputs": { "contains": {
+            "$ref": "#/$defs/detected", "properties": { "channel": { "const": "mono" } }
+          } } } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_delay", "properties": { "channel": { "const": "left" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "impulse": { "properties": { "outputs": { "contains": {
+            "$ref": "#/$defs/detected", "properties": { "channel": { "const": "left" } }
+          } } } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_delay", "properties": { "channel": { "const": "right" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "impulse": { "properties": { "outputs": { "contains": {
+            "$ref": "#/$defs/detected", "properties": { "channel": { "const": "right" } }
+          } } } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_duration", "properties": { "channel": { "const": "mono" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "impulse": { "properties": { "outputs": { "contains": {
+            "$ref": "#/$defs/complete", "properties": { "channel": { "const": "mono" } }
+          } } } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_duration", "properties": { "channel": { "const": "left" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "impulse": { "properties": { "outputs": { "contains": {
+            "$ref": "#/$defs/complete", "properties": { "channel": { "const": "left" } }
+          } } } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_duration", "properties": { "channel": { "const": "right" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "impulse": { "properties": { "outputs": { "contains": {
+            "$ref": "#/$defs/complete", "properties": { "channel": { "const": "right" } }
+          } } } } } } } }
         }
       ]
     },

@@ -47,6 +47,8 @@ enum Metric {
     Rms,
     Peak,
     DcOffset,
+    ResidualDelayFrames,
+    TailDurationFrames,
     #[serde(skip_deserializing)]
     ResponseGainDb,
     #[serde(skip_deserializing)]
@@ -54,8 +56,9 @@ enum Metric {
 }
 
 impl Metric {
-    fn read(self, channel: &Channel) -> Option<f64> {
+    fn read(self, channel: &Channel, analysis: &probe::Analysis) -> Option<f64> {
         let levels = channel.output?;
+        let impulse = || analysis.impulse.as_ref()?.output(channel.channel);
         let value = match self {
             Self::GainDb => channel.gain_db?,
             Self::RmsDbfs => levels.rms_dbfs,
@@ -63,6 +66,8 @@ impl Metric {
             Self::Rms => levels.rms,
             Self::Peak => levels.peak,
             Self::DcOffset => levels.dc_offset,
+            Self::ResidualDelayFrames => impulse()?.arrival?.delay_frames as f64,
+            Self::TailDurationFrames => impulse()?.completed_duration_frames()? as f64,
             Self::ResponseGainDb | Self::Coherence => return None,
         };
         value.is_finite().then_some(value)
@@ -78,6 +83,8 @@ impl Display for Metric {
             Self::Rms => "rms",
             Self::Peak => "peak",
             Self::DcOffset => "dc_offset",
+            Self::ResidualDelayFrames => "residual_delay_frames",
+            Self::TailDurationFrames => "tail_duration_frames",
             Self::ResponseGainDb => "response_gain_db",
             Self::Coherence => "coherence",
         })
@@ -224,7 +231,7 @@ impl Assertion {
                     .find(|f| f.channel == c.channel)?
                     .fundamental_gain_db;
             }
-            self.metric.read(c)
+            self.metric.read(c, analysis?)
         });
         let (status, signed_error) = match actual {
             Some(value) => {
@@ -314,7 +321,7 @@ impl Point {
         render: impl FnOnce(Plan) -> Render,
         curve: Option<Curve>,
         first: Option<&probe::Report>,
-        failure: impl FnOnce(&probe::Report, &probe::Audio),
+        record: impl FnOnce(&probe::Report, &probe::Audio, bool),
     ) -> (Status, Reading) {
         let (mut data, audio) = match render(self.plan) {
             Ok((data, audio))
@@ -379,10 +386,9 @@ impl Point {
             }
             assertions.push(check);
         }
-        if let Some(audio) = &audio
-            && (invalid_audio || assertions.iter().any(|c| c.status == Status::Fail))
-        {
-            failure(&data, audio);
+        if let Some(audio) = &audio {
+            let failed = invalid_audio || assertions.iter().any(|c| c.status == Status::Fail);
+            record(&data, audio, failed);
         }
         let window = &data.plan.measurement;
         (
@@ -404,12 +410,12 @@ impl Case {
     fn run(
         self,
         mut render: impl FnMut(Plan) -> Render,
-        mut failure: impl FnMut(usize, &probe::Report, &probe::Audio),
+        mut record: impl FnMut(usize, &probe::Report, &probe::Audio, bool),
     ) -> CaseResult {
         let (test_id, curve, planned) = match self {
             Self::Single { id, point } => {
-                let (status, reading) = point.run(render, None, None, |report, audio| {
-                    failure(1, report, audio)
+                let (status, reading) = point.run(render, None, None, |report, audio, failed| {
+                    record(1, report, audio, failed)
                 });
                 return CaseResult {
                     test_id: id,
@@ -429,8 +435,8 @@ impl Case {
                 Observation::Error { .. } => None,
             });
             let (point_status, reading) =
-                point.run(&mut render, Some(curve), first, |report, audio| {
-                    failure(i + 1, report, audio)
+                point.run(&mut render, Some(curve), first, |report, audio, failed| {
+                    record(i + 1, report, audio, failed)
                 });
             if point_status.exit_code() > status.exit_code() {
                 status = point_status;
@@ -503,15 +509,13 @@ impl Suite {
         for (i, case) in self.cases.into_iter().enumerate() {
             let result = case.run(
                 |plan| render(&self.path, self.class_id.as_deref(), plan, &self.requests),
-                |point, report, audio| artifacts.failure(i + 1, point, report, audio),
+                |point, report, audio, failed| {
+                    if failed {
+                        artifacts.failure(i + 1, point, report, audio);
+                    }
+                    artifacts.single_plot(i + 1, report, audio);
+                },
             );
-            if let Detail::Single(Reading {
-                observation: Observation::Measured { data, .. },
-                ..
-            }) = &result.detail
-            {
-                artifacts.spectrum(i + 1, data);
-            }
             if let Detail::Curve { curve, points, .. } = &result.detail {
                 artifacts.plot(
                     i + 1,
@@ -628,6 +632,7 @@ impl Reading {
                         level_dbfs_peak,
                     } => print!("  tone {frequency_hz} Hz at {level_dbfs_peak} dBFS peak"),
                     Probe::Silence => print!("  silence"),
+                    Probe::Impulse(pulse) => print!("  {pulse}"),
                     Probe::Noise(n) => print!(
                         "  {:?} noise seed {} at {} dBFS RMS",
                         n.color, n.seed, n.level_dbfs_rms
@@ -640,6 +645,11 @@ impl Reading {
                     "  class {}  sha256 {}",
                     data.plugin.class_id, data.plugin.binary_sha256
                 );
+                if data.rejection.is_none()
+                    && let Some(capture) = data.analysis.as_ref().and_then(|a| a.impulse.as_ref())
+                {
+                    capture.print();
+                }
                 if let Some(fault) = data
                     .analysis
                     .as_ref()
@@ -669,6 +679,9 @@ impl Reading {
                     }
                     Metric::RmsDbfs | Metric::PeakDbfs => {
                         print!(" {actual:.6} dBFS (error {delta:+.6} dB)")
+                    }
+                    Metric::ResidualDelayFrames | Metric::TailDurationFrames => {
+                        print!(" {actual} (error {delta:+})")
                     }
                     _ => print!(" {actual:.6e} (error {delta:+.6e})"),
                 }

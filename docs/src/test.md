@@ -71,9 +71,10 @@ has WAVs. Compare input frames `[24000, 48000)` with raw output frames
 
 Use either a named `probe` or a `signal` with a nonempty `analyze` list
 in each v1 test. The [noise suite](noise.md#assert-two-bins-without-replaying-the-filter)
-shows all four analyzers. Specify the signal explicitly:
+shows how to combine four analyzers. Specify the signal explicitly:
 
 - `{type: silence}`
+- `{type: impulse, offset_frames: 511, amplitude: 0.5, threshold: 0.001, hold_frames: 16}`
 - `{type: tone, frequency_hz: 1000, level_dbfs_peak: -18}`
 - `{type: noise, color: pink, seed: 42, from_hz: 20, to_hz: 20000, level_dbfs_rms: -18}`
 
@@ -85,6 +86,7 @@ Choose each analyzer at most once. Only request metrics from that list:
 | `peak` | all | `expect` | `peak` or `peak_dbfs` |
 | `dc` | all | `expect` | `dc_offset` (signed sample mean) |
 | `response` | noise | `expect_bins` | `response_gain_db`, `coherence` |
+| [`impulse`](impulse.md#test-for-a-one-sample-response) | impulse | `expect` | `residual_delay_frames`, `tail_duration_frames` (completed tails only) |
 
 Each test needs at least one assertion. By default each applies to all
 channels. Add e.g. `channel: left` inside the rule to narrow it.

@@ -1,6 +1,7 @@
 //! Optional run evidence. Paths in the manifest are relative to the requested
 //! directory. Only one-based ordinals, never plugin or suite text, form names.
 
+mod impulse;
 pub(crate) mod plot;
 mod spectrum;
 
@@ -191,18 +192,36 @@ impl Artifacts {
         });
     }
 
-    pub(crate) fn spectrum(&mut self, case_index: usize, report: &Report) {
+    /// Draw from the same validated raw buffers as the detector, before they are dropped.
+    pub(crate) fn single_plot(&mut self, case_index: usize, report: &Report, audio: &Audio) {
         if self.reserved.is_none() || self.error.is_some() || report.rejection.is_some() {
             return;
         }
-        let (Some(grid), Some(spectrum)) = (
-            report.plan.fft.as_deref(),
-            report.analysis.as_ref().and_then(|a| a.spectrum.as_ref()),
-        ) else {
+        let Some(analysis) = &report.analysis else {
             return;
         };
-        self.save_plot(case_index, "spectrum", |writer| {
-            spectrum::write(writer, case_index, &report.plugin.name, grid, spectrum)
+        if let (Some(grid), Some(spectrum)) = (&report.plan.fft, &analysis.spectrum) {
+            self.save_plot(case_index, "spectrum", |writer| {
+                spectrum::write(writer, case_index, &report.plugin.name, grid, spectrum)
+            });
+            return;
+        }
+        let (crate::probe::Probe::Impulse(probe), Some(capture)) =
+            (report.plan.probe, &analysis.impulse)
+        else {
+            return;
+        };
+        let window = report.plan.output_window(capture.removed_frames);
+        let samples: Vec<_> = audio.output.iter().map(|s| &s[window.clone()]).collect();
+        self.save_plot(case_index, "impulse", |writer| {
+            impulse::write(
+                writer,
+                case_index,
+                &report.plugin.name,
+                probe,
+                capture,
+                &samples,
+            )
         });
     }
 

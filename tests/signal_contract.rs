@@ -21,6 +21,20 @@ fn remove(object: &mut Value, key: &str) -> Value {
 }
 
 #[test]
+fn standalone_suite_and_measure_schemas_agree_on_impulse_settings() {
+    let suite: Value =
+        serde_json::from_str(include_str!("../docs/src/suite-v1.schema.json")).unwrap();
+    let measure: Value =
+        serde_json::from_str(include_str!("../docs/src/measure-v1.schema.json")).unwrap();
+    let signals = suite["$defs"]["signal"]["oneOf"].as_array().unwrap();
+    let impulse = signals
+        .iter()
+        .find(|s| s["properties"]["type"]["const"] == "impulse")
+        .unwrap();
+    assert_eq!(impulse, &measure["$defs"]["impulse"]);
+}
+
+#[test]
 fn noise_requires_an_explicit_source_and_response_plan() {
     let suite = noise_suite();
     let required = |path: &str, fields: &[&str]| {

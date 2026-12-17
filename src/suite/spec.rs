@@ -232,14 +232,14 @@ fn single(
     expect: Mapping,
 ) -> Result<Case, Diagnostic> {
     let plan = Plan::new(settings, probe)?;
-    let assertions = levels(&plan, expect)?;
+    let assertions = metrics(&plan, expect)?;
     Ok(Case::Single {
         id,
         point: Point { plan, assertions },
     })
 }
 
-fn levels(plan: &Plan, expect: Mapping) -> Result<Vec<Assertion>, Diagnostic> {
+fn metrics(plan: &Plan, expect: Mapping) -> Result<Vec<Assertion>, Diagnostic> {
     use crate::probe::Analyzer;
 
     if expect.is_empty() {
@@ -249,25 +249,27 @@ fn levels(plan: &Plan, expect: Mapping) -> Result<Vec<Assertion>, Diagnostic> {
     for (name, value) in expect {
         let metric: Metric =
             yaml_serde::from_value(name).map_err(|e| invalid(format!("expect: {e}")))?;
-        if matches!((plan.probe, metric), (Probe::Silence, Metric::GainDb)) {
-            return Err(invalid("gain_db requires a tone reference"));
-        }
-        if !plan.analyze.is_empty() {
-            let required = match metric {
-                Metric::Rms | Metric::RmsDbfs => Analyzer::Rms,
-                Metric::Peak | Metric::PeakDbfs => Analyzer::Peak,
-                Metric::DcOffset => Analyzer::Dc,
-                _ => {
-                    return Err(invalid(format!(
-                        "expect.{metric}: use expect_bins for noise response"
-                    )));
-                }
-            };
-            if !plan.analyze.contains(&required) {
+        let required = match metric {
+            Metric::ResidualDelayFrames | Metric::TailDurationFrames => Some(Analyzer::Impulse),
+            Metric::GainDb
+                if !matches!(plan.probe, Probe::Tone { .. }) || !plan.analyze.is_empty() =>
+            {
+                return Err(invalid("expect.gain_db requires a named tone probe"));
+            }
+            _ if plan.analyze.is_empty() => None,
+            Metric::Rms | Metric::RmsDbfs => Some(Analyzer::Rms),
+            Metric::Peak | Metric::PeakDbfs => Some(Analyzer::Peak),
+            Metric::DcOffset => Some(Analyzer::Dc),
+            _ => {
                 return Err(invalid(format!(
-                    "expect.{metric}: missing analyzer in analyze"
+                    "expect.{metric}: use expect_bins for noise response"
                 )));
             }
+        };
+        if required.is_some_and(|a| !plan.analyze.contains(&a)) {
+            return Err(invalid(format!(
+                "expect.{metric}: missing analyzer in analyze"
+            )));
         }
         let rule: Rule =
             yaml_serde::from_value(value).map_err(|e| invalid(format!("expect.{metric}: {e}")))?;

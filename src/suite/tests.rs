@@ -35,7 +35,10 @@ impl Suite {
 
 fn synthetic(plan: Plan, right: f32) -> (probe::Report, Option<probe::Audio>) {
     let input = plan.stimulus(0).unwrap();
-    let output = vec![input.clone(), input.iter().map(|v| v * right).collect()];
+    let mut output = vec![input.clone()];
+    if plan.settings.layout.channels().len() == 2 {
+        output.push(input.iter().map(|v| v * right).collect());
+    }
     let analysis = probe::analyze(&plan, &input, &output, 0, 0).unwrap();
     let report = probe::Report {
         tool_version: env!("CARGO_PKG_VERSION"),

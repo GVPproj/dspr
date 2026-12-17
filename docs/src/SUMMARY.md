@@ -1,6 +1,6 @@
 # Summary
 
-[What changed in the sound?](welcome.md)
+[Terminal audio lab: measure gain](welcome.md)
 
 # Get started
 
@@ -13,6 +13,7 @@
 - [Test a build](test.md)
 - [Plot a curve](curves.md)
 - [Check a filter with noise](noise.md)
+- [Find a delay with an impulse](impulse.md)
 - [Ask an agent](agent.md)
 
 # Reference

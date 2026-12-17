@@ -3,7 +3,7 @@
 
 use super::{
     Case, Diagnostic, Mapping, Metric, Plan, Point, Probe, Rule, Selector, Settings, Value,
-    invalid, levels,
+    invalid, metrics,
 };
 use crate::probe::Analyzer;
 use serde::Deserialize;
@@ -28,6 +28,7 @@ enum Signal {
         level_dbfs_peak: f64,
     },
     Noise(crate::noise::Noise),
+    Impulse(crate::impulse::Impulse),
 }
 
 #[derive(Deserialize)]
@@ -59,9 +60,13 @@ pub(super) fn prepare(id: String, settings: Settings, fields: Mapping) -> Result
             level_dbfs_peak,
         },
         Signal::Noise(noise) => Probe::Noise(noise),
+        Signal::Impulse(pulse) => Probe::Impulse(pulse),
     };
     let mut plan = Plan::new(settings, probe)?;
     plan.analyze = request.analyze;
+    if plan.analyze.contains(&Analyzer::Impulse) && !matches!(probe, Probe::Impulse(_)) {
+        return Err(invalid("analyze: impulse requires an impulse signal"));
+    }
     if plan.analyze.contains(&Analyzer::Response) {
         if !matches!(probe, Probe::Noise(_)) {
             return Err(invalid("analyze: response requires a noise signal"));
@@ -76,7 +81,7 @@ pub(super) fn prepare(id: String, settings: Settings, fields: Mapping) -> Result
         return Err(invalid("fft and expect_bins require response in analyze"));
     }
     let mut assertions = match request.expect {
-        Some(expect) => levels(&plan, expect)?,
+        Some(expect) => metrics(&plan, expect)?,
         None => Vec::new(),
     };
     if let Some(rules) = request.expect_bins {
