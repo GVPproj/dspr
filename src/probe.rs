@@ -67,6 +67,8 @@ pub enum Probe {
     },
     Noise(crate::noise::Noise),
     Impulse(crate::impulse::Impulse),
+    Step(crate::step::Step),
+    Envelope(crate::envelope::Envelope),
 }
 
 #[derive(Args, Clone, Copy, Debug)]
@@ -95,6 +97,23 @@ pub enum Single {
         after_help = "Example: dspr measure ./Filter.vst3 impulse --settle-ms 0 --offset-frames 511 --measure-ms 20 --artifacts trace --json"
     )]
     Impulse(crate::impulse::Impulse),
+    /// Measure DC rejection, directional overshoot and settling after a signed step.
+    ///
+    /// Hold the starting level throughout settling, then switch once inside
+    /// the measurement. Levels and the settling band are linear sample values.
+    #[command(
+        after_help = "Example: dspr measure ./Filter.vst3 step --from 0.25 --to -0.25 --offset-frames 511 --artifacts trace --json"
+    )]
+    Step(crate::step::Step),
+    /// Trace gain over a continuous low–high–low tone or bursts with silent gaps.
+    ///
+    /// Divide the measurement into alternating plateaus. Attack and release
+    /// use 10–90% of the measured gain change in dB, not the knob positions.
+    /// A silent gap supplies no gain reference.
+    #[command(
+        after_help = "Example: dspr measure ./Compressor.vst3 envelope --measure-ms 600 --window-frames 48 --artifacts trace --json"
+    )]
+    Envelope(crate::envelope::Envelope),
     /// Measure input and output spectra on one tone render.
     ///
     /// Average power across complete segments. Report bin-centered sine
@@ -140,6 +159,8 @@ impl Single {
             Self::Silence => Plan::new(settings, Probe::Silence),
             Self::Tone(tone) => sine(tone),
             Self::Impulse(pulse) => Plan::new(settings, Probe::Impulse(pulse)),
+            Self::Step(step) => Plan::new(settings, Probe::Step(step)),
+            Self::Envelope(envelope) => Plan::new(settings, Probe::Envelope(envelope)),
             Self::Spectrum { tone, fft } => sine(tone)?.with_fft(fft),
             Self::Noise { noise, fft } => Plan::new(settings, Probe::Noise(noise))?.with_fft(fft),
         }
@@ -153,6 +174,8 @@ pub enum Analyzer {
     Peak,
     Dc,
     Impulse,
+    Step,
+    Envelope,
     Response,
 }
 
@@ -197,7 +220,11 @@ impl Plan {
             ));
         }
         let minimum = match probe {
-            Probe::Silence | Probe::Noise(_) | Probe::Impulse(_) => 1.0,
+            Probe::Silence
+            | Probe::Noise(_)
+            | Probe::Impulse(_)
+            | Probe::Step(_)
+            | Probe::Envelope(_) => 1.0,
             Probe::Tone {
                 frequency_hz,
                 level_dbfs_peak,
@@ -228,6 +255,10 @@ impl Plan {
         match probe {
             Probe::Noise(noise) => noise.validate(end as usize, settings.sample_rate_hz)?,
             Probe::Impulse(pulse) => pulse.validate((end - start) as usize)?,
+            Probe::Step(step) => step.validate((end - start) as usize)?,
+            Probe::Envelope(envelope) => {
+                envelope.validate((end - start) as usize, settings.sample_rate_hz)?
+            }
             _ => {}
         }
         Ok(Self {
@@ -258,6 +289,10 @@ impl Plan {
         }
         match self.probe {
             Probe::Silence => Ok(vec![0.0; frames]),
+            Probe::Step(step) => Ok(step.generate(self.measurement.clone())),
+            Probe::Envelope(envelope) => {
+                Ok(envelope.generate(self.measurement.clone(), self.settings.sample_rate_hz))
+            }
             Probe::Impulse(pulse) => {
                 let mut samples = vec![0.0; frames];
                 samples[self.measurement.start + pulse.offset_frames] = pulse.amplitude;
@@ -351,7 +386,25 @@ pub struct Analysis {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub impulse: Option<crate::impulse::Capture>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<crate::step::Capture>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub envelope: Option<crate::envelope::Capture>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub stimulus: Option<crate::noise::Stimulus>,
+}
+
+impl Analysis {
+    pub fn print_timing(&self) {
+        if let Some(capture) = &self.impulse {
+            capture.print();
+        }
+        if let Some(capture) = &self.step {
+            capture.print();
+        }
+        if let Some(capture) = &self.envelope {
+            capture.print();
+        }
+    }
 }
 
 /// Analyze one render. The input never includes latency flush or tail. The
@@ -394,6 +447,8 @@ pub fn analyze(
     };
     let stimulus = input.get(plan.measurement.clone()).ok_or_else(missing)?;
     let input = measure(stimulus).ok_or_else(missing)?;
+    let weak_reference = matches!(plan.probe, Probe::Envelope(_))
+        && input.rms_dbfs < crate::envelope::FLOOR_DBFS_RMS;
     let window = plan.output_window(latency);
     let mut channels = Vec::new();
     let mut first_non_finite: Option<SampleFault> = None;
@@ -421,6 +476,7 @@ pub fn analyze(
         };
         let gain_db = output
             .as_ref()
+            .filter(|_| !weak_reference)
             .and_then(|levels| levels.rms_gain_db_from(&input))
             .filter(|v| v.is_finite());
         channels.push(Channel {
@@ -437,15 +493,17 @@ pub fn analyze(
             .zip(output)
             .map(|(row, samples)| (row.channel, row.output.map(|_| &samples[window.clone()])))
     };
-    let impulse = match plan.probe {
-        Probe::Impulse(pulse) => Some(pulse.analyze(
-            plan.measurement.clone(),
-            plan.settings.sample_rate_hz,
-            latency,
-            aligned(),
-        )),
-        _ => None,
-    };
+    let frames = plan.measurement.clone();
+    let rate = plan.settings.sample_rate_hz;
+    let (mut impulse, mut step, mut envelope) = (None, None, None);
+    match plan.probe {
+        Probe::Impulse(p) => impulse = Some(p.analyze(frames, rate, latency, aligned())),
+        Probe::Step(p) => step = Some(p.analyze(frames, rate, latency, aligned())),
+        Probe::Envelope(p) => {
+            envelope = Some(p.analyze(frames, rate, latency, stimulus, aligned()))
+        }
+        _ => {}
+    }
     let spectrum = plan.fft.as_ref().map(|grid| {
         let source = match plan.probe {
             Probe::Noise(n) => Some([n.from_hz, n.to_hz]),
@@ -458,6 +516,8 @@ pub fn analyze(
         first_non_finite,
         spectrum,
         impulse,
+        step,
+        envelope,
         stimulus: noise,
     })
 }

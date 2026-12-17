@@ -49,9 +49,9 @@ pub enum Command {
     },
     /// Run a v1 YAML suite against a trusted effect, in a fresh instance per point.
     ///
-    /// Use a named probe or analyze one signal for levels, impulse timing or noise response.
-    /// Check levels, residual delay, completed tails or exact FFT bins with absolute
-    /// tolerances or inclusive bounds.
+    /// Use a named probe or analyze one signal for levels, impulse timing, step
+    /// response, gain transitions or noise response. Check readings with
+    /// absolute tolerances or inclusive bounds.
     /// Exit 0: pass, 1: assertion or invalid audio, 2: invalid or unavailable,
     /// 3: execution error. The highest code wins.
     #[command(

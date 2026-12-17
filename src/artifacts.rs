@@ -1,9 +1,11 @@
 //! Optional run evidence. Paths in the manifest are relative to the requested
 //! directory. Only one-based ordinals, never plugin or suite text, form names.
 
+mod envelope;
 mod impulse;
 pub(crate) mod plot;
 mod spectrum;
+mod step;
 
 use crate::curve::Curve;
 use crate::host::Diagnostic;
@@ -206,23 +208,40 @@ impl Artifacts {
             });
             return;
         }
-        let (crate::probe::Probe::Impulse(probe), Some(capture)) =
-            (report.plan.probe, &analysis.impulse)
-        else {
-            return;
+        use crate::probe::Probe;
+        let name = &report.plugin.name;
+        let samples = || {
+            let window = report.plan.output_window(report.latency_frames as usize);
+            audio
+                .output
+                .iter()
+                .map(|s| &s[window.clone()])
+                .collect::<Vec<_>>()
         };
-        let window = report.plan.output_window(capture.removed_frames);
-        let samples: Vec<_> = audio.output.iter().map(|s| &s[window.clone()]).collect();
-        self.save_plot(case_index, "impulse", |writer| {
-            impulse::write(
-                writer,
-                case_index,
-                &report.plugin.name,
-                probe,
-                capture,
-                &samples,
-            )
-        });
+        match report.plan.probe {
+            Probe::Impulse(probe) => {
+                if let Some(capture) = &analysis.impulse {
+                    self.save_plot(case_index, "impulse", |writer| {
+                        impulse::write(writer, case_index, name, probe, capture, &samples())
+                    });
+                }
+            }
+            Probe::Step(probe) => {
+                if let Some(capture) = &analysis.step {
+                    self.save_plot(case_index, "step", |writer| {
+                        step::write(writer, case_index, name, probe, capture, &samples())
+                    });
+                }
+            }
+            Probe::Envelope(probe) => {
+                if let Some(capture) = &analysis.envelope {
+                    self.save_plot(case_index, "envelope", |writer| {
+                        envelope::write(writer, case_index, name, probe, capture)
+                    });
+                }
+            }
+            _ => {}
+        }
     }
 
     fn save_plot(

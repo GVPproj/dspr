@@ -32,6 +32,16 @@ and trusted fixtures built, try:
 > on each channel at 10 kHz, locate failures in JSON and cross-check the
 > low-pass gain with stepped sines. Don't edit the limits.
 
+## Ask for a timing regression
+
+With the [timing suite](dynamics.md) and both example builds, try:
+
+> Run examples/timing.yaml on the timing and slow fixtures. Do the static
+> gains match? Compare the detector windows and effective controls first.
+> For each failure, show the channel, repetition, plateau gains, crossing
+> times and signed error. Repeat the original experiment in fresh artifact
+> directories. Do not change the limits or treat missing evidence as zero.
+
 ## Check the answer
 
 Match the resolved bundle, format, class ID, plugin version and `binary_sha256`

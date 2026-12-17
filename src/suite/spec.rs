@@ -251,6 +251,9 @@ fn metrics(plan: &Plan, expect: Mapping) -> Result<Vec<Assertion>, Diagnostic> {
             yaml_serde::from_value(name).map_err(|e| invalid(format!("expect: {e}")))?;
         let required = match metric {
             Metric::ResidualDelayFrames | Metric::TailDurationFrames => Some(Analyzer::Impulse),
+            Metric::SettlingFrames | Metric::Overshoot | Metric::Change | Metric::Steady => {
+                Some(Analyzer::Step)
+            }
             Metric::GainDb
                 if !matches!(plan.probe, Probe::Tone { .. }) || !plan.analyze.is_empty() =>
             {

@@ -111,33 +111,36 @@ Match each report’s `binary_sha256` to the printed hash. The class ID and
 
 ## Refresh recipe samples
 
-Use the native build above and `jq`. Both suites must pass. Strip only the
+Use the native build above and `jq`. All three suites must pass. Strip only the
 checkout prefix:
 
 ```sh
 out=$(mktemp -d)
-for curve in response transfer; do
-  dir="$out/$curve"
-  target/debug/dspr test "examples/$curve.yaml" --artifacts "$dir" || break
-  jq --arg root "$(pwd -P)/" '.results[].points[].observation.plugin.bundle |= ltrimstr($root)' \
+for recipe in response transfer timing; do
+  dir="$out/$recipe"
+  target/debug/dspr test "examples/$recipe.yaml" --artifacts "$dir" || break
+  compact=
+  if [ "$recipe" = timing ]; then compact=-c; fi
+  jq $compact --arg root "$(pwd -P)/" \
+    '(.results[] | (.points[]?, .) | .observation.plugin.bundle | select(type == "string")) |= ltrimstr($root)' \
     "$dir/report.json" > "$dir/public-report.json" || break
   jq --arg root "$(pwd -P)/" '.points[].plugin.bundle |= ltrimstr($root)' \
     "$dir/settings.json" > "$dir/public-settings.json" || break
 done
 ```
 
-Before copying, review both `public-*.json` files and the SVG in each
+Before copying, review both `public-*.json` files and the SVGs in each
 directory. Bundle paths must start with `target/fixtures/`. Check for private
 paths, compare unrounded gains and windows, and explain changed fingerprints.
 Never loosen the YAML limits to match a run.
 
 ```sh
-for curve in response transfer; do
-  dir="$out/$curve"
-  dest="docs/src/recipes/$curve"
+for recipe in response transfer timing; do
+  dir="$out/$recipe"
+  dest="docs/src/recipes/$recipe"
   cp "$dir/public-report.json" "$dest/report.json"
   cp "$dir/public-settings.json" "$dest/settings.json"
-  cp "$dir/case-1-$curve.svg" "$dest/"
+  cp "$dir"/case-*.svg "$dest/"
 done
 git diff -- docs/src/recipes
 cargo test --locked --no-default-features --test recipes

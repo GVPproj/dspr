@@ -1,6 +1,6 @@
 ---
 name: dspr-analyze
-description: Inspect a trusted VST3 or Audio Unit build with dspr, verify controls, explain levels and check a filter with a seeded-noise suite. Also works with captured dspr JSON.
+description: Inspect a trusted VST3 or Audio Unit build with dspr, verify controls, explain levels, check filter response and diagnose compressor timing. Also works with captured dspr JSON.
 ---
 
 # Analyze an effect
@@ -58,6 +58,11 @@ If truncated, give only `lower_bound_frames` and suggest a longer
 `residual_delay_frames` and `tail_duration_frames` separately. Only a
 complete tail has a duration; an unavailable check is not a pass.
 
+For DC rejection use `step`, not silence. Record both signed levels, pre-roll,
+transition frame, band and hold. Separate steady DC from the output change.
+Settling starts at the final entry into the band, not the end of the hold.
+A constant input has no rejection ratio.
+
 Use editable controls from this class. Prefer unique choices in a complete
 list. Quote `--set 'CONTROL=TEXT'` with units and an exact title or `id:ID`.
 Set programs first. Use `--set-normalized` only for known positions.
@@ -81,6 +86,24 @@ Resolve links there. Report `artifacts.error` separately. Never play invalid aud
    input/output RMS in dBFS, then `gain_db` in dB. Compare RMS to RMS.
 4. Explain what changed at this frequency and level. Label possible causes
    as hypotheses and suggest one controlled comparison.
+
+## Diagnose compressor timing
+
+Check `dspr measure "$plugin" envelope --help`. Keep the carrier, peak levels,
+durations, repetitions, rate, block size and controls fixed. Use nonzero
+plateaus for timing; burst gaps have no gain reference. Save a fresh plot
+only when requested. For a trusted timing suite, compare the static checks
+first. In the timing case match each assertion to
+`observation.envelope.outputs[]` by channel and then to `transitions[]` by
+1-based repetition and `attack` (true for attack, false for release).
+
+Compare `detector`, segment frames, stable plateau windows and gain change
+before attributing a longer interval to the rebuild. Quote the two crossings
+in ms from the step, duration, overshoot, resolution, limit and signed error.
+If unavailable, give the reason. An unstable plateau calls for a separate
+longer observation, not a new tolerance. For `below_resolution`, check
+whether at least two windows fall between the crossings. Repeat the unchanged experiment
+on both builds; label a different window or detector as a different experiment.
 
 ## Check a noise suite
 

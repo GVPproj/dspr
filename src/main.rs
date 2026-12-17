@@ -188,6 +188,8 @@ fn print_measurement(report: &dspr::probe::Report) {
         } => println!("tone {frequency_hz} Hz at {level_dbfs_peak} dBFS peak"),
         dspr::probe::Probe::Silence => println!("silence"),
         dspr::probe::Probe::Impulse(pulse) => println!("{pulse}"),
+        dspr::probe::Probe::Step(step) => println!("{step}"),
+        dspr::probe::Probe::Envelope(envelope) => println!("{envelope}"),
         dspr::probe::Probe::Noise(n) => println!(
             "{:?} noise {}–{} Hz seed {} at {} dBFS RMS",
             n.color, n.from_hz, n.to_hz, n.seed, n.level_dbfs_rms
@@ -278,9 +280,7 @@ fn print_measurement(report: &dspr::probe::Report) {
         }
         println!();
     }
-    if let Some(capture) = &analysis.impulse {
-        capture.print();
-    }
+    analysis.print_timing();
     if let (Some(fft), Some(spectrum)) = (&report.plan.fft, &analysis.spectrum) {
         spectrum.print(fft);
     }
