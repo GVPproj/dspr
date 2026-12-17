@@ -591,7 +591,7 @@
         "max_order": { "$ref": "#/$defs/order" }, "last_order": { "$ref": "#/$defs/order" },
         "floor_dbfs_peak": { "const": -120 },
         "reference": { "const": "output_fundamental" },
-        "leakage_policy": { "const": "coherent_only_exclude_nyquist_and_higher_orders" },
+        "leakage_policy": { "const": "coherent_4x_neighbors_foldback_through_h32" },
         "residual_method": { "const": "in_band_rms_excluding_dc_and_carrier_bin" },
         "effective_band_hz": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number", "exclusiveMinimum": 0 } }
       }
@@ -622,10 +622,15 @@
         "harmonics": { "items": { "properties": { "dbc": { "type": "null" } } } },
         "thd_percent": { "type": "null" }, "thdn_percent": { "type": "null" }
       } },
-      "else": { "properties": { "harmonics": { "items": {
-        "if": { "properties": { "dbfs_peak": { "type": "number" } } },
-        "then": { "properties": { "dbc": { "type": "number" } } }
-      } } } }
+      "else": {
+        "properties": { "harmonics": { "items": {
+          "if": { "properties": { "dbfs_peak": { "type": "number" } } },
+          "then": { "properties": { "dbc": { "type": "number" } } }
+        } } },
+        "if": { "properties": { "harmonics": { "contains": { "properties": { "dbc": { "type": "number" } } } } } },
+        "then": { "properties": { "thd_percent": { "type": "number" }, "thdn_percent": { "type": "number" } } },
+        "else": { "properties": { "thd_percent": { "type": "null" } } }
+      }
     },
     "has_harmonics": { "properties": { "harmonics": { "minItems": 1 } } },
     "no_harmonics": { "properties": { "harmonics": { "const": [] }, "fundamental_dbfs_peak": { "type": "null" } } },

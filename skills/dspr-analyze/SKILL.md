@@ -114,6 +114,10 @@ assertion’s channel, metric, order if present, actual, limit and signed error.
 Check `observation.distortion_plan` and the same channel in
 `observation.distortion[]`. Match harmonics by order, not array index.
 Report peak dBFS separately from dBc relative to that output’s fundamental.
+A harmonic must stand 4× above both neighboring bins in amplitude. Unresolved
+lines still contribute to THD+N. Foldback checks cover orders through H32,
+not every possible product. Change the carrier or sample rate for a collision;
+lowering the reporting cap doesn't prevent aliasing.
 
 Example: at −6.0206 dBFS peak the noisy cubic fixture’s left THD is 5.28%
 (pass), but THD+N is 5.71% (limit 5.42%). That establishes excess residual

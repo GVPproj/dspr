@@ -4,7 +4,7 @@
 use super::plot::{self, Point};
 use crate::distortion::Output;
 use crate::probe::Report;
-use crate::suite::{Check, Expected, Metric};
+use crate::suite::{Check, Metric, Status};
 use std::io::{self, Write};
 use std::iter::once;
 
@@ -116,10 +116,14 @@ fn checks(
         .filter(|c| c.channel == channel)
     {
         let metric = check.metric;
-        let (status, color) = match check.actual {
-            None => ("unavailable", "#876000"),
-            Some(_) if check.passed => ("pass", "#007258"),
-            Some(_) => ("fail", "#b42318"),
+        let (status, color) = match check.status {
+            Status::Pass => ("pass", "#007258"),
+            Status::Fail => ("fail", "#b42318"),
+            Status::InvalidAudio => ("invalid_audio", "#876000"),
+            Status::Unavailable => ("unavailable", "#876000"),
+            Status::NotRun => ("not_run", "#876000"),
+            Status::EnvironmentError => ("environment_error", "#876000"),
+            Status::ExecutionError => ("execution_error", "#876000"),
         };
         write!(
             out,
@@ -144,7 +148,7 @@ fn checks(
             .map_or_else(|| "unavailable".to_owned(), number);
         let detail = format!(
             "{subject} · actual {actual} · expected {}",
-            limits(check.expected)
+            check.expected.format_with(number)
         );
         let size = if detail.len() > 90 { 12 } else { 14 };
         writeln!(
@@ -164,21 +168,6 @@ fn number(v: f64) -> String {
         v.to_string()
     } else {
         format!("{v:e}")
-    }
-}
-
-fn limits(expected: Expected) -> String {
-    match expected {
-        Expected::Target { target, tolerance } => {
-            format!("{} ± {}", number(target), number(tolerance))
-        }
-        Expected::Bounds {
-            min: Some(lo),
-            max: Some(hi),
-        } => format!("min {}, max {}", number(lo), number(hi)),
-        Expected::Bounds { min: Some(lo), .. } => format!("min {}", number(lo)),
-        Expected::Bounds { max: Some(hi), .. } => format!("max {}", number(hi)),
-        _ => unreachable!("at least one bound"),
     }
 }
 

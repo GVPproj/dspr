@@ -181,31 +181,37 @@ impl Expected {
         };
         ((lo..=hi).contains(&actual), actual - reference)
     }
+
+    pub(crate) fn format_with<T: Display>(self, number: impl Fn(f64) -> T) -> String {
+        match self {
+            Self::Target { target, tolerance } => {
+                format!("{} ± {}", number(target), number(tolerance))
+            }
+            Self::Bounds {
+                min: Some(lo),
+                max: Some(hi),
+            } => {
+                format!("min {}, max {}", number(lo), number(hi))
+            }
+            Self::Bounds { min: Some(lo), .. } => format!("min {}", number(lo)),
+            Self::Bounds { max: Some(hi), .. } => format!("max {}", number(hi)),
+            Self::Bounds {
+                min: None,
+                max: None,
+            } => unreachable!("at least one bound"),
+        }
+    }
 }
 
 impl Display for Expected {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Target { target, tolerance } => write!(f, "{target} ± {tolerance}"),
-            Self::Bounds { min, max } => {
-                if let Some(min) = min {
-                    write!(f, "min {min}")?;
-                }
-                if min.is_some() && max.is_some() {
-                    f.write_str(", ")?;
-                }
-                if let Some(max) = max {
-                    write!(f, "max {max}")?;
-                }
-                Ok(())
-            }
-        }
+        f.write_str(&self.format_with(|value| value))
     }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-enum Status {
+pub(crate) enum Status {
     Pass,
     Fail,
     InvalidAudio,
@@ -258,7 +264,7 @@ pub(crate) struct DistortionCheck {
     pub order: Option<usize>,
     pub actual: Option<f64>,
     pub expected: Expected,
-    pub passed: bool,
+    pub status: Status,
 }
 
 impl Check {
@@ -275,7 +281,7 @@ impl Check {
             order,
             actual: self.actual,
             expected: a.expected,
-            passed: self.status == Status::Pass,
+            status: self.status,
         })
     }
 

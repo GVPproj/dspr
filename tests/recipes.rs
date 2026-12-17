@@ -90,6 +90,36 @@ fn timing_example_keeps_static_gains_and_crossing_evidence_together() {
     }
 }
 
+#[test]
+fn distortion_report_needs_resolved_harmonics_for_numeric_thd() {
+    let schema = contract::validator(include_str!("../docs/src/test-v1.schema.json"));
+    let mut report: Value =
+        serde_json::from_str(include_str!("../docs/src/recipes/distortion/report.json")).unwrap();
+    schema.validate(&report).unwrap();
+    let point = &mut report["results"][0]["points"][2];
+    let third = point["observation"]["distortion"][0]["harmonics"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|h| h["order"] == 3)
+        .unwrap();
+    third["dbfs_peak"] = Value::Null;
+    third["dbc"] = Value::Null;
+    assert!(!schema.is_valid(&report));
+
+    // Null THD is now consistent with the lines, but the left checks
+    // cannot borrow the right channel's H3 or score on residual power.
+    report["results"][0]["points"][2]["observation"]["distortion"][0]["thd_percent"] = Value::Null;
+    assert!(!schema.is_valid(&report));
+    report["results"][0]["points"][2]["assertions"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|c| c["channel"] != "left" || c["metric"] == "thdn_percent");
+    schema.validate(&report).unwrap();
+    report["results"][0]["points"][2]["observation"]["distortion"][0]["thdn_percent"] = Value::Null;
+    assert!(!schema.is_valid(&report));
+}
+
 fn check_distortion(case: &Value, svg: &str) {
     let plot = roxmltree::Document::parse(svg).unwrap();
     let mut panels = plot
@@ -101,6 +131,29 @@ fn check_distortion(case: &Value, svg: &str) {
         let third = a.powi(3) / 4.;
         let ratio = 100. * third / (a + 3. * third);
         for output in point["observation"]["distortion"].as_array().unwrap() {
+            // JSON Schema cannot join assertions to a channel and order in
+            // another array. Check the exact published values as a consumer.
+            for check in point["assertions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|c| c["channel"] == output["channel"])
+            {
+                let metric = check["metric"].as_str().unwrap();
+                let reading = if let Some(unit) = metric.strip_prefix("harmonic_") {
+                    let line = output["harmonics"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|h| h["order"] == check["order"])
+                        .unwrap();
+                    &line[unit]
+                } else {
+                    &output[metric]
+                };
+                assert!(reading.is_number());
+                assert_eq!(check["actual"], *reading);
+            }
             let panel = panels.next().unwrap();
             assert_eq!(panel.attribute("data-channel"), output["channel"].as_str());
             assert_eq!(

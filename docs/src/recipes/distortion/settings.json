@@ -132,7 +132,7 @@
         "last_order": 5,
         "floor_dbfs_peak": -120.0,
         "reference": "output_fundamental",
-        "leakage_policy": "coherent_only_exclude_nyquist_and_higher_orders",
+        "leakage_policy": "coherent_4x_neighbors_foldback_through_h32",
         "residual_method": "in_band_rms_excluding_dc_and_carrier_bin",
         "effective_band_hz": [
           20.0,
@@ -273,7 +273,7 @@
         "last_order": 5,
         "floor_dbfs_peak": -120.0,
         "reference": "output_fundamental",
-        "leakage_policy": "coherent_only_exclude_nyquist_and_higher_orders",
+        "leakage_policy": "coherent_4x_neighbors_foldback_through_h32",
         "residual_method": "in_band_rms_excluding_dc_and_carrier_bin",
         "effective_band_hz": [
           20.0,
@@ -414,7 +414,7 @@
         "last_order": 5,
         "floor_dbfs_peak": -120.0,
         "reference": "output_fundamental",
-        "leakage_policy": "coherent_only_exclude_nyquist_and_higher_orders",
+        "leakage_policy": "coherent_4x_neighbors_foldback_through_h32",
         "residual_method": "in_band_rms_excluding_dc_and_carrier_bin",
         "effective_band_hz": [
           20.0,

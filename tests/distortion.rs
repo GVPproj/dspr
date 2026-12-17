@@ -44,14 +44,18 @@ fn cubic_and_unity_on_the_same_latency_compensated_window() {
         let h1 = a + 0.75 * a.powi(3);
         let h3 = a.powi(3) / 4.;
         close(left.fundamental_dbfs_peak, db(h1));
-        assert_eq!(left.harmonics[1].order, 3);
-        assert_eq!(left.harmonics[1].frequency_hz, 3000.);
-        close(left.harmonics[1].dbfs_peak, db(h3));
-        close(left.harmonics[1].dbc, db(h3 / h1));
+        let third = left.harmonics.iter().find(|h| h.order == 3).unwrap();
+        assert_eq!(third.frequency_hz, 3000.);
+        close(third.dbfs_peak, db(h3));
+        close(third.dbc, db(h3 / h1));
         let percent = if a == 0.5 { 100. / 19. } else { 100. / 67. };
         close(left.thd_percent, percent);
         close(left.thdn_percent, percent);
-        assert!(left.harmonics[0].dbfs_peak.is_none());
+        assert!(
+            left.harmonics
+                .iter()
+                .any(|h| h.order == 2 && h.dbfs_peak.is_none())
+        );
         let right = &outputs[1];
         close(right.fundamental_dbfs_peak, db(a));
         assert!(right.thd_percent.is_none() && right.thdn_percent.is_none());
@@ -60,29 +64,89 @@ fn cubic_and_unity_on_the_same_latency_compensated_window() {
 }
 
 #[test]
+fn off_bin_spur_does_not_turn_into_a_harmonic() {
+    let plan = &plans(&[db(0.5)], 1000., 5, 20000.)[0];
+    let input = plan.stimulus(0).unwrap();
+    // Halfway between H3 and the next 2 Hz bin; test both quadratures.
+    let spur = |phase: f64| {
+        input
+            .iter()
+            .enumerate()
+            .map(|(i, x)| x + (0.01 * (TAU * 3001. * i as f64 / 48000. + phase).sin()) as f32)
+            .collect()
+    };
+    let outputs = analyze(plan, &input, &[spur(0.), spur(TAU / 4.)], 0, 0)
+        .unwrap()
+        .distortion
+        .unwrap();
+    for output in outputs {
+        close(output.fundamental_dbfs_peak, db(0.5));
+        close(output.thdn_percent, 2.);
+        assert!(output.thd_percent.is_none(), "{output:?}");
+        assert!(
+            output
+                .harmonics
+                .iter()
+                .all(|h| h.dbfs_peak.is_none() && h.dbc.is_none())
+        );
+    }
+}
+
+#[test]
+fn leakage_cannot_supply_a_missing_reference_or_hide_at_the_band_edge() {
+    let plan = &plans(&[db(0.5)], 1000., 3, 3000.)[0];
+    let input = plan.stimulus(0).unwrap();
+    let tone = |hz: f64, i: usize| (TAU * hz * i as f64 / 48000.).sin() as f32;
+    let missing = (0..input.len())
+        .map(|i| 0.1 * tone(1001., i) + 0.02 * tone(2000., i))
+        .collect();
+    let edge = input
+        .iter()
+        .enumerate()
+        .map(|(i, x)| x + 0.02 * tone(2000., i) + 0.01 * tone(3000.45, i))
+        .collect();
+    let outputs = analyze(plan, &input, &[missing, edge], 0, 0)
+        .unwrap()
+        .distortion
+        .unwrap();
+    assert!(outputs[0].fundamental_dbfs_peak.is_none());
+    assert!(outputs[0].thd_percent.is_none() && outputs[0].thdn_percent.is_none());
+    // H2 remains measurable; H3 must consider the neighbor outside the band.
+    close(outputs[1].thd_percent, 4.);
+    assert!(outputs[1].thdn_percent.unwrap() > 4.);
+    assert!(
+        outputs[1]
+            .harmonics
+            .iter()
+            .any(|h| h.order == 3 && h.dbfs_peak.is_none())
+    );
+}
+
+#[test]
 fn folded_third_is_residual_not_a_harmonic_marker() {
-    let plan = &plans(&[db(0.5)], 10000., 3, 24000.)[0];
+    let plan = &plans(&[db(0.5)], 10100., 3, 24000.)[0];
     let input = plan.stimulus(0).unwrap();
     let cubic = input.iter().map(|&x| x + x.powi(3)).collect();
     let outputs = analyze(plan, &input, &[cubic, input.clone()], 0, 0)
         .unwrap()
         .distortion
         .unwrap();
-    // The 30 kHz component appears at 18 kHz, not at H2 (20 kHz).
+    // H3 folds to 17.7 kHz, not H2 (20.2 kHz). No H4–H32 collision either.
     assert_eq!(outputs[0].harmonics.len(), 1);
-    assert_eq!(outputs[0].harmonics[0].frequency_hz, 20000.);
+    assert_eq!(outputs[0].harmonics[0].frequency_hz, 20200.);
     assert!(outputs[0].thd_percent.is_none());
     close(outputs[0].thdn_percent, 100. / 19.);
 }
 
 #[test]
 fn nyquist_is_not_an_order_and_no_reference_is_invented() {
-    let plan = &plans(&[-6.], 6000., 4, 24000.)[0];
+    // Put H32 at Nyquist without folding any supported order onto H1–H31.
+    let plan = &plans(&[-6.], 750., 32, 24000.)[0];
     let input = plan.stimulus(0).unwrap();
     let weak = (0..input.len())
         .map(|i| {
-            let t = TAU * i as f64 / 8.;
-            (1e-7 * t.sin() + 0.1 * (2. * t).sin() + 0.25 * (4. * t).cos()) as f32
+            let t = TAU * i as f64 / 64.;
+            (1e-7 * t.sin() + 0.1 * (2. * t).sin() + 0.25 * (32. * t).cos()) as f32
         })
         .collect();
     let mut bad = input.clone();
@@ -91,10 +155,12 @@ fn nyquist_is_not_an_order_and_no_reference_is_invented() {
         .unwrap()
         .distortion
         .unwrap();
-    assert_eq!(outputs[0].harmonics.len(), 2);
+    assert_eq!(outputs[0].harmonics.len(), 30);
+    assert!(outputs[0].harmonics.iter().all(|h| h.order < 32));
     assert!(outputs[0].fundamental_dbfs_peak.is_none());
-    close(outputs[0].harmonics[0].dbfs_peak, -20.);
-    assert!(outputs[0].harmonics[0].dbc.is_none());
+    let second = outputs[0].harmonics.iter().find(|h| h.order == 2).unwrap();
+    close(second.dbfs_peak, -20.);
+    assert!(second.dbc.is_none());
     assert!(outputs[1].harmonics.is_empty());
     for o in outputs {
         assert!(o.thd_percent.is_none() && o.thdn_percent.is_none());

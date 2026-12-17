@@ -1,5 +1,6 @@
 //! Read and validate the entire suite before starting the first helper.
 
+mod distortion;
 mod signal;
 
 use super::{Assertion, Case, Curve, Expected, Metric, Point, Selector, Suite};
@@ -402,6 +403,13 @@ fn curve(
             )));
         }
         point.assertions.extend(checks);
+    }
+    for (level, point) in grid.into_iter().zip(&points) {
+        if let Some(plan) = &point.plan.distortion {
+            for channel in settings.layout.channels() {
+                distortion::validate(level, channel, plan, &point.assertions)?;
+            }
+        }
     }
     Ok(Case::Curve { id, curve, points })
 }

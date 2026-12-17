@@ -39,7 +39,10 @@ failure raises the code to 3 even when every assertion passed.
    Include `transition` and `repetition` for compressor timing checks.
    For distortion, use the point’s `level_dbfs_peak` and any harmonic
    `order`. Read each assertion: `worst_error` is null because dB and
-   percentage-point errors aren’t comparable.
+   percentage-point errors aren’t comparable. For a scored harmonic check,
+   match `channel` and `order` in `observation.distortion` and verify the
+   corresponding `dbfs_peak` or `dbc` equals `actual`. The schema checks
+   resolved power on the channel, not equality across those arrays.
    Compare `observation.plugin.binary_sha256` and effective parameters across
    runs. A class ID alone can’t distinguish rebuilds.
 

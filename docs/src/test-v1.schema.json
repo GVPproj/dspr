@@ -139,7 +139,58 @@
     },
     "distortion_point": {
       "type": "object", "unevaluatedProperties": false,
-      "allOf": [{ "$ref": "#/$defs/stimulus" }, { "$ref": "#/$defs/reading_fields" }],
+      "$comment": "Scored checks need a numeric residual on their channel, and all but THD+N also need resolved harmonic power. Consumers match the exact order and value.",
+      "allOf": [
+        { "$ref": "#/$defs/stimulus" }, { "$ref": "#/$defs/reading_fields" },
+        {
+          "if": { "properties": { "assertions": { "contains": { "properties": {
+            "channel": { "const": "mono" }, "status": { "enum": ["pass", "fail"] }, "metric": { "not": { "const": "thdn_percent" } }
+          } } } } },
+          "then": { "properties": { "observation": { "properties": { "distortion": { "contains": {
+            "properties": { "channel": { "const": "mono" }, "thd_percent": { "type": "number" } }
+          } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "properties": {
+            "channel": { "const": "mono" }, "status": { "enum": ["pass", "fail"] }
+          } } } } },
+          "then": { "properties": { "observation": { "properties": { "distortion": { "contains": {
+            "properties": { "channel": { "const": "mono" }, "thdn_percent": { "type": "number" } }
+          } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "properties": {
+            "channel": { "const": "left" }, "status": { "enum": ["pass", "fail"] }, "metric": { "not": { "const": "thdn_percent" } }
+          } } } } },
+          "then": { "properties": { "observation": { "properties": { "distortion": { "contains": {
+            "properties": { "channel": { "const": "left" }, "thd_percent": { "type": "number" } }
+          } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "properties": {
+            "channel": { "const": "left" }, "status": { "enum": ["pass", "fail"] }
+          } } } } },
+          "then": { "properties": { "observation": { "properties": { "distortion": { "contains": {
+            "properties": { "channel": { "const": "left" }, "thdn_percent": { "type": "number" } }
+          } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "properties": {
+            "channel": { "const": "right" }, "status": { "enum": ["pass", "fail"] }, "metric": { "not": { "const": "thdn_percent" } }
+          } } } } },
+          "then": { "properties": { "observation": { "properties": { "distortion": { "contains": {
+            "properties": { "channel": { "const": "right" }, "thd_percent": { "type": "number" } }
+          } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "properties": {
+            "channel": { "const": "right" }, "status": { "enum": ["pass", "fail"] }
+          } } } } },
+          "then": { "properties": { "observation": { "properties": { "distortion": { "contains": {
+            "properties": { "channel": { "const": "right" }, "thdn_percent": { "type": "number" } }
+          } } } } } }
+        }
+      ],
       "properties": {
         "assertions": { "items": { "$ref": "#/$defs/distortion_check" } },
         "observation": { "dependentRequired": { "probe": ["distortion_plan"] } }

@@ -4,9 +4,14 @@
 
 use crate::curve::FLOOR_DBFS_PEAK;
 use crate::host::Diagnostic;
-use crate::probe::Plan;
+use crate::probe::{Plan, Probe};
 use crate::spectrum::{Grid, Options, Transform, Window};
 use serde::Serialize;
+
+const MAX_ORDER: usize = 32;
+// A rectangular FFT spreads an off-bin spur across nearby bins. Require
+// the candidate to stand at least 12.04 dB above both immediate neighbors.
+const LINE_CONTRAST: f64 = 4.;
 
 #[derive(Debug, Serialize)]
 pub struct AnalysisPlan {
@@ -41,12 +46,14 @@ pub struct Output {
 impl AnalysisPlan {
     pub(crate) fn new(
         tone: &Plan,
-        frequency_hz: f64,
         band_from_hz: f64,
         band_to_hz: Option<f64>,
         max_order: usize,
     ) -> Result<Self, Diagnostic> {
-        if !(2..=32).contains(&max_order) {
+        let Probe::Tone { frequency_hz, .. } = tone.probe else {
+            unreachable!("distortion requires a tone")
+        };
+        if !(2..=MAX_ORDER).contains(&max_order) {
             return Err(Diagnostic::invalid(
                 "invalid_order",
                 "expected max-order from 2 through 32",
@@ -77,9 +84,9 @@ impl AnalysisPlan {
                 "band must resolve at least H2 strictly below Nyquist",
             ));
         }
-        // A higher requested order can fold onto the reference or a lower
-        // harmonic. Such a bin cannot separate the two products.
-        for order in last_order + 1..=max_order {
+        // The reporting cap cannot prevent the effect from producing higher
+        // orders. Check all supported products against H1 and each measured line.
+        for order in last_order + 1..=MAX_ORDER {
             let bin = order * carrier_bin % n;
             let folded = bin.min(n - bin);
             if folded > 0
@@ -89,7 +96,7 @@ impl AnalysisPlan {
                 return Err(Diagnostic::invalid(
                     "overlapping_orders",
                     format!(
-                        "H{order} folds onto H{}; reduce max-order or raise sample rate",
+                        "H{order} folds onto H{}; change the carrier or sample rate",
                         folded / carrier_bin
                     ),
                 ));
@@ -107,7 +114,7 @@ impl AnalysisPlan {
             last_order,
             floor_dbfs_peak: FLOOR_DBFS_PEAK,
             reference: "output_fundamental",
-            leakage_policy: "coherent_only_exclude_nyquist_and_higher_orders",
+            leakage_policy: "coherent_4x_neighbors_foldback_through_h32",
         })
     }
 
@@ -118,7 +125,7 @@ impl AnalysisPlan {
             self.grid.fft_length, self.last_order, self.max_order, self.floor_dbfs_peak
         );
         println!(
-            "  Reference: output fundamental. THD: resolved lines; THD+N: band RMS excluding DC and carrier."
+            "  Reference: output fundamental. H1 and harmonics must be ≥{LINE_CONTRAST}× both adjacent bins. THD: resolved lines; THD+N: band RMS excluding DC and carrier."
         );
         let show = |value: Option<f64>, unit: &str| match value {
             None => "unavailable".to_owned(),
@@ -138,7 +145,7 @@ impl AnalysisPlan {
                 if let Some(peak) = h.dbfs_peak {
                     println!("{peak:.6} dBFS peak  {}", show(h.dbc, "dBc"));
                 } else {
-                    println!("below floor");
+                    println!("unresolved or below floor");
                 }
             }
         }
@@ -164,14 +171,20 @@ impl AnalysisPlan {
                 let bins = transform.segment(samples);
                 let scale = 2. / samples.len() as f64;
                 let peak = |k: usize| scale * bins[k].norm();
+                // Use the full transform, even at a selected band edge.
+                // This guard does not remove any power from THD+N.
+                let resolved = |bin: usize, amplitude: f64| {
+                    let neighbors = peak(bin - 1).max(peak(bin + 1));
+                    level(amplitude).filter(|_| amplitude >= LINE_CONTRAST * neighbors)
+                };
                 let carrier = peak(self.carrier_bin);
-                let reference = level(carrier);
+                let reference = resolved(self.carrier_bin, carrier);
                 let mut harmonics_squared = 0.;
                 output.fundamental_dbfs_peak = reference;
                 for order in 2..=self.last_order {
                     let bin = order * self.carrier_bin;
                     let amplitude = peak(bin);
-                    let dbfs_peak = level(amplitude);
+                    let dbfs_peak = resolved(bin, amplitude);
                     if dbfs_peak.is_some() {
                         harmonics_squared += amplitude * amplitude;
                     }
@@ -204,7 +217,9 @@ impl AnalysisPlan {
                         level(amplitude).map(|_| 100. * amplitude / carrier)
                     };
                     output.thd_percent = ratio(harmonics_squared);
-                    output.thdn_percent = ratio(residual_squared);
+                    // Roundoff in the two power sums must not put THD+N
+                    // below THD or just under the floor for a resolved line.
+                    output.thdn_percent = ratio(residual_squared.max(harmonics_squared));
                 }
                 output
             })

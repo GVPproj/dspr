@@ -48,8 +48,10 @@ pub enum Measurement {
     /// Measure harmonics, THD and THD+N at each drive relative to the output fundamental.
     ///
     /// Use a coherent carrier: one even rectangular FFT of the complete
-    /// measurement (up to 65536 frames). Include H2 below Nyquist. Only
-    /// resolved harmonics at or above −120 dBFS peak count toward THD.
+    /// measurement (up to 65536 frames). Include H2 below Nyquist.
+    /// H1 and resolved harmonics must reach −120 dBFS peak and have
+    /// at least 4× the magnitude of both adjacent FFT bins.
+    /// Reject foldback onto measured lines from any order through H32.
     /// Up to 256 points and 28,800,000 stimulus frames including settling.
     #[command(
         after_help = "Example: dspr measure ./Shaper.vst3 distortion --levels-dbfs-peak=-24,-12,-6 --band-to-hz 20000 --json"
@@ -186,7 +188,6 @@ impl Measurement {
                         {
                             plan.distortion = Some(Box::new(crate::distortion::AnalysisPlan::new(
                                 &plan,
-                                *frequency_hz,
                                 *band_from_hz,
                                 *band_to_hz,
                                 *max_order,
@@ -446,9 +447,10 @@ pub fn run_with_artifacts(
         for (index, point) in report.points.iter().enumerate() {
             if let Some(channel) = unavailable_channel(&point.tone, point.fundamental.as_deref()) {
                 let (kind, reason) = match curve {
-                    Curve::Distortion => {
-                        ("unavailable_fundamental", "output fundamental below floor")
-                    }
+                    Curve::Distortion => (
+                        "unavailable_fundamental",
+                        "output fundamental unresolved or below floor",
+                    ),
                     Curve::Response => ("unavailable_gain", "response gain unavailable"),
                     Curve::Transfer => ("unavailable_gain", "transfer gain unavailable"),
                 };

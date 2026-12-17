@@ -117,6 +117,11 @@ fn full_request_is_checked_before_loading_a_plugin() {
             "frame_budget",
         ),
         ("distortion --levels-dbfs-peak=-24,1", "invalid_level"),
+        // The order cap selects what to measure, not what the effect generates.
+        (
+            "distortion --levels-dbfs-peak=-6.0206 --frequency-hz 9600 --max-order 2",
+            "overlapping_orders",
+        ),
         (
             "distortion --levels-dbfs-peak=-18 --frequency-hz 997",
             "invalid_carrier",

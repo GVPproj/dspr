@@ -56,6 +56,10 @@ checks one metric. Only harmonic levels take an `order`. Bounds and target
 are percentage points. Set `channel: left` inside a rule to check just the
 left channel. The −18 dBFS point is observed but has **no distortion limit**.
 
+Before loading the plugin, dspr checks for contradictory bounds at each
+drive and channel. For example, H3 ≥ −20 dBc requires THD ≥ 10%, and THD+N
+cannot be lower than THD. A 5% maximum for either ratio contradicts that H3 limit.
+
 Run the unchanged suite against all three builds. The last two should fail.
 
 ```sh
@@ -97,14 +101,23 @@ Compare absolute levels and the reference before assigning a cause.
 - The band includes bin centers at both limits and must contain H1 and H2
   below Nyquist. THD sums squared RMS of resolved lines from H2 through
   `last_order`, takes the square root and divides by H1 RMS. `max_order`
-  (2–32) caps the search. Orders at or above Nyquist aren't harmonic markers.
-  A requested order folding onto a measured line invalidates the grid.
-  A line at a multiple of H1 does not prove its origin.
+  (2–32) caps the reported orders, not what the plugin can generate. Orders
+  at or above Nyquist aren't markers. If any order through H32 folds onto
+  H1 or a measured order, change the carrier or sample rate. For example,
+  at 48 kHz a 9.6 kHz carrier folds H3 onto H2 even with `--max-order 2`.
+  Orders above H32 are not checked.
+- To count as resolved, H1 and each harmonic must reach the floor and have
+  **at least 4× the magnitude of each adjacent FFT bin** (about 12 dB contrast),
+  even at a band edge. This rejects broad leakage, such as a 3001 Hz spur
+  straddling the 3000 and 3002 Hz bins. It can also hide a weak line near
+  strong noise. A tone very close to a bin center can still look harmonic:
+  repeat with a different coherent window or carrier before inferring a cause.
 - THD+N divides in-band residual RMS by that same H1 RMS. Removing DC and
   the carrier bin subtracts the mean and fitted sine and cosine on this
   coherent grid. All other in-band power counts once, including Nyquist
   when selected. Both ratios are multiplied by 100.
 - The floor is −120 dBFS peak (sine-equivalent for aggregate RMS). Below
-  it, levels or ratios are `null`, not exact zeros. A missing H1 makes the
+  it, levels or ratios are `null`, not exact zeros. Unresolved harmonics
+  are also `null`; their in-band power still counts in THD+N. A missing H1 makes the
   point unavailable. A clean sine can complete with no resolved harmonics,
   but an assertion on a missing reading returns exit 2, never a pass.
