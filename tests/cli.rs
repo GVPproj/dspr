@@ -228,6 +228,28 @@ fn spectrum_help_and_validation_precede_plugin_loading() {
 }
 
 #[test]
+fn impulse_settings_are_checked_before_loading() {
+    let help = run(&["measure", "local.vst3", "impulse", "--help"], 0);
+    for flag in ["--offset-frames", "--amplitude", "--threshold"] {
+        assert!(help.contains(flag));
+    }
+    for (flag, value, kind) in [
+        ("--offset-frames", "24000", "invalid_placement"),
+        ("--measure-ms", "0", "invalid_duration"),
+        ("--measure-ms", "60000", "frame_budget"),
+        ("--amplitude", "0", "invalid_level"),
+        ("--amplitude", "-1.1", "invalid_level"),
+        ("--threshold", "NaN", "invalid_threshold"),
+        ("--hold-frames", "0", "invalid_hold"),
+    ] {
+        error(
+            &["measure", "local.vst3", "impulse", flag, value, "--json"],
+            kind,
+        );
+    }
+}
+
+#[test]
 fn noise_input_bounds_are_checked_before_loading() {
     for (flag, value, kind) in [
         ("--from-hz", "0", "invalid_band"),

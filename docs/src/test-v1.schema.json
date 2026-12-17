@@ -139,6 +139,15 @@
       },
       "allOf": [
         {
+          "if": { "properties": { "assertions": { "contains": { "properties": {
+            "metric": { "enum": ["residual_delay_frames", "tail_duration_frames"] }
+          } } } } },
+          "then": { "properties": { "observation": {
+            "if": { "required": ["channels"] },
+            "then": { "required": ["impulse", "analyze"], "properties": { "analyze": { "contains": { "const": "impulse" } } } }
+          } } }
+        },
+        {
           "if": { "properties": { "status": { "enum": ["environment_error", "execution_error"] } } },
           "then": { "properties": {
             "observation": { "required": ["error"] },

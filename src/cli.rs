@@ -36,7 +36,7 @@ pub enum Command {
         /// Effect to load (required for multiple effects; see dspr inspect).
         #[arg(long, global = true)]
         class_id: Option<String>,
-        /// Save the report, settings, spectrum or curve SVGs and any non-finite audio WAVs in a new or empty directory.
+        /// Save the report, settings, SVG plots and any non-finite audio WAVs in a new or empty directory.
         #[arg(long, global = true, value_name = "DIR")]
         artifacts: Option<PathBuf>,
         #[command(flatten)]
@@ -49,8 +49,9 @@ pub enum Command {
     },
     /// Run a v1 YAML suite against a trusted effect, in a fresh instance per point.
     ///
-    /// Use a named probe or analyze one signal with RMS, peak, DC and noise response.
-    /// Check exact FFT bins or levels with absolute tolerances or inclusive bounds.
+    /// Use a named probe or analyze one signal for levels, impulse timing or noise response.
+    /// Check levels, residual delay, completed tails or exact FFT bins with absolute
+    /// tolerances or inclusive bounds.
     /// Exit 0: pass, 1: assertion or invalid audio, 2: invalid or unavailable,
     /// 3: execution error. The highest code wins.
     #[command(
@@ -62,7 +63,7 @@ pub enum Command {
         /// Replace the suite's plugin path (relative to the working directory).
         #[arg(long)]
         plugin: Option<PathBuf>,
-        /// Save the JSON report, resolved settings, spectrum or curve SVGs and failure WAVs in a new or empty directory.
+        /// Save the JSON report, resolved settings, SVG plots and failure WAVs in a new or empty directory.
         #[arg(long, value_name = "DIR")]
         artifacts: Option<PathBuf>,
     },

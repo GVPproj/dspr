@@ -135,4 +135,4 @@ By default, both channels get the same signal at 48 kHz in blocks of up to
 (end excluded). Low tones get at least ten cycles. The readings already
 account for declared latency.
 
-Next, [test a limit](test.md) or [plot a curve](curves.md).
+Next, [check the delay](impulse.md), [test a limit](test.md) or [plot a curve](curves.md).

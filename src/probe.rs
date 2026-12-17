@@ -66,6 +66,7 @@ pub enum Probe {
         level_dbfs_peak: f64,
     },
     Noise(crate::noise::Noise),
+    Impulse(crate::impulse::Impulse),
 }
 
 #[derive(Args, Clone, Copy, Debug)]
@@ -84,6 +85,16 @@ pub enum Single {
     Silence,
     /// Measure peak, RMS, signed DC and RMS gain over at least ten sine cycles.
     Tone(Tone),
+    /// Locate arrival, peak and tail duration from one signed impulse.
+    ///
+    /// Settling sends zeros. The measurement includes the offset and all
+    /// following samples. Delays already exclude declared latency. Tail length
+    /// runs from arrival through the last sample at or above threshold; an
+    /// unfinished hold gives only a lower bound.
+    #[command(
+        after_help = "Example: dspr measure ./Filter.vst3 impulse --settle-ms 0 --offset-frames 511 --measure-ms 20 --artifacts trace --json"
+    )]
+    Impulse(crate::impulse::Impulse),
     /// Measure input and output spectra on one tone render.
     ///
     /// Average power across complete segments. Report bin-centered sine
@@ -128,6 +139,7 @@ impl Single {
         match self {
             Self::Silence => Plan::new(settings, Probe::Silence),
             Self::Tone(tone) => sine(tone),
+            Self::Impulse(pulse) => Plan::new(settings, Probe::Impulse(pulse)),
             Self::Spectrum { tone, fft } => sine(tone)?.with_fft(fft),
             Self::Noise { noise, fft } => Plan::new(settings, Probe::Noise(noise))?.with_fft(fft),
         }
@@ -140,6 +152,7 @@ pub enum Analyzer {
     Rms,
     Peak,
     Dc,
+    Impulse,
     Response,
 }
 
@@ -184,7 +197,7 @@ impl Plan {
             ));
         }
         let minimum = match probe {
-            Probe::Silence | Probe::Noise(_) => 1.0,
+            Probe::Silence | Probe::Noise(_) | Probe::Impulse(_) => 1.0,
             Probe::Tone {
                 frequency_hz,
                 level_dbfs_peak,
@@ -212,8 +225,10 @@ impl Plan {
         if end > FRAME_BUDGET as f64 {
             return Err(budget_error());
         }
-        if let Probe::Noise(noise) = probe {
-            noise.validate(end as usize, settings.sample_rate_hz)?;
+        match probe {
+            Probe::Noise(noise) => noise.validate(end as usize, settings.sample_rate_hz)?,
+            Probe::Impulse(pulse) => pulse.validate((end - start) as usize)?,
+            _ => {}
         }
         Ok(Self {
             settings,
@@ -243,6 +258,11 @@ impl Plan {
         }
         match self.probe {
             Probe::Silence => Ok(vec![0.0; frames]),
+            Probe::Impulse(pulse) => {
+                let mut samples = vec![0.0; frames];
+                samples[self.measurement.start + pulse.offset_frames] = pulse.amplitude;
+                Ok(samples)
+            }
             Probe::Noise(noise) => noise.generate(frames, self.settings.sample_rate_hz),
             Probe::Tone {
                 frequency_hz,
@@ -329,6 +349,8 @@ pub struct Analysis {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spectrum: Option<crate::spectrum::Spectrum>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub impulse: Option<crate::impulse::Capture>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub stimulus: Option<crate::noise::Stimulus>,
 }
 
@@ -409,21 +431,33 @@ pub fn analyze(
             gain_db,
         });
     }
-    let spectrum = plan.fft.as_ref().map(|grid| {
-        let aligned = channels
+    let aligned = || {
+        channels
             .iter()
             .zip(output)
-            .map(|(row, samples)| (row.channel, row.output.map(|_| &samples[window.clone()])));
+            .map(|(row, samples)| (row.channel, row.output.map(|_| &samples[window.clone()])))
+    };
+    let impulse = match plan.probe {
+        Probe::Impulse(pulse) => Some(pulse.analyze(
+            plan.measurement.clone(),
+            plan.settings.sample_rate_hz,
+            latency,
+            aligned(),
+        )),
+        _ => None,
+    };
+    let spectrum = plan.fft.as_ref().map(|grid| {
         let source = match plan.probe {
             Probe::Noise(n) => Some([n.from_hz, n.to_hz]),
             _ => None,
         };
-        grid.analyze(stimulus, aligned, source)
+        grid.analyze(stimulus, aligned(), source)
     });
     Ok(Analysis {
         channels,
         first_non_finite,
         spectrum,
+        impulse,
         stimulus: noise,
     })
 }
@@ -490,7 +524,9 @@ pub fn run_plan(
 ) -> Result<Report, Diagnostic> {
     let (report, audio) = render(path, class_id, plan, &controls.requests()?)?;
     artifacts.invalid_audio(1, &report, audio.as_ref());
-    artifacts.spectrum(1, &report);
+    if let Some(audio) = &audio {
+        artifacts.single_plot(1, &report, audio);
+    }
     Ok(report)
 }
 

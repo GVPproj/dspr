@@ -28,6 +28,84 @@ fn close(value: &Value, expected: f64) {
 
 #[test]
 #[ignore = "requires native fixtures"]
+fn impulse_keeps_declared_and_residual_delay_separate_across_blocks() {
+    for (fixture, declared, residual) in [("zero", 0, 0), ("delay37", 37, 0), ("hidden37", 0, 37)] {
+        let path = format!("target/fixtures/{fixture}/plughost-test-delay.vst3");
+        for block in ["512", "127"] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut cmd = measure(&path, "impulse");
+            cmd.args([
+                "--settle-ms",
+                "0",
+                "--measure-ms",
+                "20",
+                "--offset-frames",
+                "511",
+                "--block-frames",
+                block,
+                "--amplitude",
+                "-0.5",
+            ]);
+            let text = run(&mut cmd, 0);
+            let frame = 511 + residual;
+            assert!(text.contains(&format!(
+                "arrival -0.5 at frame {frame} (+{residual} frames"
+            )));
+            let (doc, settings) = artifacts::capture(&mut cmd, dir.path(), 0, MEASURE_SCHEMA);
+            assert_eq!(doc["probe"], settings["points"][0]["probe"]);
+            assert_eq!(doc["latency_frames"], declared);
+            let capture = &doc["impulse"];
+            assert_eq!(capture["removed_frames"], declared);
+            assert_eq!(capture["stimulus_frame"], 511);
+            assert_eq!(capture["capture_frames"], 960);
+            for row in capture["outputs"].as_array().unwrap() {
+                assert_eq!(row["arrival"], row["peak"]);
+                assert_eq!(row["arrival"]["frame"], frame);
+                assert_eq!(row["arrival"]["amplitude"], -0.5);
+                assert_eq!(row["arrival"]["delay_frames"], residual);
+            }
+            let svg = "case-1-impulse.svg";
+            assert_eq!(doc["artifacts"]["plots"][0]["svg"], svg);
+            let trace = std::fs::read_to_string(dir.path().join(svg)).unwrap();
+            roxmltree::Document::parse(&trace).unwrap();
+            for (pointer, value) in [
+                ("/impulse/outputs/0/arrival", Value::Null),
+                ("/impulse/outputs/1/status", json!("below_threshold")),
+                ("/artifacts/plots/0/svg", json!("case-1-spectrum.svg")),
+                ("/probe/threshold", json!(0)),
+            ] {
+                let mut bad = doc.clone();
+                *bad.pointer_mut(pointer).unwrap() = value;
+                assert!(!MEASURE.is_valid(&bad), "{pointer}");
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn impulse_missing_arrival_and_invalid_audio_are_not_zero_delay() {
+    let muted = json_report(
+        measure(VST, "impulse").args(["--set-normalized", "Gain=0"]),
+        0,
+    );
+    let row = &muted["impulse"]["outputs"][0];
+    assert_eq!(row["status"], "below_threshold");
+    assert!(row["arrival"].is_null() && row["peak"].is_null());
+    let invalid = json_report(
+        measure(
+            "target/fixtures/infinity/plughost-test-delay.vst3",
+            "impulse",
+        )
+        .args(["--settle-ms", "0"]),
+        1,
+    );
+    assert_eq!(invalid["impulse"]["outputs"][0]["status"], "detected");
+    assert_eq!(invalid["impulse"]["outputs"][1]["status"], "invalid_audio");
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
 fn pink_noise_replays_the_default_seed_and_spectrum_through_unity() {
     let mut cmd = measure(VST, "noise");
     cmd.args([

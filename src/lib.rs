@@ -3,6 +3,7 @@ pub mod cli;
 pub mod controls;
 pub mod curve;
 pub mod host;
+pub mod impulse;
 pub mod measurement;
 pub mod noise;
 pub mod probe;

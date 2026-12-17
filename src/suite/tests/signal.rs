@@ -1,5 +1,82 @@
 use super::*;
 
+const IMPULSE: &str = include_str!("../../../examples/impulse.yaml");
+
+#[test]
+fn one_impulse_drives_timing_assertions_and_the_plot_even_when_a_channel_is_silent() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut artifacts = Artifacts::new(dir.path().into());
+    let mut calls = 0;
+    let report = parse(IMPULSE).execute(
+        |_, _, plan, _| {
+            calls += 1;
+            Ok(synthetic(plan, 0.0))
+        },
+        &mut artifacts,
+    );
+    assert_eq!(calls, 1);
+    let doc = document(report, 2);
+    let case = &doc["results"][0];
+    let checks = case["assertions"].as_array().unwrap();
+    assert_eq!(checks.len(), 4);
+    assert_eq!(checks[0]["actual"], 0.0);
+    assert_eq!(checks[2]["actual"], 1.0);
+    for check in [&checks[1], &checks[3]] {
+        assert_eq!(check["channel"], "right");
+        assert_eq!(check["status"], "unavailable");
+        assert!(check["actual"].is_null());
+    }
+    let svg = std::fs::read_to_string(dir.path().join("case-1-impulse.svg")).unwrap();
+    assert!(svg.contains("tail complete: 1 frame"));
+    assert!(svg.contains("No detection"));
+}
+
+#[test]
+fn lower_bound_cannot_pass_an_exact_or_maximum_tail_duration() {
+    // The impulse is the last active sample, but 64/65 quiet frames cannot confirm it.
+    let short = IMPULSE.replace("hold_frames: 16", "hold_frames: 65");
+    for limit in ["max: 1", "target: 1, tolerance: 0"] {
+        let source = short.replace("max: 1", limit);
+        let report = parse(&source).simulate(|plan| Ok(synthetic(plan, 1.0)));
+        let doc = document(report, 2);
+        let case = &doc["results"][0];
+        for check in &case["assertions"].as_array().unwrap()[2..] {
+            assert_eq!(check["status"], "unavailable");
+            assert!(check["actual"].is_null());
+        }
+        let tail = &case["observation"]["impulse"]["outputs"][0]["tail"];
+        assert_eq!(tail["lower_bound_frames"], 1);
+        assert!(tail.get("duration_frames").is_none());
+        let mut bad = doc.clone();
+        bad["results"][0]["observation"]["impulse"]["outputs"][0]["tail"]["duration_frames"] =
+            json!(1);
+        assert!(!REPORT.is_valid(&bad));
+    }
+}
+
+#[test]
+fn timing_checks_require_the_impulse_signal_and_analyzer() {
+    let schema = jsonschema::validator_for(&serde_json::from_str(SUITE_SCHEMA).unwrap()).unwrap();
+    schema
+        .validate(&yaml_serde::from_str(IMPULSE).unwrap())
+        .unwrap();
+    let signal = IMPULSE.lines().find(|l| l.contains("signal:")).unwrap();
+    for bad in [
+        IMPULSE.replace("[impulse]", "[peak]"),
+        IMPULSE.replace(signal, "    signal: {type: silence}"),
+        IMPULSE.replace("hold_frames: 16", "hold_frames: 0"),
+        IMPULSE.replace("threshold: 0.001", "threshold: -0.1"),
+        IMPULSE.replace("offset_frames: 511", "at: 511"),
+        GAIN.replace("gain_db:", "tail_duration_frames:"),
+    ] {
+        assert!(
+            !schema.is_valid(&yaml_serde::from_str(&bad).unwrap()),
+            "{bad}"
+        );
+        assert!(Suite::parse(&bad, Path::new("."), None).is_err(), "{bad}");
+    }
+}
+
 // A cropped FFT deliberately makes the selected bin number (100) different
 // from the array index (5). The fixture below is exact unity on the left.
 const SIGNAL: &str = r#"version: 1
