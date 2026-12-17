@@ -106,13 +106,14 @@ pub(super) fn write(
         writeln!(
             panels.out,
             r#"<text x="28" y="{}">H1 · minimum {} segments · input floor {} dBFS/Hz · gaps: unavailable</text>
-<text x="28" y="{}">Dashed line: coherence threshold {} · below it, gain, phase and group delay are omitted</text>
+<text x="28" y="{}">Dashed line: coherence threshold {} · delay needs ≥ {:.8} across three bins</text>
 <text x="28" y="{}">Phase and group delay · declared latency removed: {} frames (once)</text>"#,
             panels.top - 16,
             estimator.min_segments,
             estimator.floor_dbfs_per_hz,
             panels.top + 7,
             estimator.min_coherence,
+            estimator.min_delay_coherence,
             panels.top + 30,
             estimator.phase.latency_removed_frames,
         )?;

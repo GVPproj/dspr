@@ -6,8 +6,8 @@ fn measure(bundle: &str, probe: &str) -> Command {
     cmd
 }
 
-const MEASURE_SCHEMA: &str = include_str!("../../docs/src/measure-v1.schema.json");
-static MEASURE: LazyLock<Validator> = LazyLock::new(|| schema(MEASURE_SCHEMA));
+pub(super) const MEASURE_SCHEMA: &str = include_str!("../../docs/src/measure-v1.schema.json");
+pub(super) static MEASURE: LazyLock<Validator> = LazyLock::new(|| schema(MEASURE_SCHEMA));
 
 pub(super) fn json_report(cmd: &mut Command, exit: i32) -> Value {
     let doc: Value = serde_json::from_str(&run(cmd.arg("--json"), exit)).unwrap();
@@ -102,6 +102,28 @@ fn impulse_missing_arrival_and_invalid_audio_are_not_zero_delay() {
     );
     assert_eq!(invalid["impulse"]["outputs"][0]["status"], "detected");
     assert_eq!(invalid["impulse"]["outputs"][1]["status"], "invalid_audio");
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn default_noise_withholds_uncertain_delay_but_preserves_phase() {
+    let mut report = json_report(
+        &mut measure("target/fixtures/hidden37/plughost-test-delay.vst3", "noise"),
+        0,
+    );
+    assert!(
+        report["spectrum"]["estimator"]["min_delay_coherence"]
+            .as_f64()
+            .unwrap()
+            > 0.9999
+    );
+    let b = &mut report["spectrum"]["outputs"][0]["response"][100];
+    assert_eq!(b["frequency_hz"], 1000.);
+    assert!(b["phase_rad"].is_number());
+    assert_eq!(b["timing_unavailable"], "uncertain_delay");
+    assert!(b["group_delay_seconds"].is_null());
+    b["group_delay_seconds"] = json!(0.);
+    assert!(!MEASURE.is_valid(&report));
 }
 
 #[test]

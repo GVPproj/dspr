@@ -58,14 +58,29 @@ input and output segments. For input FFT `X` and output `Y`, it averages
 `gain_db` is 20 log₁₀ of its magnitude. Magnitude-squared coherence is
 `|Sxy|² / (Sxx × Syy)`.
 
-The same complex bins give [phase and group delay](sweep.md#read-phase-and-group-delay).
-Check `timing_unavailable` as well as `unavailable`: a gain can be valid
-at a band edge without enough neighbors to estimate delay.
-
 Gain requires at least four segments, a bin inside the source band, input
 density at least −120 dBFS/Hz, nonzero output power and coherence at least
 0.9. A single segment can give a misleading perfect score. Check
 `unavailable` for the reason behind a gap: a null reading isn't 0 dB.
+
+The same complex bins give [phase and group delay](sweep.md#read-phase-and-group-delay).
+Check `timing_unavailable` as well as `unavailable`. Differentiating
+amplifies small phase errors. For delay, the bin and both neighbors must
+meet `spectrum.estimator.min_delay_coherence`. Otherwise a valid phase can
+still have a null delay (`uncertain_delay`).
+
+For example, the default five rectangular segments give **0.97775**
+coherence at 1 kHz on `hidden37`, enough for gain but below **0.99992**
+for delay. Try the longer Hann measurement above on that fixture instead.
+A longer capture supplies more averages; increasing the FFT length alone
+can make the slope harder to estimate.
+
+The threshold is a screening rule, not a guaranteed error bound. It budgets
+50 µs of delay scatter for a centered difference. With bin spacing Δf in Hz
+and K equal to the covered frame count divided by the FFT length
+(count overlapping frames once and don't round K),
+the threshold is the larger of 0.9 and
+`1 / (1 + 2 × (K − 1) × (2π × Δf × 0.00005)²)`.
 
 ## Assert two bins without replaying the filter
 

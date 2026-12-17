@@ -93,6 +93,10 @@
     "if": { "required": ["channels"], "properties": { "probe": { "properties": { "type": { "const": "sweep" } } } } },
     "then": {
       "required": ["sweep"], "$ref": "#/$defs/spectrum_channels",
+      "if": { "properties": { "sweep": { "properties": { "outputs": { "items": {
+        "properties": { "unavailable": { "enum": ["weak_excitation", "truncated_tail"] } }
+      } } } } } },
+      "then": { "required": ["error"] },
       "properties": { "artifacts": { "properties": { "plots": { "const": [{ "case_index": 1, "svg": "case-1-sweep.svg" }] } } } }
     },
     "else": { "properties": { "sweep": false } }
@@ -928,7 +932,7 @@
         "coherence": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
         "real": true, "imaginary": true, "gain_db": true,
         "phase_rad": true, "group_delay_seconds": true,
-        "timing_unavailable": { "enum": [null, "no_transfer", "below_gain_floor", "ambiguous_step", "derivative_edge"] },
+        "timing_unavailable": { "enum": [null, "no_transfer", "below_gain_floor", "ambiguous_step", "derivative_edge", "uncertain_delay"] },
         "unavailable": { "enum": [null, "too_few_segments", "outside_source_band", "below_input_floor", "silent_output", "low_coherence"] }
       },
       "if": { "properties": { "unavailable": { "type": "null" } } },
@@ -941,8 +945,15 @@
         "timing_unavailable": { "const": "no_transfer" }
       } },
       "allOf": [{
-        "if": { "properties": { "timing_unavailable": { "enum": [null, "derivative_edge"] } } },
-        "then": { "properties": { "phase_rad": { "type": "number" }, "gain_db": { "minimum": -80 } } },
+        "if": { "properties": { "timing_unavailable": { "const": "below_gain_floor" } } },
+        "then": { "properties": { "gain_db": { "exclusiveMaximum": -80 } } },
+        "else": { "properties": { "gain_db": { "minimum": -80 } } }
+      }, {
+        "if": { "properties": { "timing_unavailable": { "const": "uncertain_delay" } } },
+        "then": { "properties": { "coherence": { "type": "number" } } }
+      }, {
+        "if": { "properties": { "timing_unavailable": { "enum": [null, "derivative_edge", "uncertain_delay"] } } },
+        "then": { "properties": { "phase_rad": { "type": "number" } } },
         "else": { "properties": { "phase_rad": { "type": "null" } } }
       }, {
         "if": { "properties": { "timing_unavailable": { "type": "null" } } },
@@ -963,9 +974,10 @@
       "properties": {
         "estimator": {
           "type": "object", "additionalProperties": false,
-          "required": ["min_segments", "min_coherence", "floor_dbfs_per_hz", "phase"],
+          "required": ["min_segments", "min_coherence", "min_delay_coherence", "floor_dbfs_per_hz", "phase"],
           "properties": {
             "min_segments": { "const": 4 }, "min_coherence": { "const": 0.9 },
+            "min_delay_coherence": { "type": "number", "minimum": 0.9, "maximum": 1 },
             "floor_dbfs_per_hz": { "const": -120 }, "phase": { "$ref": "#/$defs/phase" }
           }
         },
@@ -985,6 +997,8 @@
       }
     },
     "finite_channel": { "properties": { "non_finite_count": { "const": 0 } } },
+    "finite_sweep": { "properties": { "unavailable": { "not": { "const": "invalid_audio" } } } },
+    "invalid_sweep": { "properties": { "unavailable": { "const": "invalid_audio" } } },
     "has_trace": { "properties": { "spectrum": { "type": "object" } } },
     "no_trace": { "properties": { "spectrum": { "type": "null" } } },
     "has_products": { "properties": { "reference_status": { "not": { "const": "invalid_audio" } }, "products": { "minItems": 1 } } },
@@ -1003,13 +1017,13 @@
           "if": { "properties": { "channels": { "prefixItems": [{ "$ref": "#/$defs/finite_channel" }] } } },
           "then": { "properties": {
             "spectrum": { "properties": { "outputs": { "prefixItems": [{ "$ref": "#/$defs/has_trace" }] } } },
-            "sweep": { "properties": { "outputs": { "prefixItems": [{ "properties": { "unavailable": { "not": { "const": "invalid_audio" } } } }] } } },
+            "sweep": { "properties": { "outputs": { "prefixItems": [{ "$ref": "#/$defs/finite_sweep" }] } } },
             "imd": { "properties": { "outputs": { "prefixItems": [{ "$ref": "#/$defs/has_products" }] } } },
             "foldback": { "properties": { "outputs": { "prefixItems": [{ "$ref": "#/$defs/has_lines" }] } } }
           } },
           "else": { "properties": {
             "spectrum": { "properties": { "outputs": { "prefixItems": [{ "$ref": "#/$defs/no_trace" }] } } },
-            "sweep": { "properties": { "outputs": { "prefixItems": [{ "properties": { "unavailable": { "const": "invalid_audio" } } }] } } },
+            "sweep": { "properties": { "outputs": { "prefixItems": [{ "$ref": "#/$defs/invalid_sweep" }] } } },
             "imd": { "properties": { "outputs": { "prefixItems": [{ "$ref": "#/$defs/no_products" }] } } },
             "foldback": { "properties": { "outputs": { "prefixItems": [{ "$ref": "#/$defs/no_lines" }] } } }
           } }
@@ -1018,13 +1032,13 @@
           "if": { "properties": { "channels": { "prefixItems": [true, { "$ref": "#/$defs/finite_channel" }] } } },
           "then": { "properties": {
             "spectrum": { "properties": { "outputs": { "prefixItems": [true, { "$ref": "#/$defs/has_trace" }] } } },
-            "sweep": { "properties": { "outputs": { "prefixItems": [true, { "properties": { "unavailable": { "not": { "const": "invalid_audio" } } } }] } } },
+            "sweep": { "properties": { "outputs": { "prefixItems": [true, { "$ref": "#/$defs/finite_sweep" }] } } },
             "imd": { "properties": { "outputs": { "prefixItems": [true, { "$ref": "#/$defs/has_products" }] } } },
             "foldback": { "properties": { "outputs": { "prefixItems": [true, { "$ref": "#/$defs/has_lines" }] } } }
           } },
           "else": { "properties": {
             "spectrum": { "properties": { "outputs": { "prefixItems": [true, { "$ref": "#/$defs/no_trace" }] } } },
-            "sweep": { "properties": { "outputs": { "prefixItems": [true, { "properties": { "unavailable": { "const": "invalid_audio" } } }] } } },
+            "sweep": { "properties": { "outputs": { "prefixItems": [true, { "$ref": "#/$defs/invalid_sweep" }] } } },
             "imd": { "properties": { "outputs": { "prefixItems": [true, { "$ref": "#/$defs/no_products" }] } } },
             "foldback": { "properties": { "outputs": { "prefixItems": [true, { "$ref": "#/$defs/no_lines" }] } } }
           } }

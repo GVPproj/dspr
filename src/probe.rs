@@ -97,6 +97,8 @@ pub enum Single {
     /// The inverse uses the measured input. Lag zero is the sweep start
     /// after removing declared latency, not the largest peak. Also report
     /// phase (rad) and group delay (s in JSON) inside reliable regions.
+    /// If all channels lack a reconstruction, check the tail and input
+    /// excitation (exit 2); non-finite audio still exits 1.
     #[command(
         after_help = "Example: dspr measure ./Filter.vst3 sweep --law log --from-hz 50 --to-hz 18000 --artifacts trace --json"
     )]
@@ -168,6 +170,9 @@ pub enum Single {
     /// analysis band. Compare density (dBFS/Hz) or integrated RMS (dBFS).
     /// Gain requires ≥4 segments, input ≥−120 dBFS/Hz and coherence ≥0.9.
     /// Phase (rad) and group delay (s in JSON) use reliable H1 bins only.
+    /// Delay needs stronger coherence across three bins. For noisy slopes
+    /// try --window hann --overlap-frames 2400 --measure-ms 10000 with
+    /// the default FFT length.
     #[command(
         after_help = "Example: dspr measure ./Filter.vst3 noise --color pink --seed 42 --level-dbfs-rms -18 --measure-ms 10000 --json"
     )]
@@ -688,8 +693,18 @@ pub fn run_plan(
     if let Some(audio) = &audio {
         artifacts.single_plot(1, &report, audio);
     }
-    // A valid render can still lack an IMD reference. Preserve its spectrum
-    // and product statuses, unlike a rejected control edit.
+    // Keep diagnostic plots and channel statuses for unavailable readings.
+    if report.rejection.is_none()
+        && let Some(analysis) = &report.analysis
+        && analysis.first_non_finite.is_none()
+        && let Some(sweep) = &analysis.sweep
+        && sweep.outputs.iter().all(|o| o.unavailable.is_some())
+    {
+        report.rejection = Some(Diagnostic::invalid(
+            "unavailable_sweep",
+            "no channel yielded an impulse response; check excitation and capture tail",
+        ));
+    }
     if report.rejection.is_none()
         && let Some(imd) = report.analysis.as_ref().and_then(|a| a.imd.as_ref())
         && let Some(output) = imd.outputs.iter().find(|o| o.ambiguous())

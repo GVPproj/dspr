@@ -137,6 +137,7 @@ pub struct Output {
 pub struct Estimator {
     pub min_segments: usize,
     pub min_coherence: f64,
+    pub min_delay_coherence: f64,
     pub floor_dbfs_per_hz: f64,
     pub phase: crate::phase::Method,
 }
@@ -187,6 +188,40 @@ impl ResponseBin {
 }
 
 impl Estimator {
+    fn new(grid: &Grid, latency: usize) -> Self {
+        // Approximate H1 phase scatter sqrt((1-C)/(2 C (K-1))) for
+        // magnitude-squared coherence C. Count only new frames in overlaps
+        // toward K. Budget 50 µs for the centered slope, allowing the two
+        // phase errors to add rather than assuming independent neighbors.
+        let extra_averages = (grid.segments - 1) as f64
+            * (grid.fft_length - grid.overlap_frames) as f64
+            / grid.fft_length as f64;
+        let phase_budget = TAU * grid.bin_spacing_hz * 50e-6;
+        let min_coherence = 0.9;
+        Self {
+            min_segments: 4,
+            min_coherence,
+            min_delay_coherence: (1. / (1. + 2. * extra_averages * phase_budget.powi(2)))
+                .max(min_coherence),
+            floor_dbfs_per_hz: -120.0,
+            phase: crate::phase::Method::new(grid.bin_spacing_hz, latency),
+        }
+    }
+
+    fn apply_timing(&self, bins: &mut [ResponseBin]) {
+        self.phase.apply(bins);
+        for i in 1..bins.len().saturating_sub(1) {
+            if bins[i].timing.group_delay_seconds.is_some()
+                && bins[i - 1..=i + 1]
+                    .iter()
+                    .any(|b| b.coherence.is_none_or(|c| c < self.min_delay_coherence))
+            {
+                bins[i].timing.group_delay_seconds = None;
+                bins[i].timing.timing_unavailable = Some(crate::phase::Unavailable::UncertainDelay);
+            }
+        }
+    }
+
     // Common averaging, window and one-sided factors cancel from both ratios.
     // Reject weak excitation using calibrated *input* density, not raw |X|².
     fn estimate(
@@ -341,12 +376,7 @@ impl Grid {
             }
         }
         let input = self.calibrate(&xx);
-        let estimator = source.map(|_| Estimator {
-            min_segments: 4,
-            min_coherence: 0.9,
-            floor_dbfs_per_hz: -120.0,
-            phase: crate::phase::Method::new(self.bin_spacing_hz, latency),
-        });
+        let estimator = source.map(|_| Estimator::new(self, latency));
         let outputs = sums
             .into_iter()
             .map(|s| Output {
@@ -364,7 +394,7 @@ impl Grid {
                                 h1.estimate(bin, band, self.segments, xx[i], s.yy[i], s.xy[i])
                             })
                             .collect();
-                        h1.phase.apply(&mut bins);
+                        h1.apply_timing(&mut bins);
                         bins
                     }),
             })
@@ -450,8 +480,8 @@ impl Spectrum {
         print("input", &self.input);
         if let Some(h1) = &self.estimator {
             println!(
-                "  H1: at least {} segments, input ≥ {} dBFS/Hz, coherence ≥ {}",
-                h1.min_segments, h1.floor_dbfs_per_hz, h1.min_coherence
+                "  H1: at least {} segments, input ≥ {} dBFS/Hz, coherence ≥ {}; delay needs ≥ {:.8} across three bins",
+                h1.min_segments, h1.floor_dbfs_per_hz, h1.min_coherence, h1.min_delay_coherence
             );
         }
         for output in &self.outputs {

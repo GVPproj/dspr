@@ -47,6 +47,11 @@ Compare with a [direct impulse](impulse.md) restricted to the same band,
 not a full-band spike. The filter's peak lag need not equal its delay at
 any particular frequency.
 
+Without `--json`, the CLI shows samples near the peak, then summarizes the
+whole trace in up to eight lag ranges. Each row gives the signed minimum
+and maximum and the exact lag of each. Range endpoints are inclusive.
+Use JSON for every sample.
+
 - `--law linear` changes Hz at a constant rate; `log` spends equal time
   per octave. Phase starts at zero and integrates the instantaneous
   frequency from the first sample to the last. The peak setting precedes
@@ -62,11 +67,18 @@ any particular frequency.
 - `valid_bands_hz` lists contiguous excited bin centers, endpoints included.
   Outside the sweep or more than 40 dB below peak input power, the inverse
   has zero weight. A weak bin is not evidence of filter attenuation.
-- If any of the last 32 output samples exceeds −80 dB relative to that
-  channel’s peak, `truncated_tail` withholds the whole trace.
-  Try `--tail-frames 32` on `hidden37` to see this. For more tail, increase
-  both the tail and the total duration to keep the same sweep. A quiet end
-  cannot exclude a later echo. FFT padding cannot recover missing audio.
+- `truncated_tail` withholds the whole channel if any of its last 32 output
+  samples exceeds −80 dB relative to its peak. A long fade can make those
+  samples quiet even when the response arrives too late. dspr also checks
+  the reconstructed nonnegative lags **before** cropping: if the strongest
+  sample lands beyond `tail_frames`, it rejects the trace rather than
+  reporting an earlier sidelobe.
+- Try `--tail-frames 32` on `hidden37` above. Both channels are truncated:
+  expect exit **2** (`unavailable_sweep`) with diagnostic JSON and, if
+  requested, a plot. This also applies if excitation is too weak to
+  reconstruct any channel. Non-finite audio still exits **1**. For more
+  tail, increase both the tail and total duration to keep the same sweep.
+  A quiet end cannot exclude a later echo. Padding cannot recover missing audio.
 
 This assumes a **linear, time-invariant** effect. Harmonics from a nonlinear
 effect can land at frequencies the sweep visits elsewhere, creating apparent
@@ -100,5 +112,8 @@ Check `unavailable` first, then `timing_unavailable`:
   grid (longer sweep or larger noise FFT with enough segments) if in doubt.
 - `derivative_edge`: phase is available, but a neighbor is missing or outside
   the region. No one-sided estimate or line bridges the gap.
+- `uncertain_delay`: phase is available, but at least one of the three
+  [noise bins](noise.md#when-a-bin-is-missing) falls below the stricter
+  coherence threshold for the derivative.
 
 A completed measurement can have gaps. A null delay is **not** zero seconds.

@@ -1,6 +1,5 @@
+use super::measure::{MEASURE, MEASURE_SCHEMA};
 use super::*;
-
-const SCHEMA: &str = include_str!("../../docs/src/measure-v1.schema.json");
 
 fn sweep(fixture: &str, law: &str, tail: &str) -> Command {
     let mut cmd = Command::new(DSPR);
@@ -31,7 +30,6 @@ fn sweep(fixture: &str, law: &str, tail: &str) -> Command {
 #[test]
 #[ignore = "requires native fixtures"]
 fn declared_and_hidden_delays_have_different_peaks_and_phase_slopes() {
-    let schema = schema(SCHEMA);
     for (fixture, declared, lag) in [("delay37", 37, 0usize), ("hidden37", 0, 37)] {
         let dir = tempfile::tempdir().unwrap();
         let mut cmd = sweep(fixture, "log", "128");
@@ -40,12 +38,13 @@ fn declared_and_hidden_delays_have_different_peaks_and_phase_slopes() {
             "lag 0 at input frame 0",
             "375.0, 18000.0",
             &format!("at lag {lag} frames; trace"),
+            "Lag (frames)",
             "phase",
             "ms",
         ] {
             assert!(text.contains(part), "{text}");
         }
-        let (report, settings) = artifacts::capture(&mut cmd, dir.path(), 0, SCHEMA);
+        let (report, settings) = artifacts::capture(&mut cmd, dir.path(), 0, MEASURE_SCHEMA);
         assert_eq!(settings["points"][0]["probe"], report["probe"]);
         assert_eq!(report["latency_frames"], declared);
         let capture = &report["sweep"];
@@ -91,8 +90,14 @@ fn declared_and_hidden_delays_have_different_peaks_and_phase_slopes() {
         ] {
             let mut bad = report.clone();
             *bad.pointer_mut(pointer).unwrap() = value;
-            assert!(!schema.is_valid(&bad), "{pointer}");
+            assert!(!MEASURE.is_valid(&bad), "{pointer}");
         }
+        let mut bad = report;
+        let bin = &mut bad["sweep"]["outputs"][0]["response"][80];
+        bin["phase_rad"] = Value::Null;
+        bin["group_delay_seconds"] = Value::Null;
+        bin["timing_unavailable"] = json!("below_gain_floor");
+        assert!(!MEASURE.is_valid(&bad));
     }
 }
 
@@ -105,10 +110,16 @@ fn linear_sweep_reproduces_filter_gain_and_withholds_truncated_or_invalid_channe
     assert!((bin["gain_db"].as_f64().unwrap() + 3.082296).abs() < 0.001);
     assert!((bin["group_delay_seconds"].as_f64().unwrap() - 25.44e-6).abs() < 2e-7);
     for (fixture, exit, reason) in [
-        ("hidden37", 0, "truncated_tail"),
+        ("hidden37", 2, "truncated_tail"),
         ("infinity", 1, "invalid_audio"),
     ] {
         let mut report = measure::json_report(&mut sweep(fixture, "linear", "32"), exit);
+        if exit == 2 {
+            assert_eq!(report["error"]["kind"], "unavailable_sweep");
+            let mut bad = report.clone();
+            bad.as_object_mut().unwrap().remove("error");
+            assert!(!MEASURE.is_valid(&bad));
+        }
         let row = &report["sweep"]["outputs"][1];
         assert_eq!(row["unavailable"], reason);
         assert_eq!(row["impulse"], json!([]));
@@ -120,6 +131,6 @@ fn linear_sweep_reproduces_filter_gain_and_withholds_truncated_or_invalid_channe
         } else {
             json!("invalid_audio")
         };
-        assert!(!schema(SCHEMA).is_valid(&report));
+        assert!(!MEASURE.is_valid(&report));
     }
 }

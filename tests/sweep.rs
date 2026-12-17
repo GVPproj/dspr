@@ -131,6 +131,35 @@ fn too_short_a_capture_never_folds_a_late_echo_onto_the_start() {
 }
 
 #[test]
+fn a_quiet_fade_cannot_turn_an_out_of_range_peak_into_an_early_echo() {
+    // The last 32 samples are below -80 dB even with the delayed sweep
+    // still playing. Lag 37 must not be replaced by an earlier sidelobe.
+    for law in [Law::Linear, Law::Log] {
+        let p = Plan::new(
+            Settings {
+                measure_ms: 500.,
+                ..SETTINGS
+            },
+            Probe::Sweep(Sweep {
+                law,
+                tail_frames: 32,
+                fade_frames: 5600,
+                ..SWEEP
+            }),
+        )
+        .unwrap();
+        let input = p.stimulus(0).unwrap();
+        let mut output = vec![0.; input.len()];
+        output[37..].copy_from_slice(&input[..input.len() - 37]);
+        assert!(output[output.len() - 32..].iter().all(|x| x.abs() < 1.2e-5));
+        let capture = analyze(&p, &input, &[output], 0, 0).unwrap().sweep.unwrap();
+        let row = &capture.outputs[0];
+        assert_eq!(row.unavailable, Some(Unavailable::TruncatedTail));
+        assert!(row.impulse.is_empty() && row.response.is_empty() && row.peak_frame.is_none());
+    }
+}
+
+#[test]
 fn weak_excitation_and_silence_do_not_establish_a_delay() {
     let capture = render(
         Sweep {

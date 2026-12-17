@@ -1,5 +1,7 @@
 use dspr::noise::{Color, Noise};
-use dspr::phase::Unavailable::{AmbiguousStep, BelowGainFloor, DerivativeEdge, NoTransfer};
+use dspr::phase::Unavailable::{
+    AmbiguousStep, BelowGainFloor, DerivativeEdge, NoTransfer, UncertainDelay,
+};
 use dspr::probe::{Layout, Plan, Probe, Settings, analyze};
 use dspr::spectrum::{Options, ResponseBin, Unavailable::LowCoherence, Window};
 use dspr::sweep::{Law, Sweep};
@@ -13,7 +15,7 @@ const SETTINGS: Settings = Settings {
     measure_ms: 500.,
 };
 
-fn noise(ms: f64, fft: Options) -> Plan {
+fn noise_plan(settings: Settings, fft: Options) -> Plan {
     let white = Noise {
         color: Color::White,
         seed: 42,
@@ -21,16 +23,20 @@ fn noise(ms: f64, fft: Options) -> Plan {
         to_hz: 20_000.,
         level_dbfs_rms: -18.,
     };
-    Plan::new(
+    Plan::new(settings, Probe::Noise(white))
+        .unwrap()
+        .with_fft(fft)
+        .unwrap()
+}
+
+fn noise(ms: f64, fft: Options) -> Plan {
+    noise_plan(
         Settings {
             measure_ms: ms,
             ..SETTINGS
         },
-        Probe::Noise(white),
+        fft,
     )
-    .unwrap()
-    .with_fft(fft)
-    .unwrap()
 }
 
 fn sweep(law: Law) -> Plan {
@@ -128,6 +134,42 @@ fn generated_sources_recover_multiple_wraps_and_the_digital_filter_derivative() 
 }
 
 #[test]
+fn default_noise_can_resolve_phase_without_resolving_a_short_delay() {
+    // Five rectangular segments: high H1 coherence alone doesn't bound
+    // the error after dividing the phase difference by 2 × 10 Hz.
+    let plan = noise_plan(
+        Settings {
+            settle_ms: 500.,
+            ..SETTINGS
+        },
+        Options {
+            fft_length: 4800,
+            window: Window::Rectangular,
+            overlap_frames: 0,
+            band_from_hz: 0.,
+            band_to_hz: None,
+        },
+    );
+    let input = plan.stimulus(0).unwrap();
+    let outputs = [24, 37].map(|delay| {
+        let mut y = vec![0.; input.len()];
+        y[delay..].copy_from_slice(&input[..input.len() - delay]);
+        y
+    });
+    let spectrum = analyze(&plan, &input, &outputs, 0, 0)
+        .unwrap()
+        .spectrum
+        .unwrap();
+    for output in spectrum.outputs {
+        let bins = output.response.unwrap();
+        let b = nearest(&bins, 1000.);
+        assert!(b.coherence.unwrap() > 0.97 && b.timing.phase_rad.is_some());
+        assert_eq!(b.timing.timing_unavailable, Some(UncertainDelay));
+        assert!(bins.iter().all(|b| b.timing.group_delay_seconds.is_none()));
+    }
+}
+
+#[test]
 fn declared_delay_is_removed_once_on_both_estimators() {
     for plan in [
         sweep(Law::Log),
@@ -177,7 +219,8 @@ fn a_notch_low_coherence_and_analysis_edges_bound_independent_phase_regions() {
         },
     );
     // Four flat-spectrum impulses, 40 Hz spacing. On the delayed output
-    // suppress bin 50 by 100 dB and flip bin 75 on alternate segments.
+    // suppress bin 50 by 100 dB. On alternate segments flip bin 75 and
+    // attenuate bin 90 by 20%: its coherence is 0.9² / mean(1, 0.8²).
     // The other channel's 400-frame delay advances 2π/3 per bin: too steep.
     let mut input = vec![0.; 4800];
     let mut left = input.clone();
@@ -189,12 +232,12 @@ fn a_notch_low_coherence_and_analysis_edges_bound_independent_phase_regions() {
         for j in 0..1200 {
             let angle = TAU * (j as f64 - 24.) / 1200.;
             let notch = (1. - 1e-5) * (50. * angle).cos();
-            let flip = if s % 2 == 0 {
+            let alternating = if s % 2 == 0 {
                 0.
             } else {
-                2. * (75. * angle).cos()
+                2. * (75. * angle).cos() + 0.2 * (90. * angle).cos()
             };
-            left[start + j] = (f64::from(j == 24) - (notch + flip) / 600.) as f32;
+            left[start + j] = (f64::from(j == 24) - (notch + alternating) / 600.) as f32;
         }
     }
     let spectrum = analyze(&plan, &input, &[left, right], 0, 0)
@@ -217,7 +260,13 @@ fn a_notch_low_coherence_and_analysis_edges_bound_independent_phase_regions() {
     }
     near(bin(51).timing.phase_rad, -0.04 * PI, 1e-6);
     near(bin(76).timing.phase_rad, 0.96 * PI, 1e-6);
-    for k in [11, 48, 52, 73, 77, 99] {
+    near(bin(90).coherence, 0.81 / 0.82, 1e-6);
+    for k in 89..=91 {
+        let t = &bin(k).timing;
+        assert_eq!(t.timing_unavailable, Some(UncertainDelay));
+        assert!(t.phase_rad.is_some() && t.group_delay_seconds.is_none());
+    }
+    for k in [11, 48, 52, 73, 77, 88, 92, 99] {
         near(bin(k).timing.group_delay_seconds, 0.0005, 1e-9);
     }
     for b in spectrum.outputs[1].response.as_ref().unwrap() {

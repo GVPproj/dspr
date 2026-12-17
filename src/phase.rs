@@ -28,6 +28,7 @@ pub enum Unavailable {
     BelowGainFloor,
     AmbiguousStep,
     DerivativeEdge,
+    UncertainDelay,
 }
 
 #[derive(Debug, Serialize)]
@@ -109,22 +110,30 @@ impl Method {
 }
 
 pub(crate) fn print(bins: &[ResponseBin]) {
-    let usable = bins
+    let count = bins
         .iter()
-        .filter(|b| b.timing.group_delay_seconds.is_some());
-    let count = usable.clone().count();
+        .filter(|b| b.timing.group_delay_seconds.is_some())
+        .count();
     print!("    Group delay: {count}/{} bins", bins.len());
-    if let Some(b) = usable.min_by(|a, b| {
-        (a.frequency_hz - 1000.)
-            .abs()
-            .total_cmp(&(b.frequency_hz - 1000.).abs())
-    }) {
+    let reading = bins
+        .iter()
+        .filter(|b| {
+            b.timing.phase_rad.is_some() && (count == 0 || b.timing.group_delay_seconds.is_some())
+        })
+        .min_by(|a, b| {
+            (a.frequency_hz - 1000.)
+                .abs()
+                .total_cmp(&(b.frequency_hz - 1000.).abs())
+        });
+    if let Some(b) = reading {
         print!(
-            "; {:.4} Hz: phase {:+.6} rad, delay {:+.6} ms",
+            "; {:.4} Hz: phase {:+.6} rad",
             b.frequency_hz,
-            b.timing.phase_rad.unwrap(),
-            b.timing.group_delay_seconds.unwrap() * 1000.
+            b.timing.phase_rad.unwrap()
         );
+        if let Some(delay) = b.timing.group_delay_seconds {
+            print!(", delay {:+.6} ms", delay * 1000.);
+        }
     }
     println!();
 }

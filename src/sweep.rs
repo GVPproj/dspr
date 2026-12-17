@@ -190,17 +190,24 @@ impl Output {
             ));
         }
         ifft.process(&mut h);
+        // A long fade can leave the cut quiet even when the main arrival
+        // falls beyond the retained lags. Never promote its earlier sidelobe.
+        let peak = h[..ifft.len() / 2]
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| v.re != 0.)
+            .max_by(|a, b| a.1.re.abs().total_cmp(&b.1.re.abs()))
+            .map(|(i, _)| i);
+        if peak.is_some_and(|lag| lag > tail) {
+            self.unavailable = Some(Unavailable::TruncatedTail);
+            self.response.clear();
+            return;
+        }
+        self.peak_frame = peak;
         self.impulse = h[..=tail]
             .iter()
             .map(|v| v.re / ifft.len() as f64)
             .collect();
-        self.peak_frame = self
-            .impulse
-            .iter()
-            .enumerate()
-            .filter(|(_, v)| **v != 0.)
-            .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
-            .map(|(i, _)| i);
     }
 }
 
@@ -310,6 +317,56 @@ fn unfinished(samples: &[f32]) -> bool {
         .any(|v| f64::from(v.abs()) > threshold)
 }
 
+impl std::fmt::Display for Sweep {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{:?} sweep {}–{} Hz at {} dBFS peak, {}-frame fades, {}-frame tail, {} dB regularization",
+            self.law,
+            self.from_hz,
+            self.to_hz,
+            self.level_dbfs_peak,
+            self.fade_frames,
+            self.tail_frames,
+            self.regularization_db
+        )
+    }
+}
+
+struct LagOverview<'a>(&'a [f64]);
+
+impl std::fmt::Display for LagOverview<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let samples = self.0;
+        let rows = samples.len().min(8);
+        write!(
+            f,
+            "    Lag (frames)    Min (linear) @ lag    Max (linear) @ lag"
+        )?;
+        for row in 0..rows {
+            let start = row * samples.len() / rows;
+            let end = (row + 1) * samples.len() / rows;
+            let (mut min, mut max) = (start, start);
+            for lag in start + 1..end {
+                if samples[lag] < samples[min] {
+                    min = lag;
+                }
+                if samples[lag] > samples[max] {
+                    max = lag;
+                }
+            }
+            write!(
+                f,
+                "\n    {start:>5}–{:<5}       {:+10.3e} @ {min:<5}    {:+10.3e} @ {max}",
+                end - 1,
+                samples[min],
+                samples[max]
+            )?;
+        }
+        Ok(())
+    }
+}
+
 impl Capture {
     pub fn print(&self) {
         println!(
@@ -329,12 +386,40 @@ impl Capture {
                     row.impulse[i],
                     &row.impulse[start..end]
                 );
+                println!("{}", LagOverview(&row.impulse));
             } else {
-                println!("zero impulse; no peak delay");
+                println!(
+                    "zero impulse; no peak delay; trace [0, {})",
+                    row.impulse.len()
+                );
             }
             if !row.response.is_empty() {
                 crate::phase::print(&row.response);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LagOverview;
+
+    #[test]
+    fn lag_overview_keeps_both_polarities_and_distant_taps() {
+        let mut impulse = vec![0.; 64_001];
+        impulse[0] = 1.;
+        impulse[32_007] = -0.25;
+        impulse[32_100] = 0.125;
+        impulse[64_000] = -1e-8;
+
+        let text = LagOverview(&impulse).to_string();
+        let rows: Vec<_> = text.lines().skip(1).map(str::trim).collect();
+        assert_eq!(rows.len(), 8);
+        assert!(rows[0].starts_with("0–7999"));
+        assert!(rows[0].ends_with("+1.000e0 @ 0"));
+        assert!(rows[4].contains("-2.500e-1 @ 32007"));
+        assert!(rows[4].ends_with("+1.250e-1 @ 32100"));
+        assert!(rows[7].starts_with("56000–64000"));
+        assert!(rows[7].contains("-1.000e-8 @ 64000"));
     }
 }
