@@ -63,11 +63,17 @@ An early failure can return just those two fields. Otherwise:
    render can include diagnostic readings alongside `error`. A failed
    comparison has a top-level `error` instead of top-level `channels`.
 2. Verify each `plugin` (including `binary_sha256`), `parameters` and
-   `latency_frames`. Match the `editable_ids` sets, then look up each ID in
-   `parameters` to compare titles, requested settings, normalized positions
-   and display readings. Ignore read-only meters. Match rate, layout,
-   block size, `settling`, `measurement`,
-   `frames` and `sample_sha256`. The hash covers all input frames as
+   `latency_frames`. Without `control_map`, match the `editable_ids` sets,
+   then look up each ID in `parameters` to compare titles, requested settings,
+   normalized positions and displays. With a [control map](compare.md#pair-controls-on-different-plugins),
+   read rows in command order. Join each endpoint’s `id` to **its own side’s**
+   `parameters` for the title, `setting.resolved_normalized`, `effective_normalized`
+   and `display`. Check `mode`, `request`, `units` and equivalent paired
+   displays, not equal positions. A `null` endpoint marks a pin on the other
+   side; an object with `id: null` is unresolved, never a successful pin.
+   Each side must cover its own `editable_ids` once. Ignore read-only meters.
+   Match rate, layout, block size, `settling`, `measurement`, `frames`
+   and `sample_sha256`. The hash covers all input frames as
    interleaved little-endian float32, including settling and any WAV frames
    after the window, excluding latency flush. `source.file_sha256` identifies
    the WAV bytes instead.

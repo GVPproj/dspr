@@ -1,6 +1,6 @@
 ---
 name: dspr-compare
-description: Compare two trusted VST3 or Audio Unit builds with dspr on the same tone or custom WAV. Check a sample null, explain signed gain and RMS changes, or interpret captured dspr compare JSON.
+description: Compare trusted VST3 or Audio Unit builds or different effects with explicitly mapped controls on the same tone or custom WAV. Check a sample null, explain signed gain and RMS changes, or interpret captured dspr compare JSON.
 ---
 
 # Compare two builds
@@ -20,9 +20,14 @@ sample null. Ask for `compare` JSON if the residual matters.
   Check classes, common layout and editable controls. Ask about ambiguity.
   Select classes independently with `--reference-class-id` and
   `--candidate-class-id`, not `--class-id`.
-- Apply one shared set of edits, programs first. Use `--set 'CONTROL=TEXT'`
-  with exact titles or `id:ID` and units, or `--set-normalized` for known
-  positions. Don’t change one side to force a match.
+- For strict regression checks apply one shared set of edits, programs first.
+  Use `--set 'CONTROL=TEXT'` with exact titles or `id:ID` and units, or
+  `--set-normalized` for known positions. Don’t change one side to force a match.
+- For different effects, confirm the intended pairs and any side-only
+  settings with the user. Replace shared edits with ordered `--map` rows,
+  e.g. `--map 'Gain=25 units' 'Level=25 units' --map - 'normalized:Output Trim=1'`.
+  Reference comes first. A dash pins the opposite control. Cover all editable
+  controls once. Never infer a map from similar names or equal positions.
 - Predict the result by channel. Use a steady tone with headroom for gain.
   For routing or timing, prefer a supplied asymmetric WAV with known events;
   a centered tone can hide swaps and whole-cycle delays. Don’t convert,
@@ -59,11 +64,15 @@ which can include the entire input. Never play invalid audio.
    format, class ID, plugin version and `binary_sha256` to the intended
    build. A shared class ID doesn’t identify a rebuild. Record both
    `latency_frames` values; they can differ.
-3. Match the two `editable_ids` sets. Find each ID in both `parameters`
-   arrays and match titles, `effective_normalized` and equivalent display
-   readings. Ignore read-only meters outside the sets. If the IDs are
-   missing from a saved report, ask for matching inspection metadata
-   rather than guessing. Verify the same requested controls,
+3. Without `control_map`, match the two `editable_ids` sets. Find each ID in
+   both `parameters` arrays and match titles, `effective_normalized` and
+   equivalent displays. With a map, join each row’s reference and candidate
+   IDs to their own parameters. Check full coverage on each side and verify
+   every pin (opposite endpoint null). Paired positions can differ; verify
+   equivalent displays including units. An unresolved ID is not a pin.
+   Ignore read-only meters outside the sets. If the IDs are missing
+   from a saved report, ask for matching inspection metadata
+   rather than guessing. Verify each side’s requested controls,
    `setting.request`, `setting.resolved_normalized`, `setting.quantized`
    and `display` against readback. Check `first_mismatch` even if the final
    position looks right.

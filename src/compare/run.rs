@@ -1,6 +1,7 @@
 //! One prepared input, two independent host lifetimes. A failed side remains
 //! visible, but only a complete, compatible pair can produce differences.
 
+use super::mapping::{self, Mapping, Role, Row};
 use super::{Channel, ChannelComparison, Observation, compare};
 use crate::artifacts::{Artifacts, Resolved};
 use crate::controls::Overrides;
@@ -29,6 +30,8 @@ pub struct Comparison {
     settings: probe::Options,
     #[command(flatten)]
     controls: Overrides,
+    #[command(flatten)]
+    mapping: Mapping,
     #[command(subcommand)]
     input: Input,
 }
@@ -36,19 +39,31 @@ pub struct Comparison {
 #[derive(Subcommand)]
 enum Input {
     /// Share one phase-zero sine, measuring at least ten cycles.
-    Tone(probe::Tone),
+    #[group(id = "ComparisonTone")]
+    Tone {
+        #[command(flatten)]
+        tone: probe::Tone,
+        #[command(flatten)]
+        mapping: Mapping,
+    },
     /// Decode a local PCM16 or float32 WAV once, without conversion.
     ///
     /// Play all mono or stereo frames on both builds. Rate and layout must
     /// match. The measurement must fit in the file after settling. Non-finite
     /// output with --artifacts saves a copy of the input audio.
-    Wav { path: PathBuf },
+    Wav {
+        path: PathBuf,
+        #[command(flatten)]
+        mapping: Mapping,
+    },
 }
 
 #[derive(Serialize)]
 pub struct Report {
     reference: Side,
     candidate: Side,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    control_map: Vec<Row>,
     #[serde(flatten)]
     outcome: Outcome,
 }
@@ -97,24 +112,27 @@ fn both<A, B>(a: Result<A, Diagnostic>, b: Result<B, Diagnostic>) -> Result<(A, 
 
 impl Comparison {
     pub fn run(self, artifacts: &mut Artifacts) -> Result<Report, Diagnostic> {
-        let input = match self.input {
-            Input::Tone(tone) => Single::Tone(tone),
-            Input::Wav { path } => Single::Wav { path },
+        let (input, mapping) = match self.input {
+            Input::Tone { tone, mapping } => (Single::Tone(tone), mapping),
+            Input::Wav { path, mapping } => (Single::Wav { path }, mapping),
         };
-        let (([a, b], digest), requests) =
-            both(input.pair(self.settings), self.controls.requests())?;
-        let mut render = |index, path: &Path, class: Option<&str>, plan: probe::Plan| {
+        let (([a, b], digest), (requests, mut control_map)) = both(
+            input.pair(self.settings),
+            self.mapping.prepare(mapping, self.controls),
+        )?;
+        let mut render = |role: Role, path: &Path, class: Option<&str>, plan: probe::Plan| {
             let frames = plan
                 .source
                 .as_ref()
                 .map_or(plan.measurement.end, |s| s.frames);
-            match probe::render(path, class, plan, &requests) {
+            match probe::render(path, class, plan, &requests[role as usize]) {
                 Err(error) => Attempt {
                     side: Side::Failed { error },
                     output: None,
                 },
                 Ok((report, audio)) => {
-                    artifacts.invalid_audio(index, &report, audio.as_ref());
+                    artifacts.invalid_audio(role.point(), &report, audio.as_ref());
+                    mapping::record(&mut control_map, role, &report.parameters);
                     let side = Side::Observed {
                         sample_sha256: digest.clone(),
                         frames,
@@ -133,14 +151,28 @@ impl Comparison {
                 }
             }
         };
-        let reference = render(1, &self.reference, self.reference_class_id.as_deref(), a);
-        let candidate = render(2, &self.candidate, self.candidate_class_id.as_deref(), b);
+        let reference = render(
+            Role::Reference,
+            &self.reference,
+            self.reference_class_id.as_deref(),
+            a,
+        );
+        let candidate = render(
+            Role::Candidate,
+            &self.candidate,
+            self.candidate_class_id.as_deref(),
+            b,
+        );
         let result = both(
             reference.observation("reference"),
             candidate.observation("candidate"),
         )
         .and_then(|((a, first), (b, second))| {
-            verify_controls(first, second)?;
+            if control_map.is_empty() {
+                verify_controls(first, second)?;
+            } else {
+                mapping::verify(&control_map, first, second)?;
+            }
             compare(&a, &b)
         });
         let outcome = match result {
@@ -150,6 +182,7 @@ impl Comparison {
         Ok(Report {
             reference: reference.side,
             candidate: candidate.side,
+            control_map,
             outcome,
         })
     }
@@ -335,10 +368,17 @@ impl Report {
     pub fn print(&self) {
         self.reference.print("reference");
         self.candidate.print("candidate");
+        for (i, row) in self.control_map.iter().enumerate() {
+            println!("map row {}: {}", i + 1, row.describe());
+        }
         match &self.outcome {
             Outcome::Failed { error } => eprintln!("{}: {}", error.kind, error.message),
             Outcome::Compared { channels } => {
-                println!("Matched controls. Candidate minus reference:");
+                if self.control_map.is_empty() {
+                    println!("Matched controls. Candidate minus reference:");
+                } else {
+                    println!("Verified control map. Candidate minus reference:");
+                }
                 for row in channels {
                     let r = row.residual;
                     println!(

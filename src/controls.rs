@@ -21,6 +21,9 @@ pub struct Request {
     pub request: String,
     #[serde(skip)]
     selector: Selector,
+    /// One-based row of an explicit comparison, including side-only pins.
+    #[serde(skip)]
+    pub(crate) map_row: Option<usize>,
     #[serde(skip)]
     value: Value,
 }
@@ -50,6 +53,9 @@ pub struct Setting {
     pub original: Request,
     pub resolved_normalized: f64,
     pub quantized: bool,
+    /// A bare numeric readback may need the host unit for cross-plugin comparisons.
+    #[serde(skip)]
+    pub(crate) units: Option<String>,
 }
 
 impl Overrides {
@@ -62,7 +68,7 @@ impl Overrides {
 }
 
 impl Request {
-    fn parse(mode: Mode, request: String) -> Result<Self, Diagnostic> {
+    pub(crate) fn parse(mode: Mode, request: String) -> Result<Self, Diagnostic> {
         let error =
             |reason: &str| Diagnostic::invalid("invalid_parameter", format!("{request}: {reason}"));
         let (key, text) = request
@@ -103,12 +109,23 @@ impl Request {
             mode,
             request,
             selector,
+            map_row: None,
             value,
         })
     }
 
+    pub(crate) fn description(&self) -> String {
+        match self.map_row {
+            Some(row) => format!("map row {row} ({})", self.request),
+            None => self.request.clone(),
+        }
+    }
+
     fn error(&self, reason: &str) -> Diagnostic {
-        Diagnostic::invalid("invalid_parameter", format!("{}: {reason}", self.request))
+        Diagnostic::invalid(
+            "invalid_parameter",
+            format!("{}: {reason}", self.description()),
+        )
     }
 
     pub fn select<'a>(
@@ -161,8 +178,13 @@ impl Request {
                     .filter(|c| c.label.as_deref().is_some_and(matches));
                 let choice = choices.next();
                 let rejected = |reason: &str| {
+                    let prefix = if self.map_row.is_some() {
+                        "normalized:"
+                    } else {
+                        "--set-normalized "
+                    };
                     self.error(&format!(
-                        "#{} {}: {reason}; use --set-normalized id:{}=VALUE",
+                        "#{} {}: {reason}; use {prefix}id:{}=VALUE",
                         p.id, p.title, p.id
                     ))
                 };
@@ -194,6 +216,7 @@ impl Request {
         };
         Ok(Setting {
             original: self.clone(),
+            units: p.units.clone(),
             resolved_normalized,
             quantized,
         })
@@ -219,7 +242,17 @@ impl Setting {
         let expected = self.resolved_normalized;
         let correct = value.is_some_and(|v| self.matches_position(p, v));
         let display_matches = match &self.original.value {
-            Value::Normalized(_) => true,
+            Value::Normalized(_) => {
+                let initial = p.display.as_deref();
+                let units = p.units.as_deref();
+                self.original.map_row.is_none()
+                    || initial == display
+                    || Readback {
+                        display: initial,
+                        units,
+                    }
+                    .equivalent(Readback { display, units })
+            }
             Value::Display(request) => {
                 display.is_some_and(|label| request.equivalent(label, p.units.as_deref()))
             }
@@ -231,7 +264,7 @@ impl Setting {
             "readback_mismatch",
             format!(
                 "{}: #{} {} resolved {expected}, effective {} ({})",
-                self.original.request,
+                self.original.description(),
                 p.id,
                 p.title,
                 value.map_or_else(|| "unknown".into(), |v| v.to_string()),
@@ -242,9 +275,18 @@ impl Setting {
 }
 
 fn quantity(text: &str) -> Option<(f64, &str)> {
-    let boundary = text
+    let mut boundary = text
         .find(|c: char| !c.is_ascii_digit() && !matches!(c, '-' | '+' | '.'))
         .unwrap_or(text.len());
+    // Consume an exponent only when it has digits. "1e3" is a bare
+    // number, not a reading with the inline unit "e3".
+    if let Some(rest) = text[boundary..].strip_prefix(['e', 'E']) {
+        let digits = rest.strip_prefix(['+', '-']).unwrap_or(rest);
+        let suffix = digits.trim_start_matches(|c: char| c.is_ascii_digit());
+        if digits.len() != suffix.len() {
+            boundary = text.len() - suffix.len();
+        }
+    }
     let value = text[..boundary].parse::<f64>().ok()?;
     value.is_finite().then(|| (value, text[boundary..].trim()))
 }
@@ -255,6 +297,29 @@ pub(crate) fn same_display(a: Option<&str>, b: Option<&str>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => DisplayText::new(a.trim()).equivalent(b, None),
         _ => a == b,
+    }
+}
+
+/// An effective label and its plugin's separately declared unit.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Readback<'a> {
+    pub display: Option<&'a str>,
+    pub units: Option<&'a str>,
+}
+
+impl Readback<'_> {
+    /// A pair needs positive evidence: absent labels cannot establish equivalence.
+    pub fn equivalent(self, other: Self) -> bool {
+        let Some((a, b)) = self.display.zip(other.display) else {
+            return false;
+        };
+        let mut expected = DisplayText::new(a.trim());
+        if let Some((_, unit)) = &mut expected.quantity
+            && unit.is_empty()
+        {
+            *unit = self.units.unwrap_or("").trim().to_owned();
+        }
+        !expected.text.is_empty() && expected.equivalent(b, other.units)
     }
 }
 
