@@ -250,6 +250,27 @@ fn impulse_settings_are_checked_before_loading() {
 }
 
 #[test]
+fn dynamics_reject_bad_levels_windows_and_frame_budgets_before_loading() {
+    for (probe, flag, value, kind) in [
+        ("step", "--from", "-1.1", "invalid_level"),
+        ("step", "--band", "0", "invalid_band"),
+        ("step", "--offset-frames", "24000", "invalid_placement"),
+        ("step", "--hold-frames", "0", "invalid_hold"),
+        ("envelope", "--frequency-hz", "24000", "invalid_frequency"),
+        ("envelope", "--high-dbfs-peak", "-36", "invalid_level"),
+        ("envelope", "--window-frames", "47", "invalid_window"),
+        ("envelope", "--repetitions", "33", "invalid_repetitions"),
+        ("envelope", "--measure-ms", "14", "unavailable_window"),
+        ("envelope", "--measure-ms", "60000", "frame_budget"),
+    ] {
+        error(
+            &["measure", "local.vst3", probe, flag, value, "--json"],
+            kind,
+        );
+    }
+}
+
+#[test]
 fn noise_input_bounds_are_checked_before_loading() {
     for (flag, value, kind) in [
         ("--from-hz", "0", "invalid_band"),
@@ -289,7 +310,7 @@ fn disabled_host_does_not_pretend_to_find_no_plugins() {
     }
     error(&["scan", "--json"], "no_host");
     error(&["inspect", "local.component", "--json"], "no_host");
-    for probe in ["tone", "silence"] {
+    for probe in ["tone", "silence", "step", "envelope"] {
         error(&["measure", "local.vst3", probe, "--json"], "no_host");
     }
 }

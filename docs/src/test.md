@@ -74,6 +74,7 @@ in each v1 test. The [noise suite](noise.md#assert-two-bins-without-replaying-th
 shows how to combine four analyzers. Specify the signal explicitly:
 
 - `{type: silence}`
+- [Step or envelope](dynamics.md) with all fields specified as in the example suites
 - `{type: impulse, offset_frames: 511, amplitude: 0.5, threshold: 0.001, hold_frames: 16}`
 - `{type: tone, frequency_hz: 1000, level_dbfs_peak: -18}`
 - `{type: noise, color: pink, seed: 42, from_hz: 20, to_hz: 20000, level_dbfs_rms: -18}`
@@ -85,11 +86,17 @@ Choose each analyzer at most once. Only request metrics from that list:
 | `rms` | all | `expect` | `rms` or `rms_dbfs` |
 | `peak` | all | `expect` | `peak` or `peak_dbfs` |
 | `dc` | all | `expect` | `dc_offset` (signed sample mean) |
+| [`step`](dynamics.md) | step | `expect` | `steady`, `change`, `overshoot` (linear), `settling_frames` |
+| [`envelope`](dynamics.md) | envelope without gaps | `expect_transitions` | `duration_ms`, `overshoot_db` |
 | `response` | noise | `expect_bins` | `response_gain_db`, `coherence` |
 | [`impulse`](impulse.md#test-for-a-one-sample-response) | impulse | `expect` | `residual_delay_frames`, `tail_duration_frames` (completed tails only) |
 
 Each test needs at least one assertion. By default each applies to all
 channels. Add e.g. `channel: left` inside the rule to narrow it.
+
+For `expect_transitions`, specify a 1-based `repetition` and a `transition`
+(`attack` or `release`). List each pair once with one or both checks.
+Unselected repetitions are not tested. A missing plateau is unavailable.
 
 Only `response` takes `fft`. Supply `fft_length`, `window` and `overlap_frames`;
 optionally limit `band_from_hz` and `band_to_hz`. List each selected

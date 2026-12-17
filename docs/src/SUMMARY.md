@@ -14,6 +14,7 @@
 - [Plot a curve](curves.md)
 - [Check a filter with noise](noise.md)
 - [Find a delay with an impulse](impulse.md)
+- [Measure settling and compressor timing](dynamics.md)
 - [Ask an agent](agent.md)
 
 # Reference

@@ -88,7 +88,7 @@ build delay
 for variant in delay crash-in-process crash-on-destroy hang-in-process hang-on-scan latency-overflow start-failure; do
     bundle "$variant" .
 done
-for DSPR_DELAY in zero delay37 hidden37 noise infinity drift nonfinite multi instrument mixed lowpass compressor; do
+for DSPR_DELAY in zero delay37 hidden37 noise infinity drift nonfinite multi instrument mixed lowpass compressor timing slow; do
     build delay
     bundle delay "$DSPR_DELAY"
 done

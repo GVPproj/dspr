@@ -1,0 +1,120 @@
+{
+  "version": 1,
+  "points": [
+    {
+      "case_index": 1,
+      "point_index": 1,
+      "plugin": {
+        "bundle": "target/fixtures/timing/plughost-test-delay.vst3",
+        "format": "vst3",
+        "class_id": "706C7567686F737444656C6179000107",
+        "name": "plughost test timing",
+        "plugin_version": "0.0.0",
+        "binary_sha256": "fd07302f7baf42f79de033b255f709dfa84826e2d8f82e321e51f6bc8db5df0d"
+      },
+      "parameters": [],
+      "sample_format": "float32",
+      "settings": {
+        "sample_rate_hz": 48000,
+        "block_frames": 512,
+        "layout": "stereo",
+        "settle_ms": 150.0,
+        "measure_ms": 50.0
+      },
+      "probe": {
+        "type": "tone",
+        "frequency_hz": 1000.0,
+        "level_dbfs_peak": -36.0
+      },
+      "settling": {
+        "start": 0,
+        "end": 7200
+      },
+      "measurement": {
+        "start": 7200,
+        "end": 9600
+      },
+      "latency_frames": 0,
+      "rendered": true
+    },
+    {
+      "case_index": 1,
+      "point_index": 2,
+      "plugin": {
+        "bundle": "target/fixtures/timing/plughost-test-delay.vst3",
+        "format": "vst3",
+        "class_id": "706C7567686F737444656C6179000107",
+        "name": "plughost test timing",
+        "plugin_version": "0.0.0",
+        "binary_sha256": "fd07302f7baf42f79de033b255f709dfa84826e2d8f82e321e51f6bc8db5df0d"
+      },
+      "parameters": [],
+      "sample_format": "float32",
+      "settings": {
+        "sample_rate_hz": 48000,
+        "block_frames": 512,
+        "layout": "stereo",
+        "settle_ms": 150.0,
+        "measure_ms": 50.0
+      },
+      "probe": {
+        "type": "tone",
+        "frequency_hz": 1000.0,
+        "level_dbfs_peak": -12.0
+      },
+      "settling": {
+        "start": 0,
+        "end": 7200
+      },
+      "measurement": {
+        "start": 7200,
+        "end": 9600
+      },
+      "latency_frames": 0,
+      "rendered": true
+    },
+    {
+      "case_index": 2,
+      "point_index": 1,
+      "plugin": {
+        "bundle": "target/fixtures/timing/plughost-test-delay.vst3",
+        "format": "vst3",
+        "class_id": "706C7567686F737444656C6179000107",
+        "name": "plughost test timing",
+        "plugin_version": "0.0.0",
+        "binary_sha256": "fd07302f7baf42f79de033b255f709dfa84826e2d8f82e321e51f6bc8db5df0d"
+      },
+      "parameters": [],
+      "sample_format": "float32",
+      "settings": {
+        "sample_rate_hz": 48000,
+        "block_frames": 512,
+        "layout": "stereo",
+        "settle_ms": 50.0,
+        "measure_ms": 450.0
+      },
+      "probe": {
+        "type": "envelope",
+        "frequency_hz": 1000.0,
+        "low_dbfs_peak": -36.0,
+        "high_dbfs_peak": -12.0,
+        "repetitions": 1,
+        "burst": false,
+        "window_frames": 48
+      },
+      "settling": {
+        "start": 0,
+        "end": 2400
+      },
+      "measurement": {
+        "start": 2400,
+        "end": 24000
+      },
+      "analyze": [
+        "envelope"
+      ],
+      "latency_frames": 0,
+      "rendered": true
+    }
+  ]
+}

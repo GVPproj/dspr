@@ -145,6 +145,28 @@
           "then": { "$ref": "#/$defs/timing_evidence" }
         },
         {
+          "if": { "properties": { "assertions": { "contains": { "properties": {
+            "metric": { "enum": ["settling_frames", "overshoot", "change", "steady"] }
+          } } } } },
+          "then": { "properties": { "observation": {
+            "if": { "required": ["channels"] },
+            "then": { "required": ["step", "analyze"], "properties": { "analyze": { "contains": { "const": "step" } } } }
+          } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/transition_check" } } } },
+          "then": { "properties": { "observation": {
+            "if": { "required": ["channels"] },
+            "then": {
+              "required": ["envelope", "analyze"],
+              "properties": {
+                "analyze": { "contains": { "const": "envelope" } },
+                "probe": { "properties": { "burst": { "const": false } } }
+              }
+            }
+          } } }
+        },
+        {
           "if": { "properties": { "status": { "enum": ["environment_error", "execution_error"] } } },
           "then": { "properties": {
             "observation": { "required": ["error"] },
@@ -221,11 +243,16 @@
         }
       ]
     },
+    "transition_check": {
+      "$ref": "suite-v1.schema.json#/$defs/transition_selector",
+      "properties": { "metric": { "enum": ["duration_ms", "overshoot_db"] } }
+    },
     "check": {
       "type": "object", "unevaluatedProperties": false,
       "required": ["channel", "metric", "expected", "status", "actual", "signed_error"],
       "oneOf": [
         { "properties": { "metric": { "$ref": "suite-v1.schema.json#/$defs/metric" } } },
+        { "$ref": "#/$defs/transition_check" },
         {
           "required": ["frequency_hz", "bin"],
           "properties": {

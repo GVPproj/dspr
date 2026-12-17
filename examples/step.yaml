@@ -1,0 +1,15 @@
+version: 1
+plugin: ../target/fixtures/delay37/plughost-test-delay.vst3
+sample_rate_hz: 48000
+block_frames: 512
+tests:
+  - id: signed-step
+    settle_ms: 0
+    measure_ms: 20
+    signal: {type: step, from: 0.25, to: -0.25, offset_frames: 511, band: 0.0001, hold_frames: 48}
+    analyze: [step]
+    expect:
+      steady: {target: -0.25, tolerance: 0.0001}
+      change: {target: -0.5, tolerance: 0.0001}
+      overshoot: {max: 0.0001}
+      settling_frames: {max: 0}

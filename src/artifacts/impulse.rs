@@ -164,7 +164,7 @@ pub(super) fn write(
 
 // Keep both edges and both extrema of each pixel bucket in sample order.
 // A single-sample spike of either polarity survives even at the frame budget.
-fn trace(
+pub(super) fn trace(
     out: &mut impl Write,
     samples: &[f32],
     x: impl Fn(usize) -> f64,

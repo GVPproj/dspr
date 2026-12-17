@@ -36,6 +36,7 @@ failure raises the code to 3 even when every assertion passed.
    `observation.error` before reading `assertions`. A `not_run` check didn’t
    pass. Never substitute zero for `null`.
 3. Report `test_id`, channel, metric, `actual`, `expected` and `signed_error`.
+   Include `transition` and `repetition` for compressor timing checks.
    Compare `observation.plugin.binary_sha256` and effective parameters across
    runs. A class ID alone can’t distinguish rebuilds.
 
@@ -45,7 +46,7 @@ WAV numbers start at one in report order, not failure order.
 ## Version 1 schemas
 
 - [Scan and inspect](catalog-v1.schema.json)
-- [Tone, silence, spectrum, noise and impulse](measure-v1.schema.json)
+- [Tone, silence, spectrum, noise, impulse, step and envelope](measure-v1.schema.json)
 - [Response and transfer](curve-v1.schema.json)
 - [Suite input](suite-v1.schema.json) and [test report](test-v1.schema.json)
 - [Resolved settings](settings-v1.schema.json)

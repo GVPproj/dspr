@@ -1,11 +1,13 @@
 //! Resolve the analyzers and exact selectors of one shared render before
-//! loading the plugin. A selector always refers to a global FFT bin number.
+//! loading the plugin. Bins are global FFT indices; transitions identify a
+//! single edge in one repetition, never an average over cycles.
 
 use super::{
     Case, Diagnostic, Mapping, Metric, Plan, Point, Probe, Rule, Selector, Settings, Value,
     invalid, metrics,
 };
 use crate::probe::Analyzer;
+use crate::suite::Transition;
 use serde::Deserialize;
 use std::collections::HashSet;
 
@@ -17,6 +19,7 @@ struct Request {
     fft: Option<crate::spectrum::Options>,
     expect: Option<Mapping>,
     expect_bins: Option<Vec<BinRule>>,
+    expect_transitions: Option<Vec<TimingRule>>,
 }
 
 #[derive(Deserialize)]
@@ -29,6 +32,8 @@ enum Signal {
     },
     Noise(crate::noise::Noise),
     Impulse(crate::impulse::Impulse),
+    Step(crate::step::Step),
+    Envelope(crate::envelope::Envelope),
 }
 
 #[derive(Deserialize)]
@@ -37,6 +42,15 @@ struct BinRule {
     frequency_hz: f64,
     response_gain_db: Option<Rule>,
     coherence: Option<Rule>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimingRule {
+    repetition: usize,
+    transition: Transition,
+    duration_ms: Option<Rule>,
+    overshoot_db: Option<Rule>,
 }
 
 pub(super) fn prepare(id: String, settings: Settings, fields: Mapping) -> Result<Case, Diagnostic> {
@@ -61,11 +75,19 @@ pub(super) fn prepare(id: String, settings: Settings, fields: Mapping) -> Result
         },
         Signal::Noise(noise) => Probe::Noise(noise),
         Signal::Impulse(pulse) => Probe::Impulse(pulse),
+        Signal::Step(step) => Probe::Step(step),
+        Signal::Envelope(envelope) => Probe::Envelope(envelope),
     };
     let mut plan = Plan::new(settings, probe)?;
     plan.analyze = request.analyze;
     if plan.analyze.contains(&Analyzer::Impulse) && !matches!(probe, Probe::Impulse(_)) {
         return Err(invalid("analyze: impulse requires an impulse signal"));
+    }
+    if plan.analyze.contains(&Analyzer::Step) && !matches!(probe, Probe::Step(_)) {
+        return Err(invalid("analyze: step requires a step signal"));
+    }
+    if plan.analyze.contains(&Analyzer::Envelope) && !matches!(probe, Probe::Envelope(_)) {
+        return Err(invalid("analyze: envelope requires an envelope signal"));
     }
     if plan.analyze.contains(&Analyzer::Response) {
         if !matches!(probe, Probe::Noise(_)) {
@@ -84,6 +106,24 @@ pub(super) fn prepare(id: String, settings: Settings, fields: Mapping) -> Result
         Some(expect) => metrics(&plan, expect)?,
         None => Vec::new(),
     };
+    let mut expand_selected = |selector, path: &str, rules: [(Metric, Option<Rule>); 2]| {
+        if rules.iter().all(|(_, check)| check.is_none()) {
+            return Err(invalid(format!(
+                "{path}: expected {} or {}",
+                rules[0].0, rules[1].0
+            )));
+        }
+        for (metric, check) in rules {
+            if let Some(check) = check {
+                assertions.extend(
+                    check
+                        .expand(metric, settings.layout, Some(selector))
+                        .map_err(|e| invalid(format!("{path}.{}", e.message)))?,
+                );
+            }
+        }
+        Ok(())
+    };
     if let Some(rules) = request.expect_bins {
         if rules.is_empty() {
             return Err(invalid("expect_bins must select at least one bin"));
@@ -101,32 +141,58 @@ pub(super) fn prepare(id: String, settings: Settings, fields: Mapping) -> Result
             if !selected.insert(bin) {
                 return Err(invalid(format!("{path}.frequency_hz: duplicate bin {bin}")));
             }
-            if rule.response_gain_db.is_none() && rule.coherence.is_none() {
+            expand_selected(
+                Selector::Bin {
+                    frequency_hz: hz,
+                    bin,
+                },
+                &path,
+                [
+                    (Metric::ResponseGainDb, rule.response_gain_db),
+                    (Metric::Coherence, rule.coherence),
+                ],
+            )?;
+        }
+    }
+    if let Some(rules) = request.expect_transitions {
+        let Probe::Envelope(envelope) = probe else {
+            return Err(invalid("expect_transitions requires an envelope signal"));
+        };
+        if !plan.analyze.contains(&Analyzer::Envelope) || envelope.burst || rules.is_empty() {
+            return Err(invalid(
+                "expect_transitions requires a nonempty list, analyze: [envelope] and burst: false",
+            ));
+        }
+        let mut selected = HashSet::new();
+        for (index, rule) in rules.into_iter().enumerate() {
+            let path = format!("expect_transitions[{index}]");
+            if !(1..=envelope.repetitions).contains(&rule.repetition) {
                 return Err(invalid(format!(
-                    "{path}: expected response_gain_db or coherence"
+                    "{path}.repetition: expected 1..={}",
+                    envelope.repetitions
                 )));
             }
-            let selector = Selector {
-                frequency_hz: hz,
-                bin,
-            };
-            for (metric, check) in [
-                (Metric::ResponseGainDb, rule.response_gain_db),
-                (Metric::Coherence, rule.coherence),
-            ] {
-                if let Some(check) = check {
-                    assertions.extend(
-                        check
-                            .expand(metric, settings.layout, Some(selector))
-                            .map_err(|e| invalid(format!("{path}.{}", e.message)))?,
-                    );
-                }
+            if !selected.insert((rule.repetition, rule.transition)) {
+                return Err(invalid(format!(
+                    "{path}: duplicate transition in this repetition"
+                )));
             }
+            expand_selected(
+                Selector::Timing {
+                    repetition: rule.repetition,
+                    transition: rule.transition,
+                },
+                &path,
+                [
+                    (Metric::DurationMs, rule.duration_ms),
+                    (Metric::OvershootDb, rule.overshoot_db),
+                ],
+            )?;
         }
     }
     if assertions.is_empty() {
         return Err(invalid(
-            "expected at least one assertion in expect or expect_bins",
+            "expected at least one assertion in expect, expect_bins or expect_transitions",
         ));
     }
     Ok(Case::Single {

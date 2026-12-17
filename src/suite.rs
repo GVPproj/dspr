@@ -49,6 +49,14 @@ enum Metric {
     DcOffset,
     ResidualDelayFrames,
     TailDurationFrames,
+    SettlingFrames,
+    Overshoot,
+    Change,
+    Steady,
+    #[serde(skip_deserializing)]
+    DurationMs,
+    #[serde(skip_deserializing)]
+    OvershootDb,
     #[serde(skip_deserializing)]
     ResponseGainDb,
     #[serde(skip_deserializing)]
@@ -59,6 +67,7 @@ impl Metric {
     fn read(self, channel: &Channel, analysis: &probe::Analysis) -> Option<f64> {
         let levels = channel.output?;
         let impulse = || analysis.impulse.as_ref()?.output(channel.channel);
+        let step = || analysis.step.as_ref()?.output(channel.channel);
         let value = match self {
             Self::GainDb => channel.gain_db?,
             Self::RmsDbfs => levels.rms_dbfs,
@@ -68,7 +77,13 @@ impl Metric {
             Self::DcOffset => levels.dc_offset,
             Self::ResidualDelayFrames => impulse()?.arrival?.delay_frames as f64,
             Self::TailDurationFrames => impulse()?.completed_duration_frames()? as f64,
-            Self::ResponseGainDb | Self::Coherence => return None,
+            Self::SettlingFrames => step()?.settling_frames? as f64,
+            Self::Overshoot => step()?.overshoot?,
+            Self::Change => step()?.change?,
+            Self::Steady => step()?.steady?,
+            Self::ResponseGainDb | Self::Coherence | Self::DurationMs | Self::OvershootDb => {
+                return None;
+            }
         };
         value.is_finite().then_some(value)
     }
@@ -87,6 +102,12 @@ impl Display for Metric {
             Self::TailDurationFrames => "tail_duration_frames",
             Self::ResponseGainDb => "response_gain_db",
             Self::Coherence => "coherence",
+            Self::SettlingFrames => "settling_frames",
+            Self::Overshoot => "overshoot",
+            Self::Change => "change",
+            Self::Steady => "steady",
+            Self::DurationMs => "duration_ms",
+            Self::OvershootDb => "overshoot_db",
         })
     }
 }
@@ -173,10 +194,24 @@ impl Status {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+enum Transition {
+    Attack,
+    Release,
+}
+
 #[derive(Clone, Copy, Serialize)]
-struct Selector {
-    frequency_hz: f64,
-    bin: usize,
+#[serde(untagged)]
+enum Selector {
+    Bin {
+        frequency_hz: f64,
+        bin: usize,
+    },
+    Timing {
+        repetition: usize,
+        transition: Transition,
+    },
 }
 
 #[derive(Serialize)]
@@ -214,11 +249,27 @@ impl Assertion {
         // A bin selector reads only the matched estimate. A stepped response
         // reads only the fitted fundamental. Neither can fall back to RMS gain.
         let actual = channel.and_then(|c| {
-            if let Some(selector) = self.selector {
+            if let Some(Selector::Timing {
+                repetition,
+                transition,
+            }) = self.selector
+            {
+                let timing = analysis?.envelope.as_ref()?.transition(
+                    c.channel,
+                    repetition,
+                    transition == Transition::Attack,
+                )?;
+                return match self.metric {
+                    Metric::DurationMs => timing.duration_ms,
+                    Metric::OvershootDb => timing.overshoot_db,
+                    _ => unreachable!("only timing metrics have transition selectors"),
+                };
+            }
+            if let Some(Selector::Bin { bin, .. }) = self.selector {
                 let spectrum = analysis?.spectrum.as_ref()?;
                 let output = spectrum.outputs.iter().find(|o| o.channel == c.channel)?;
                 let bins = output.response.as_ref()?;
-                let index = bins.binary_search_by_key(&selector.bin, |b| b.bin).ok()?;
+                let index = bins.binary_search_by_key(&bin, |b| b.bin).ok()?;
                 return match self.metric {
                     Metric::ResponseGainDb => bins[index].gain_db,
                     Metric::Coherence => bins[index].coherence,
@@ -633,6 +684,8 @@ impl Reading {
                     } => print!("  tone {frequency_hz} Hz at {level_dbfs_peak} dBFS peak"),
                     Probe::Silence => print!("  silence"),
                     Probe::Impulse(pulse) => print!("  {pulse}"),
+                    Probe::Step(step) => print!("  {step}"),
+                    Probe::Envelope(envelope) => print!("  {envelope}"),
                     Probe::Noise(n) => print!(
                         "  {:?} noise seed {} at {} dBFS RMS",
                         n.color, n.seed, n.level_dbfs_rms
@@ -646,9 +699,9 @@ impl Reading {
                     data.plugin.class_id, data.plugin.binary_sha256
                 );
                 if data.rejection.is_none()
-                    && let Some(capture) = data.analysis.as_ref().and_then(|a| a.impulse.as_ref())
+                    && let Some(analysis) = &data.analysis
                 {
-                    capture.print();
+                    analysis.print_timing();
                 }
                 if let Some(fault) = data
                     .analysis
@@ -669,18 +722,28 @@ impl Reading {
         for check in &self.assertions {
             let a = &check.assertion;
             print!("  {:?}  {} {}", check.status, a.channel, a.metric);
-            if let Some(selector) = a.selector {
-                print!(" at {} Hz (bin {})", selector.frequency_hz, selector.bin);
+            match a.selector {
+                Some(Selector::Bin { frequency_hz, bin }) => {
+                    print!(" at {frequency_hz} Hz (bin {bin})")
+                }
+                Some(Selector::Timing {
+                    repetition,
+                    transition,
+                }) => print!(" {transition:?} (repetition {repetition})"),
+                None => {}
             }
             if let (Some(actual), Some(delta)) = (check.actual, check.signed_error) {
                 match a.metric {
-                    Metric::GainDb | Metric::ResponseGainDb => {
+                    Metric::DurationMs => print!(" {actual:.6} ms (error {delta:+.6} ms)"),
+                    Metric::GainDb | Metric::ResponseGainDb | Metric::OvershootDb => {
                         print!(" {actual:.6} dB (error {delta:+.6} dB)")
                     }
                     Metric::RmsDbfs | Metric::PeakDbfs => {
                         print!(" {actual:.6} dBFS (error {delta:+.6} dB)")
                     }
-                    Metric::ResidualDelayFrames | Metric::TailDurationFrames => {
+                    Metric::ResidualDelayFrames
+                    | Metric::TailDurationFrames
+                    | Metric::SettlingFrames => {
                         print!(" {actual} (error {delta:+})")
                     }
                     _ => print!(" {actual:.6e} (error {delta:+.6e})"),
