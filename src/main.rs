@@ -187,10 +187,7 @@ fn print_measurement(report: &dspr::probe::Report) {
             level_dbfs_peak,
         } => println!("tone {frequency_hz} Hz at {level_dbfs_peak} dBFS peak"),
         dspr::probe::Probe::Silence => println!("silence"),
-        dspr::probe::Probe::Impulse(pulse) => println!(
-            "impulse {} linear, arrival |output| ≥ {}, hold {} frames",
-            pulse.amplitude, pulse.threshold, pulse.hold_frames
-        ),
+        dspr::probe::Probe::Impulse(pulse) => println!("{pulse}"),
         dspr::probe::Probe::Noise(n) => println!(
             "{:?} noise {}–{} Hz seed {} at {} dBFS RMS",
             n.color, n.from_hz, n.to_hz, n.seed, n.level_dbfs_rms

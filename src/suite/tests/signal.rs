@@ -55,6 +55,38 @@ fn lower_bound_cannot_pass_an_exact_or_maximum_tail_duration() {
 }
 
 #[test]
+fn scored_timing_checks_require_evidence_on_the_same_channel() {
+    for layout in ["mono", "stereo"] {
+        let source = format!("layout: {layout}\n{IMPULSE}");
+        let complete = document(parse(&source).simulate(|plan| Ok(synthetic(plan, 1.0))), 0);
+        let short = source.replace("hold_frames: 16", "hold_frames: 65");
+        let truncated = document(parse(&short).simulate(|plan| Ok(synthetic(plan, 1.0))), 2);
+        let outputs = &truncated["results"][0]["observation"]["impulse"]["outputs"];
+        for (i, output) in outputs.as_array().unwrap().iter().enumerate() {
+            let mut bad = complete.clone();
+            bad["results"][0]["observation"]["impulse"]["outputs"][i] = output.clone();
+            assert!(
+                !REPORT.is_valid(&bad),
+                "accepted truncated {}",
+                output["channel"]
+            );
+
+            // Only delay is scored in the short capture. Remove its arrival too.
+            let mut missing = truncated.clone();
+            missing["results"][0]["observation"]["impulse"]["outputs"][i] = json!({
+                "channel": output["channel"], "status": "below_threshold",
+                "arrival": null, "peak": null, "tail": null
+            });
+            assert!(
+                !REPORT.is_valid(&missing),
+                "accepted missing {}",
+                output["channel"]
+            );
+        }
+    }
+}
+
+#[test]
 fn timing_checks_require_the_impulse_signal_and_analyzer() {
     let schema = jsonschema::validator_for(&serde_json::from_str(SUITE_SCHEMA).unwrap()).unwrap();
     schema

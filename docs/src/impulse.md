@@ -32,6 +32,8 @@ now declares zero frames. Both markers move to frame 548, **+37 frames**
   magnitude at least `--threshold` (default 0.00001, or −100 dBFS).
   `peak` is the largest magnitude, earliest on a tie. Both retain the
   sample’s sign. Delays in frames and ms are relative to the stimulus.
+- The dashed lines mark the positive and negative thresholds. At the default
+  threshold they can look like one line at zero. Read the value above the plot.
 - A larger second tap can put the peak after the arrival. An early arrival
   can be background noise: compare with [silence](measure.md#check-for-noise).
   No crossing means `below_threshold`, not zero delay. Invalid audio

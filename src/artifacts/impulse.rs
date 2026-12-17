@@ -88,14 +88,25 @@ pub(super) fn write(
                 start + offset
             )?;
         }
+        writeln!(
+            out,
+            r##"<path class="stimulus" fill="#876000" stroke="#876000" d="M{stimulus_x:.4} -9l-6 -9h12Z M{stimulus_x:.4} -9V168"/>"##
+        )?;
+        trace(out, samples[i], x, y)?;
+
+        // Overlay silence rather than displacing small thresholds from their true values.
         let positive = y(probe.threshold);
         let negative = y(-probe.threshold);
         writeln!(
             out,
-            r##"<path stroke="#876000" stroke-dasharray="5 4" fill="none" d="M124 {positive:.2}H844M124 {negative:.2}H844"/>
-<path class="stimulus" fill="#876000" stroke="#876000" d="M{stimulus_x:.4} -9l-6 -9h12Z M{stimulus_x:.4} -9V168"/>"##
+            r##"<path stroke="#d58b00" stroke-width="2" stroke-dasharray="5 4" fill="none" d="M124 {positive:.4}H844M124 {negative:.4}H844"/>"##
         )?;
-        trace(out, samples[i], x, y)?;
+        if negative - positive < 2.0 {
+            writeln!(
+                out,
+                r##"<text x="844" y="-30" text-anchor="end" fill="#876000">± thresholds overlap at this scale</text>"##
+            )?;
+        }
 
         if output.status == Status::BelowThreshold {
             writeln!(
@@ -222,6 +233,31 @@ mod tests {
     }
 
     #[test]
+    fn default_thresholds_overlay_silence_at_their_true_scale() {
+        let probe = Impulse {
+            threshold: 0.00001,
+            ..PROBE
+        };
+        let samples = [0., 0., 0.5, 0., 0.];
+        let channels = [("mono", Some(samples.as_slice()))];
+        let capture = probe.analyze(0..5, 48000, 0, channels.into_iter());
+        let mut bytes = Vec::new();
+        write(&mut bytes, 1, "Unity", probe, &capture, &[&samples]).unwrap();
+        let svg = String::from_utf8(bytes).unwrap();
+        let xml = Document::parse(&svg).unwrap();
+        let mut paths = xml.descendants().filter(|node| node.has_tag_name("path"));
+        paths
+            .find(|p| p.attribute("class") == Some("waveform"))
+            .unwrap();
+        let guides = paths.find(|p| p.has_attribute("stroke-dasharray")).unwrap();
+        assert_eq!(
+            guides.attribute("d"),
+            Some("M124 79.9984H844M124 80.0016H844")
+        );
+        assert!(svg.contains("thresholds overlap at this scale"));
+    }
+
+    #[test]
     fn signed_stereo_in_input_time_keeps_coincident_events_distinct() {
         // At 8 kHz each frame is 0.125 ms. The 17 latency frames have
         // already been removed. Only the left response is instantaneous.
@@ -238,6 +274,7 @@ mod tests {
             xml.descendants()
                 .any(|n| n.text() == Some("A & B <script>"))
         );
+        assert!(!svg.contains("thresholds overlap"));
         assert!(svg.contains("Start frame 100 · observation limit: frame 108 (exclusive) · latency removed: 17 frames"));
         assert!(
             svg.contains("Stimulus at frame 102 · input amplitude +0.5 · dashed: threshold ±0.125")

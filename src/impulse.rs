@@ -23,6 +23,16 @@ pub struct Impulse {
     pub hold_frames: usize,
 }
 
+impl std::fmt::Display for Impulse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "impulse {} linear, arrival |output| ≥ {}, {}-frame hold",
+            self.amplitude, self.threshold, self.hold_frames
+        )
+    }
+}
+
 impl Impulse {
     pub(crate) fn validate(self, frames: usize) -> Result<(), Diagnostic> {
         if self.offset_frames >= frames {
@@ -62,19 +72,18 @@ impl Impulse {
         let stimulus_frame = window.start + self.offset_frames;
         let outputs = channels
             .map(|(channel, samples)| {
-                let mut output = Output {
+                let missing = |status| Output {
                     channel,
-                    status: Status::InvalidAudio,
+                    status,
                     arrival: None,
                     peak: None,
                     tail: None,
                 };
                 let Some(samples) = samples else {
-                    return output;
+                    return missing(Status::InvalidAudio);
                 };
                 let Some(first) = samples.iter().position(|y| y.abs() >= self.threshold) else {
-                    output.status = Status::BelowThreshold;
-                    return output;
+                    return missing(Status::BelowThreshold);
                 };
                 let mut peak = first;
                 let mut last = first;
@@ -102,9 +111,6 @@ impl Impulse {
                         amplitude: samples[i],
                     }
                 };
-                output.status = Status::Detected;
-                output.arrival = Some(marker(first));
-                output.peak = Some(marker(peak));
 
                 // A later echo supersedes any quiet gap, even one longer than the hold.
                 // During an unfinished hold only the last active sample is evidence
@@ -120,15 +126,21 @@ impl Impulse {
                         lower_bound_frames: observed,
                     }
                 };
-                output.tail = Some(Tail {
+                let tail = Tail {
                     length,
                     post_peak: post_peak.map(marker),
                     last_active: marker(last),
                     decay_db: 20.0
                         * (f64::from(samples[last]).abs() / f64::from(samples[peak]).abs()).log10(),
                     quiet_frames,
-                });
-                output
+                };
+                Output {
+                    channel,
+                    status: Status::Detected,
+                    arrival: Some(marker(first)),
+                    peak: Some(marker(peak)),
+                    tail: Some(tail),
+                }
             })
             .collect();
         Capture {
@@ -158,6 +170,15 @@ pub struct Output {
     pub arrival: Option<Marker>,
     pub peak: Option<Marker>,
     pub tail: Option<Tail>,
+}
+
+impl Output {
+    pub(crate) fn completed_duration_frames(&self) -> Option<usize> {
+        match self.tail.as_ref()?.length {
+            Length::Complete { duration_frames } => Some(duration_frames),
+            Length::Truncated { .. } => None,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -226,6 +247,10 @@ impl std::fmt::Display for Marker {
 }
 
 impl Capture {
+    pub(crate) fn output(&self, channel: &str) -> Option<&Output> {
+        self.outputs.iter().find(|o| o.channel == channel)
+    }
+
     pub fn print(&self) {
         println!(
             "  stimulus frame {}, capture {} frames, removed {} frames",

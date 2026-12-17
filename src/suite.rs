@@ -58,6 +58,7 @@ enum Metric {
 impl Metric {
     fn read(self, channel: &Channel, analysis: &probe::Analysis) -> Option<f64> {
         let levels = channel.output?;
+        let impulse = || analysis.impulse.as_ref()?.output(channel.channel);
         let value = match self {
             Self::GainDb => channel.gain_db?,
             Self::RmsDbfs => levels.rms_dbfs,
@@ -65,21 +66,8 @@ impl Metric {
             Self::Rms => levels.rms,
             Self::Peak => levels.peak,
             Self::DcOffset => levels.dc_offset,
-            Self::ResidualDelayFrames | Self::TailDurationFrames => {
-                let row = analysis
-                    .impulse
-                    .as_ref()?
-                    .outputs
-                    .iter()
-                    .find(|o| o.channel == channel.channel)?;
-                if matches!(self, Self::ResidualDelayFrames) {
-                    return Some(row.arrival?.delay_frames as f64);
-                }
-                match row.tail.as_ref()?.length {
-                    crate::impulse::Length::Complete { duration_frames } => duration_frames as f64,
-                    crate::impulse::Length::Truncated { .. } => return None,
-                }
-            }
+            Self::ResidualDelayFrames => impulse()?.arrival?.delay_frames as f64,
+            Self::TailDurationFrames => impulse()?.completed_duration_frames()? as f64,
             Self::ResponseGainDb | Self::Coherence => return None,
         };
         value.is_finite().then_some(value)
@@ -644,10 +632,7 @@ impl Reading {
                         level_dbfs_peak,
                     } => print!("  tone {frequency_hz} Hz at {level_dbfs_peak} dBFS peak"),
                     Probe::Silence => print!("  silence"),
-                    Probe::Impulse(pulse) => print!(
-                        "  impulse {} linear, threshold {}, hold {} samples",
-                        pulse.amplitude, pulse.threshold, pulse.hold_frames
-                    ),
+                    Probe::Impulse(pulse) => print!("  {pulse}"),
                     Probe::Noise(n) => print!(
                         "  {:?} noise seed {} at {} dBFS RMS",
                         n.color, n.seed, n.level_dbfs_rms
