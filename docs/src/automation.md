@@ -56,12 +56,17 @@ For [`dspr compare`](compare.md), exit 0 means the comparison completed,
 An early failure can return just those two fields. Otherwise:
 
 1. `reference` and `candidate` each contain a `measure` observation directly,
-   without `version` or `artifacts`, plus `frames` and `sample_sha256`. A
-   failed helper leaves only `error` on its side. A rejected observation
-   retains its report alongside `error` for diagnosis. A failed comparison
-   has a top-level `error` instead of top-level `channels`.
+   without `version` or `artifacts`, plus `frames`, `sample_sha256` and
+   `editable_ids`. A failure before setup completes can leave only `error`
+   on that side. If processing or shutdown fails, the side retains the
+   pre-render identity and settings, with no audio readings. A rejected
+   render can include diagnostic readings alongside `error`. A failed
+   comparison has a top-level `error` instead of top-level `channels`.
 2. Verify each `plugin` (including `binary_sha256`), `parameters` and
-   `latency_frames`. Match rate, layout, block size, `settling`, `measurement`,
+   `latency_frames`. Match the `editable_ids` sets, then look up each ID in
+   `parameters` to compare titles, requested settings, normalized positions
+   and display readings. Ignore read-only meters. Match rate, layout,
+   block size, `settling`, `measurement`,
    `frames` and `sample_sha256`. The hash covers all input frames as
    interleaved little-endian float32, including settling and any WAV frames
    after the window, excluding latency flush. `source.file_sha256` identifies
@@ -71,11 +76,12 @@ An early failure can return just those two fields. Otherwise:
    the subtracted samples. Exact silence has `silent: true`, zero linear
    peak and RMS, and `null` dBFS levels. `deltas` subtracts like readings:
    select by `metric` and `unit`. `peak`, `rms` and `dc_offset` are linear;
-   `peak_dbfs`, `rms_dbfs` and `gain_db` differences are in dB. A `null`
-   delta `value` means unavailable, not zero.
+   their values are always numbers. The `peak_dbfs`, `rms_dbfs` and
+   `gain_db` differences are in dB and can be `null` (unavailable, not zero).
 
 As with `measure`, `--artifacts` saves the report and settings. Point 1 is
-reference, point 2 candidate. Only non-finite audio triggers failure WAVs,
+reference, point 2 candidate. A processing crash leaves the prepared point
+in settings with `rendered: false`. Only non-finite audio triggers failure WAVs,
 not a nonzero residual. The input copy can contain the entire source file’s
 audio. Keep it private and never play invalid output.
 

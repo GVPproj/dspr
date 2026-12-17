@@ -121,6 +121,9 @@ fn explicit_classes_and_shared_controls_are_visible_on_both_sides() {
     );
     for name in ["reference", "candidate"] {
         assert_eq!(doc[name]["plugin"]["class_id"], DELAY37_ID);
+        let editable = doc[name]["editable_ids"].as_array().unwrap();
+        assert!(editable.contains(&json!(0))); // Gain
+        assert!(!editable.contains(&json!(5))); // Processed frames
         let gain = &doc[name]["parameters"][0];
         assert_eq!(gain["setting"]["request"], "Gain=0.5");
         assert_eq!(gain["effective_normalized"], 0.5);
@@ -132,6 +135,19 @@ fn explicit_classes_and_shared_controls_are_visible_on_both_sides() {
     );
     assert_eq!(drift["candidate"]["error"]["kind"], "readback_mismatch");
     assert!(drift["candidate"]["parameters"][0]["first_mismatch"].is_object());
+    // Drift is transient, and must outrank the infinity even without a request.
+    let unedited = read(pair("drift").arg("tone"), 2);
+    let candidate = &unedited["candidate"];
+    assert_eq!(candidate["parameters"][0]["effective_normalized"], 1.0);
+    assert!(candidate["parameters"][0].get("setting").is_none());
+    assert_eq!(candidate["error"]["kind"], "readback_mismatch");
+    assert!(
+        candidate["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Gain")
+    );
+    assert!(candidate["first_non_finite"].is_object());
     let mismatch = read(pair("lowpass").arg("tone"), 2);
     assert_eq!(mismatch["error"]["kind"], "readback_mismatch");
     let failure = read(
@@ -216,7 +232,32 @@ fn evidence_preserves_the_window_and_only_records_nonfinite_audio() {
     assert_eq!(bad["artifacts"]["audio"][0]["point_index"], 2);
     assert_eq!(bad["error"]["kind"], "invalid_audio");
     assert!(bad.get("channels").is_none());
-    let failed = read(pair(CRASH).arg("wav").arg(&path), 3);
+    let (failed, settings) = artifacts::capture(
+        pair(CRASH)
+            .arg("wav")
+            .arg(&path)
+            .args(["--set-normalized", "Gain=0.5"]),
+        &dir.path().join("crash"),
+        3,
+        SCHEMA,
+    );
+    assert!(failed.get("channels").is_none());
+    let crashed = &failed["candidate"];
+    assert_eq!(crashed["sample_sha256"], HASH);
+    assert_eq!(
+        crashed["plugin"]["bundle"],
+        std::fs::canonicalize(CRASH).unwrap().to_str().unwrap()
+    );
+    assert_ne!(
+        crashed["plugin"]["binary_sha256"],
+        failed["reference"]["plugin"]["binary_sha256"]
+    );
+    assert_eq!(crashed["parameters"][0]["effective_normalized"], 0.5);
+    assert!(crashed.get("channels").is_none());
+    let point = &settings["points"][1];
+    assert_eq!(point["plugin"], crashed["plugin"]);
+    assert_eq!(point["rendered"], false);
+    assert_eq!(point["parameters"], crashed["parameters"]);
     assert_eq!(failed["reference"]["sample_sha256"], HASH);
     assert_eq!(failed["candidate"]["error"]["kind"], "helper_crashed");
 }

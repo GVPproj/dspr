@@ -50,8 +50,10 @@ pub enum Command {
     /// Compare two trusted builds on the same input, candidate minus reference.
     ///
     /// Render once per build in fresh helpers. Shared control edits apply to
-    /// both. Remove only declared latency; do not align, normalize or set a
-    /// pass threshold. A completed comparison exits 0 even for a nonzero residual.
+    /// both. Check editable controls at block boundaries and match final
+    /// positions and displays. Remove only declared latency; do not align,
+    /// normalize or set a pass threshold. A completed comparison exits 0
+    /// even for a nonzero residual.
     #[command(
         mut_subcommands = Overrides::augment_args,
         after_help = "Example: dspr compare ./old/Filter.vst3 ./new/Filter.vst3 tone --json"

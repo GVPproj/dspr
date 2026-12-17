@@ -93,8 +93,14 @@ multiple effects select each class with `--reference-class-id` and
 `--candidate-class-id`. Use the same tone flags or WAV arguments and
 measurement settings as `dspr measure`. Each `--set` or `--set-normalized`
 applies to **both** sides. The requested controls and all editable parameter
-IDs, titles and effective normalized values must match, even for untouched
-knobs. Read-only meters don’t count. For example, add `--set 'Gain=25 units'`
+IDs, titles, effective normalized values and display readings must match,
+even for untouched knobs. Equivalent numbers such as `1 kHz` and `1000 Hz`
+match. Missing displays must be missing on both sides. In JSON, use each
+side’s `editable_ids` to exclude read-only meters. A knob that moves at a
+block boundary invalidates the comparison even if it returns to its original
+position by the end.
+
+For example, add `--set 'Gain=25 units'`
 to the `delay37` comparison. Both builds now attenuate by 6.02 dB, so the
 outputs still cancel.
 

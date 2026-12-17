@@ -254,25 +254,7 @@ fn print_measurement(report: &dspr::probe::Report) {
     } else {
         println!("Not rendered: rejected settings");
     }
-    for p in &report.parameters {
-        if let Some(setting) = &p.setting {
-            let rounded = if setting.quantized {
-                " (quantized)"
-            } else {
-                ""
-            };
-            println!(
-                "#{} {}: {} → {}{rounded}, effective {} ({})",
-                p.id,
-                p.title,
-                setting.original.request,
-                setting.resolved_normalized,
-                p.effective_normalized
-                    .map_or_else(|| "unknown".into(), |v| v.to_string()),
-                p.display.as_deref().unwrap_or("unknown")
-            );
-        }
-    }
+    report.print_settings();
     for diagnostic in &report.diagnostics {
         eprintln!("{diagnostic}");
     }

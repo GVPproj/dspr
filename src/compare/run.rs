@@ -8,7 +8,6 @@ use crate::host::Diagnostic;
 use crate::probe::{self, EffectiveParameter, Single};
 use clap::{Args, Subcommand};
 use serde::Serialize;
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 #[derive(Args)]
@@ -67,6 +66,7 @@ enum Side {
     Observed {
         sample_sha256: String,
         frames: usize,
+        editable_ids: std::collections::BTreeSet<u64>,
         #[serde(flatten)]
         report: Box<probe::Report>,
     },
@@ -75,57 +75,81 @@ enum Side {
     },
 }
 
+// Keep each output tied to its own metadata until subtraction. Only the
+// report, never the audio buffers, survives the comparison.
+struct Attempt {
+    side: Side,
+    output: Option<Vec<Vec<f32>>>,
+}
+
+// Keep both diagnostics when independent checks fail; highest exit wins.
+fn both<A, B>(a: Result<A, Diagnostic>, b: Result<B, Diagnostic>) -> Result<(A, B), Diagnostic> {
+    match (a, b) {
+        (Ok(a), Ok(b)) => Ok((a, b)),
+        (Err(a), Err(b)) => Err(Diagnostic {
+            kind: if b.exit > a.exit { b.kind } else { a.kind },
+            message: format!("{}; {}", a.message, b.message),
+            exit: a.exit.max(b.exit),
+        }),
+        (Err(e), _) | (_, Err(e)) => Err(e),
+    }
+}
+
 impl Comparison {
     pub fn run(self, artifacts: &mut Artifacts) -> Result<Report, Diagnostic> {
         let input = match self.input {
             Input::Tone(tone) => Single::Tone(tone),
             Input::Wav { path } => Single::Wav { path },
         };
-        let ([a, b], digest) = input.plan(self.settings)?.pair()?;
-        let requests = self.controls.requests()?;
+        let (([a, b], digest), requests) =
+            both(input.pair(self.settings), self.controls.requests())?;
         let mut render = |index, path: &Path, class: Option<&str>, plan: probe::Plan| {
             let frames = plan
                 .source
                 .as_ref()
                 .map_or(plan.measurement.end, |s| s.frames);
             match probe::render(path, class, plan, &requests) {
-                Err(error) => (Side::Failed { error }, None),
+                Err(error) => Attempt {
+                    side: Side::Failed { error },
+                    output: None,
+                },
                 Ok((report, audio)) => {
                     artifacts.invalid_audio(index, &report, audio.as_ref());
                     let side = Side::Observed {
                         sample_sha256: digest.clone(),
                         frames,
+                        editable_ids: report
+                            .parameters
+                            .iter()
+                            .filter(|p| p.editable)
+                            .map(|p| p.id)
+                            .collect(),
                         report: Box::new(report),
                     };
-                    (side, audio.map(|a| a.output))
+                    Attempt {
+                        side,
+                        output: audio.map(|a| a.output),
+                    }
                 }
             }
         };
-        let (reference, ref_output) =
-            render(1, &self.reference, self.reference_class_id.as_deref(), a);
-        let (candidate, cand_output) =
-            render(2, &self.candidate, self.candidate_class_id.as_deref(), b);
-        let result = match (
-            reference.observation("reference", ref_output.as_deref()),
-            candidate.observation("candidate", cand_output.as_deref()),
-        ) {
-            (Ok((a, first)), Ok((b, second))) => {
-                verify_controls(first, second).and_then(|()| compare(&a, &b))
-            }
-            (Err(a), Err(b)) => Err(Diagnostic {
-                kind: if b.exit > a.exit { b.kind } else { a.kind },
-                message: format!("{}; {}", a.message, b.message),
-                exit: a.exit.max(b.exit),
-            }),
-            (Err(e), _) | (_, Err(e)) => Err(e),
-        };
+        let reference = render(1, &self.reference, self.reference_class_id.as_deref(), a);
+        let candidate = render(2, &self.candidate, self.candidate_class_id.as_deref(), b);
+        let result = both(
+            reference.observation("reference"),
+            candidate.observation("candidate"),
+        )
+        .and_then(|((a, first), (b, second))| {
+            verify_controls(first, second)?;
+            compare(&a, &b)
+        });
         let outcome = match result {
             Ok(channels) => Outcome::Compared { channels },
             Err(error) => Outcome::Failed { error },
         };
         Ok(Report {
-            reference,
-            candidate,
+            reference: reference.side,
+            candidate: candidate.side,
             outcome,
         })
     }
@@ -137,7 +161,7 @@ fn verify_controls(
     first: &[EffectiveParameter],
     second: &[EffectiveParameter],
 ) -> Result<(), Diagnostic> {
-    let mut candidate = BTreeMap::new();
+    let mut candidate = probe::editable_controls(second)?;
     let mismatch = |p: &EffectiveParameter| {
         Diagnostic::invalid(
             "readback_mismatch",
@@ -152,16 +176,11 @@ fn verify_controls(
             .as_ref()
             .map(|s| (s.original.request.as_str(), s.resolved_normalized))
     }
-    for b in second.iter().filter(|p| p.editable) {
-        if candidate.insert(b.id, b).is_some() {
-            return Err(mismatch(b));
-        }
-    }
-    for a in first.iter().filter(|p| p.editable) {
+    for a in probe::editable_controls(first)?.into_values() {
         let b = candidate.remove(&a.id).ok_or_else(|| mismatch(a))?;
         if a.title != b.title
-            || a.effective_normalized.is_none()
             || a.effective_normalized != b.effective_normalized
+            || !crate::controls::same_display(a.display.as_deref(), b.display.as_deref())
             || resolved(a) != resolved(b)
         {
             return Err(mismatch(a));
@@ -173,23 +192,23 @@ fn verify_controls(
     Ok(())
 }
 
-impl Side {
-    fn observation<'a>(
-        &'a self,
+impl Attempt {
+    fn observation(
+        &self,
         name: &str,
-        output: Option<&'a [Vec<f32>]>,
-    ) -> Result<(Observation<'a>, &'a [EffectiveParameter]), Diagnostic> {
+    ) -> Result<(Observation<'_>, &[EffectiveParameter]), Diagnostic> {
         let failure = |error: &Diagnostic| Diagnostic {
             kind: error.kind,
             message: format!("{name}: {}", error.message),
             exit: error.exit,
         };
-        let (sample_sha256, frames, report) = match self {
-            Self::Failed { error } => return Err(failure(error)),
-            Self::Observed {
+        let (sample_sha256, frames, report) = match &self.side {
+            Side::Failed { error } => return Err(failure(error)),
+            Side::Observed {
                 sample_sha256,
                 frames,
                 report,
+                ..
             } => (sample_sha256, *frames, report),
         };
         if let Some(error) = &report.rejection {
@@ -197,7 +216,11 @@ impl Side {
         }
         let missing =
             || Diagnostic::invalid("unavailable_window", format!("{name}: missing output"));
-        let (analysis, output) = report.analysis.as_ref().zip(output).ok_or_else(missing)?;
+        let (analysis, output) = report
+            .analysis
+            .as_ref()
+            .zip(self.output.as_deref())
+            .ok_or_else(missing)?;
         // Keep raw fault counts, even for the discarded prefix. compare checks
         // them after compatibility, so an invalid setup still takes precedence.
         let plan = &report.plan;
@@ -224,12 +247,15 @@ impl Side {
             &report.parameters,
         ))
     }
+}
 
+impl Side {
     fn print(&self, name: &str) {
         let Self::Observed {
             sample_sha256,
             frames,
             report,
+            ..
         } = self
         else {
             return;
@@ -264,17 +290,7 @@ impl Side {
             "  frames [{}, {})  declared latency {} frames",
             window.start, window.end, report.latency_frames
         );
-        for p in &report.parameters {
-            if let Some(setting) = &p.setting {
-                println!(
-                    "  {} → {}  effective {}",
-                    setting.original.request,
-                    setting.resolved_normalized,
-                    p.effective_normalized
-                        .map_or_else(|| "unknown".into(), |v| v.to_string())
-                );
-            }
-        }
+        report.print_settings();
         for diagnostic in &report.diagnostics {
             eprintln!("{name}: {diagnostic}");
         }
@@ -369,6 +385,17 @@ fn compare_all_editable_positions_even_without_overrides() {
             "readback_mismatch"
         );
     }
+    let labelled = |label: &str| EffectiveParameter {
+        display: Some(label.into()),
+        ..gain(Some(0.5))
+    };
+    verify_controls(&[labelled("-6 dB")], &[labelled("-6.00 dB")]).unwrap();
+    assert_eq!(
+        verify_controls(&[labelled("-6 dB")], &[labelled("-12 dB")])
+            .unwrap_err()
+            .kind,
+        "readback_mismatch"
+    );
     let meter = EffectiveParameter {
         id: 1,
         editable: false,

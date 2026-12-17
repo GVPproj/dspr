@@ -218,6 +218,15 @@ fn bad_files_and_requests_fail_before_loading_a_plugin() {
         reject(&path, &["--measure-ms", "0.02"], "non_finite_input");
     }
     // Invalid requests take precedence over non-finite samples.
+    let result = Command::new(env!("CARGO_BIN_EXE_dspr"))
+        .args(["compare", "a.vst3", "b.vst3", "wav"])
+        .arg(&path)
+        .args(["--set-normalized", "Gain=2", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    let doc: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(doc["error"]["kind"], "invalid_parameter");
     reject(&path, &["--layout", "stereo"], "source_mismatch");
     reject(&path, &["--sample-rate-hz", "48000"], "source_mismatch");
     reject(&path, &["--measure-ms", "1"], "unavailable_window");

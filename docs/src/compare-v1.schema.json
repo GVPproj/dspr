@@ -68,8 +68,12 @@
         { "required": ["error"], "maxProperties": 1 },
         {
           "$ref": "measure-v1.schema.json#observation",
-          "required": ["sample_sha256", "frames"],
+          "required": ["sample_sha256", "frames", "editable_ids"],
           "properties": {
+            "editable_ids": {
+              "description": "IDs in parameters representing editable controls, not read-only meters.",
+              "type": "array", "uniqueItems": true, "items": { "type": "integer", "minimum": 0 }
+            },
             "probe": { "properties": { "type": { "enum": ["tone", "wav"] } } },
             "analyze": false, "distortion_plan": false,
             "sample_sha256": {
@@ -122,11 +126,11 @@
             "properties": { "metric": true, "unit": true, "value": { "type": ["number", "null"] } }
           },
           "allOf": [{ "prefixItems": [
-            { "properties": { "metric": { "const": "peak" }, "unit": { "const": "linear" } } },
-            { "properties": { "metric": { "const": "rms" }, "unit": { "const": "linear" } } },
+            { "properties": { "metric": { "const": "peak" }, "unit": { "const": "linear" }, "value": { "type": "number" } } },
+            { "properties": { "metric": { "const": "rms" }, "unit": { "const": "linear" }, "value": { "type": "number" } } },
             { "properties": { "metric": { "const": "peak_dbfs" }, "unit": { "const": "dB" } } },
             { "properties": { "metric": { "const": "rms_dbfs" }, "unit": { "const": "dB" } } },
-            { "properties": { "metric": { "const": "dc_offset" }, "unit": { "const": "linear" } } },
+            { "properties": { "metric": { "const": "dc_offset" }, "unit": { "const": "linear" }, "value": { "type": "number" } } },
             { "properties": { "metric": { "const": "gain_db" }, "unit": { "const": "dB" } } }
           ] }]
         }

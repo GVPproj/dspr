@@ -22,6 +22,7 @@ fn tone() -> Value {
     let mut side = report["results"][0]["points"][0]["observation"].take();
     remove(&mut side, "version");
     side["frames"] = json!(48000);
+    side["editable_ids"] = json!([0]);
     side["sample_sha256"] = json!("ab".repeat(32));
     let exact_null = |channel: &str| {
         json!({"channel": channel, "residual": {
@@ -49,6 +50,11 @@ fn stereo_null_requires_complete_observations_and_ordered_results() {
         ("/reference/sample_sha256", json!("AB".repeat(32))),
         ("/candidate/sample_sha256", json!("abc")),
         ("/candidate/frames", json!(0)),
+        ("/candidate/editable_ids", json!([0, 0])),
+        ("/reference/editable_ids", json!(["0"])),
+        ("/channels/0/deltas/0/value", Value::Null),
+        ("/channels/0/deltas/1/value", Value::Null),
+        ("/channels/0/deltas/4/value", Value::Null),
         ("/candidate/settings/layout", json!("mono")),
         ("/reference/channels/1/channel", json!("left")),
         ("/channels/0/channel", json!("right")),
@@ -73,6 +79,7 @@ fn stereo_null_requires_complete_observations_and_ordered_results() {
         ("/reference", "plugin"),
         ("/reference", "frames"),
         ("/reference", "sample_sha256"),
+        ("/candidate", "editable_ids"),
         ("/channels/0/deltas/0", "value"),
     ] {
         let mut bad = report.clone();
