@@ -65,6 +65,8 @@ pub enum Probe {
         frequency_hz: f64,
         level_dbfs_peak: f64,
     },
+    Imd(crate::imd::Imd),
+    Foldback(crate::foldback::Foldback),
     Noise(crate::noise::Noise),
     Impulse(crate::impulse::Impulse),
     Step(crate::step::Step),
@@ -114,6 +116,25 @@ pub enum Single {
         after_help = "Example: dspr measure ./Compressor.vst3 envelope --measure-ms 600 --window-frames 48 --artifacts trace --json"
     )]
     Envelope(crate::envelope::Envelope),
+    /// Identify selected two-tone intermodulation products (not a standards test).
+    ///
+    /// Use one coherent rectangular FFT (even, ≤65536 frames). Report
+    /// peak dBFS, dBc and root-sum-square percent relative to the output
+    /// reference. Lines must reach −120 dBFS peak and 4× both neighbors.
+    /// Check collisions through third order.
+    #[command(
+        after_help = "Example: dspr measure ./Shaper.vst3 imd --preset ccif --sample-rate-hz 96000 --artifacts trace --json"
+    )]
+    Imd(crate::imd::Imd),
+    /// Compare source lines, possible aliases and unclassified output bins.
+    ///
+    /// Use one coherent rectangular FFT (even, ≤65536 frames). Compare
+    /// matched input/output peak levels from DC through Nyquist. Fold
+    /// predicted harmonics, not the source. A match does not prove origin.
+    #[command(
+        after_help = "Example: dspr measure ./Shaper.vst3 foldback --frequency-hz 10000 --max-order 3 --artifacts trace --json"
+    )]
+    Foldback(crate::foldback::Foldback),
     /// Measure input and output spectra on one tone render.
     ///
     /// Average power across complete segments. Report bin-centered sine
@@ -158,6 +179,8 @@ impl Single {
         match self {
             Self::Silence => Plan::new(settings, Probe::Silence),
             Self::Tone(tone) => sine(tone),
+            Self::Imd(p) => Plan::new(settings, Probe::Imd(p)),
+            Self::Foldback(p) => Plan::new(settings, Probe::Foldback(p)),
             Self::Impulse(pulse) => Plan::new(settings, Probe::Impulse(pulse)),
             Self::Step(step) => Plan::new(settings, Probe::Step(step)),
             Self::Envelope(envelope) => Plan::new(settings, Probe::Envelope(envelope)),
@@ -187,6 +210,8 @@ pub struct Plan {
     pub measurement: Range<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fft: Option<Box<crate::spectrum::Grid>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line_source: Option<Box<crate::lines::Source>>,
     #[serde(rename = "distortion_plan", skip_serializing_if = "Option::is_none")]
     pub distortion: Option<Box<crate::distortion::AnalysisPlan>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -226,6 +251,8 @@ impl Plan {
             | Probe::Noise(_)
             | Probe::Impulse(_)
             | Probe::Step(_)
+            | Probe::Imd(_)
+            | Probe::Foldback(_)
             | Probe::Envelope(_) => 1.0,
             Probe::Tone {
                 frequency_hz,
@@ -254,7 +281,20 @@ impl Plan {
         if end > FRAME_BUDGET as f64 {
             return Err(budget_error());
         }
+        let measurement = start as usize..end as usize;
+        let mut plan = Self {
+            settings,
+            probe,
+            settling: 0..measurement.start,
+            measurement,
+            fft: None,
+            line_source: None,
+            distortion: None,
+            analyze: Vec::new(),
+        };
         match probe {
+            Probe::Imd(p) => plan.prepare_lines(|grid| p.source(grid))?,
+            Probe::Foldback(p) => plan.prepare_lines(|grid| p.source(grid))?,
             Probe::Noise(noise) => noise.validate(end as usize, settings.sample_rate_hz)?,
             Probe::Impulse(pulse) => pulse.validate((end - start) as usize)?,
             Probe::Step(step) => step.validate((end - start) as usize)?,
@@ -263,18 +303,26 @@ impl Plan {
             }
             _ => {}
         }
-        Ok(Self {
-            settings,
-            probe,
-            settling: 0..start as usize,
-            measurement: start as usize..end as usize,
-            fft: None,
-            distortion: None,
-            analyze: Vec::new(),
-        })
+        Ok(plan)
+    }
+
+    fn prepare_lines(
+        &mut self,
+        source: impl FnOnce(&crate::spectrum::Grid) -> Result<crate::lines::Source, Diagnostic>,
+    ) -> Result<(), Diagnostic> {
+        let grid = crate::lines::grid(self.settings.sample_rate_hz, self.measurement.clone())?;
+        self.line_source = Some(Box::new(source(&grid)?));
+        self.fft = Some(Box::new(grid));
+        Ok(())
     }
 
     pub fn with_fft(mut self, options: crate::spectrum::Options) -> Result<Self, Diagnostic> {
+        if self.line_source.is_some() {
+            return Err(Diagnostic::invalid(
+                "invalid_fft",
+                "cannot replace the coherent source grid",
+            ));
+        }
         let grid = options.grid(self.settings.sample_rate_hz, self.measurement.clone())?;
         self.fft = Some(Box::new(grid));
         Ok(self)
@@ -292,6 +340,9 @@ impl Plan {
         }
         match self.probe {
             Probe::Silence => Ok(vec![0.0; frames]),
+            Probe::Imd(_) | Probe::Foldback(_) => {
+                Ok(self.line_source.as_ref().unwrap().generate(frames))
+            }
             Probe::Step(step) => Ok(step.generate(self.measurement.clone())),
             Probe::Envelope(envelope) => {
                 Ok(envelope.generate(self.measurement.clone(), self.settings.sample_rate_hz))
@@ -386,6 +437,10 @@ pub struct Analysis {
     pub first_non_finite: Option<SampleFault>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spectrum: Option<crate::spectrum::Spectrum>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub imd: Option<crate::imd::Capture>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub foldback: Option<crate::foldback::Capture>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub distortion: Option<Vec<crate::distortion::Output>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -517,7 +572,17 @@ pub fn analyze(
         grid.analyze(stimulus, aligned(), source)
     });
     let distortion = plan.distortion.as_ref().map(|plan| plan.analyze(aligned()));
+    let (mut imd, mut foldback) = (None, None);
+    if let (Some(grid), Some(source), Some(spectrum)) = (&plan.fft, &plan.line_source, &spectrum) {
+        match plan.probe {
+            Probe::Imd(p) => imd = Some(p.preset.analyze(grid, spectrum)),
+            Probe::Foldback(p) => foldback = Some(p.analyze(grid, source, spectrum)),
+            _ => {}
+        }
+    }
     Ok(Analysis {
+        imd,
+        foldback,
         distortion,
         channels,
         first_non_finite,
@@ -589,10 +654,24 @@ pub fn run_plan(
     controls: crate::controls::Overrides,
     artifacts: &mut crate::artifacts::Artifacts,
 ) -> Result<Report, Diagnostic> {
-    let (report, audio) = render(path, class_id, plan, &controls.requests()?)?;
+    let (mut report, audio) = render(path, class_id, plan, &controls.requests()?)?;
     artifacts.invalid_audio(1, &report, audio.as_ref());
     if let Some(audio) = &audio {
         artifacts.single_plot(1, &report, audio);
+    }
+    // A valid render can still lack an IMD reference. Preserve its spectrum
+    // and product statuses, unlike a rejected control edit.
+    if report.rejection.is_none()
+        && let Some(imd) = report.analysis.as_ref().and_then(|a| a.imd.as_ref())
+        && let Some(output) = imd.outputs.iter().find(|o| o.ambiguous())
+    {
+        report.rejection = Some(Diagnostic::invalid(
+            "unavailable_imd",
+            format!(
+                "{}: ambiguous product or unavailable reference",
+                output.channel
+            ),
+        ));
     }
     Ok(report)
 }

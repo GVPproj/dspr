@@ -60,6 +60,34 @@ fn error(args: &[&str], kind: &str) {
 }
 
 #[test]
+fn coherent_line_probes_reject_bad_requests_before_plugin_load() {
+    for (probe, flags, kind) in [
+        (
+            "imd",
+            "--preset ccif --sample-rate-hz 40000",
+            "invalid_rate",
+        ),
+        ("imd", "--preset ccif --level-dbfs-peak -6", "invalid_level"),
+        ("imd", "--level-dbfs-peak -1", "invalid_level"),
+        ("imd", "--phase-a-deg NaN", "invalid_phase"),
+        ("imd", "--measure-ms 1", "unresolved_window"),
+        ("imd", "--measure-ms 75", "invalid_carrier"),
+        ("foldback", "--frequency-hz 997", "invalid_carrier"),
+        ("foldback", "--frequency-hz 24000", "invalid_carrier"),
+        ("foldback", "--cutoff-hz 999", "invalid_band"),
+        ("foldback", "--cutoff-hz 24000", "invalid_band"),
+        ("foldback", "--level-dbfs-peak 0.01", "invalid_level"),
+        ("foldback", "--level-dbfs-peak -101", "invalid_level"),
+        ("foldback", "--max-order 33", "invalid_order"),
+        ("foldback", "--measure-ms 2000", "invalid_fft"),
+    ] {
+        let mut args = vec!["measure", "missing.vst3", probe, "--json"];
+        args.extend(flags.split_whitespace());
+        error(&args, kind);
+    }
+}
+
+#[test]
 fn overrides_keep_command_line_order_across_flags_and_probe_boundaries() {
     for probe in ["tone", "silence"] {
         let cli = Cli::try_parse_from([

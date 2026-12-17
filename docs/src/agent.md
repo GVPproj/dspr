@@ -51,6 +51,13 @@ Try the [distortion suite](distortion.md) with the three fixture builds:
 > Show H3 in dBFS peak and dBc alongside THD and THD+N. If only the residual
 > exceeds its limit, what else besides added noise could explain it?
 
+For a [foldback check](lines.md), try:
+
+> Send a 10 kHz sine at −6.0206 dBFS peak through the cubic fixture at
+> 48 and 96 kHz. Use a 100 ms measurement and predict through H3. Compare
+> the actual input and output bins on each channel. What supports a
+> foldback explanation, and what can't a frequency match tell us?
+
 ## Check the answer
 
 Match the resolved bundle, format, class ID, plugin version and `binary_sha256`

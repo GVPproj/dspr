@@ -43,6 +43,8 @@ A control can drift and return. Readings from a rejected edit are diagnostic onl
 
 For a waveshaper, [compare harmonics across drive](distortion.md).
 RMS gain alone can’t distinguish a stronger third harmonic from added noise.
+To investigate a line missing from the input, [check two-tone products or
+repeat a suspected alias at another rate](lines.md).
 
 ## Read a spectrum
 

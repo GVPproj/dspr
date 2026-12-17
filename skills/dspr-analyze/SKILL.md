@@ -125,6 +125,23 @@ relative to the carrier, not its cause. Check the fundamental, H3 and
 higher lines before suggesting added noise, modulation or drift. A null
 ratio isn't zero; never relax a limit to make an unavailable check pass.
 
+## Investigate a spectral line
+
+Check `dspr measure "$plugin" imd --help` or `foldback --help`. Use a
+coherent window (e.g. 100 ms at 96 kHz for the two-tone presets). Match
+`line_source.components`, the measured combined peak and `fft.frames`.
+For IMD, the requested peak sets tone A. Name the preset and output
+reference, check `reference_status`, and quote each selected product's
+status, dBFS peak and dBc. The aggregate excludes other bins. Don't claim
+standards compliance or turn a missing ratio into zero.
+
+For foldback the requested peak sets the whole waveform. Check
+`foldback.outputs[].lines` against the matched input. Report one reading
+per bin with its source order and all candidate orders. A possible alias
+isn't proof: repeat at a second rate with the same source components,
+controls, duration and order cap. Note changed stimulus peaks or cutoff.
+Don't call unclassified power noise without independent evidence.
+
 ## Check a noise suite
 
 Use the supplied trusted suite; don't change limits or substitute builds.
