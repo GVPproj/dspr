@@ -120,6 +120,8 @@ audio. Keep it private and never play invalid output.
 ## Version 1 schemas
 
 - [Scan and inspect](catalog-v1.schema.json)
+- [Control probes](probe-v1.schema.json)
+- [WAV renders](render-v1.schema.json)
 - [Tone, WAV, silence, spectrum, noise, sweep, impulse, step, envelope, IMD and foldback](measure-v1.schema.json)
 - [Sample, response and distortion comparisons](compare-v1.schema.json)
 - [Response, transfer and distortion](curve-v1.schema.json)

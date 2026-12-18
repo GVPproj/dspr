@@ -6,7 +6,7 @@ use hound::{SampleFormat, WavSpec};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
-use wav::{HASH, PULSES, pcm};
+use wav::{HASH, PULSES, float, pcm};
 
 const OPTIONS: Options = Options {
     sample_rate_hz: None,
@@ -15,19 +15,6 @@ const OPTIONS: Options = Options {
     settle_ms: None,
     measure_ms: None,
 };
-
-fn float(path: &Path, channels: u16, samples: &[f32]) {
-    wav::write(
-        path,
-        WavSpec {
-            channels,
-            sample_rate: 44_100,
-            bits_per_sample: 32,
-            sample_format: SampleFormat::Float,
-        },
-        samples,
-    );
-}
 
 #[test]
 fn mono_preserves_float_bits_and_whole_file_at_44100() {

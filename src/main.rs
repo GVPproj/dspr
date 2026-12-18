@@ -12,7 +12,9 @@ use std::process::ExitCode;
 enum Report {
     Scan { candidates: Vec<Candidate> },
     Inspect(Inspection),
+    Probe(dspr::control_probe::Report),
     Measure(Box<dspr::probe::Report>),
+    Render(dspr::render::Report),
     Compare(Box<dspr::compare::Report>),
     Curve(curve::Report),
     Test(suite::Report),
@@ -76,6 +78,7 @@ fn execute(command: Command, artifacts: &mut Artifacts) -> Result<Report, Diagno
                 )?),
             }
         }
+        Command::Render(options) => Report::Render(options.run()?),
         Command::Compare(options) => Report::Compare(Box::new(options.run(artifacts)?)),
         Command::Test { suite, plugin, .. } => Report::Test(suite::run_with_artifacts(
             &suite,
@@ -85,6 +88,7 @@ fn execute(command: Command, artifacts: &mut Artifacts) -> Result<Report, Diagno
         Command::Scan { dir } => Report::Scan {
             candidates: host::scan(dir.as_deref())?,
         },
+        Command::Probe(options) => Report::Probe(options.run()?),
         Command::Inspect { plugin, class_id } => {
             Report::Inspect(host::inspect(&plugin, class_id.as_deref())?)
         }
@@ -111,6 +115,8 @@ impl Document {
             Report::Compare(r) => r.exit_code(),
             Report::Curve(r) => r.exit_code(),
             Report::Test(r) => r.exit_code,
+            Report::Probe(r) => r.exit_code(),
+            Report::Render(r) => r.exit_code(),
             Report::Measure(r) => match &r.rejection {
                 Some(error) => error.exit,
                 None => u8::from(
@@ -127,11 +133,13 @@ impl Document {
         match &self.report {
             Report::Error { error } => eprintln!("{}: {}", error.kind, error.message),
             Report::Measure(r) => print_measurement(r),
+            Report::Render(r) => r.print(),
             Report::Compare(r) => r.print(),
             Report::Curve(r) => r.print(),
             Report::Test(r) => r.print(),
             Report::Scan { candidates } => print_candidates(candidates),
             Report::Inspect(inspection) => print_effects(inspection),
+            Report::Probe(r) => r.print(),
         }
         if let Some(artifacts) = &self.artifacts {
             artifacts.print();

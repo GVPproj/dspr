@@ -8,6 +8,10 @@ pub fn validator(source: &str) -> Validator {
             "measure",
             include_str!("../../docs/src/measure-v1.schema.json"),
         ),
+        (
+            "catalog",
+            include_str!("../../docs/src/catalog-v1.schema.json"),
+        ),
         ("curve", include_str!("../../docs/src/curve-v1.schema.json")),
         ("suite", include_str!("../../docs/src/suite-v1.schema.json")),
     ] {

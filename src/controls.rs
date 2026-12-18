@@ -67,6 +67,12 @@ impl Overrides {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Resolution {
+    Verified,
+    Probe,
+}
+
 impl Request {
     pub(crate) fn parse(mode: Mode, request: String) -> Result<Self, Diagnostic> {
         let error =
@@ -152,6 +158,17 @@ impl Request {
         p: &Parameter,
         convert: impl FnOnce(&str) -> Result<(f64, Option<String>), Diagnostic>,
     ) -> Result<Setting, Diagnostic> {
+        self.resolve_position(p, convert, Resolution::Verified)
+    }
+
+    /// Only a deliberate control probe can audition a finite position whose
+    /// formatter disagrees with the request. Verification still records it.
+    pub(crate) fn resolve_position(
+        &self,
+        p: &Parameter,
+        convert: impl FnOnce(&str) -> Result<(f64, Option<String>), Diagnostic>,
+        policy: Resolution,
+    ) -> Result<Setting, Diagnostic> {
         if !p.editable {
             return Err(self.error(&format!("#{} {} is read-only", p.id, p.title)));
         }
@@ -203,7 +220,7 @@ impl Request {
                     })?;
                     if !(0.0..=1.0).contains(&value)
                         || grid(value) != value
-                        || !label.as_deref().is_some_and(matches)
+                        || (policy != Resolution::Probe && !label.as_deref().is_some_and(matches))
                     {
                         return Err(rejected(&format!(
                             "cannot verify conversion to {value} ({})",
@@ -225,7 +242,7 @@ impl Request {
 
 impl Setting {
     /// Allow float32 roundoff, but never accept a neighboring discrete position.
-    pub(crate) fn matches_position(&self, p: &Parameter, value: f64) -> bool {
+    fn matches_position(&self, p: &Parameter, value: f64) -> bool {
         let delta = (value - self.resolved_normalized).abs();
         (0.0..=1.0).contains(&value)
             && delta <= 1e-6
@@ -242,17 +259,9 @@ impl Setting {
         let expected = self.resolved_normalized;
         let correct = value.is_some_and(|v| self.matches_position(p, v));
         let display_matches = match &self.original.value {
-            Value::Normalized(_) => {
-                let initial = p.display.as_deref();
-                let units = p.units.as_deref();
-                self.original.map_row.is_none()
-                    || initial == display
-                    || Readback {
-                        display: initial,
-                        units,
-                    }
-                    .equivalent(Readback { display, units })
-            }
+            // Normalized requests prescribe no label. Stability is checked
+            // against the first effective reading, not the pre-edit display.
+            Value::Normalized(_) => true,
             Value::Display(request) => {
                 display.is_some_and(|label| request.equivalent(label, p.units.as_deref()))
             }

@@ -236,6 +236,7 @@
         "distortion": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "#/$defs/distortion_output" } },
         "channels": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "#/$defs/channel" } },
         "first_non_finite": {
+          "$anchor": "first_non_finite",
           "type": ["object", "null"], "additionalProperties": false,
           "required": ["channel", "frame", "raw_frame"],
           "properties": {

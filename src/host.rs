@@ -106,6 +106,15 @@ mod native {
         Err(unavailable())
     }
 
+    pub(super) fn probe_control(
+        _: &Path,
+        _: Option<&str>,
+        _: &crate::probe::Plan,
+        _: &crate::controls::Request,
+    ) -> Result<crate::control_probe::Sample, Diagnostic> {
+        Err(unavailable())
+    }
+
     pub(super) fn render_fixture(
         _: &Path,
         _: Option<&str>,
@@ -126,6 +135,17 @@ pub fn scan(directory: Option<&Path>) -> Result<Vec<Candidate>, Diagnostic> {
 /// Inspect one exact build in the helper. Without a class ID, report unsupported siblings separately.
 pub fn inspect(path: &Path, class_id: Option<&str>) -> Result<Inspection, Diagnostic> {
     with_bundle(path, || native::inspect(path, class_id))
+}
+
+pub(crate) fn probe_control(
+    path: &Path,
+    class_id: Option<&str>,
+    plan: &crate::probe::Plan,
+    request: &crate::controls::Request,
+) -> Result<crate::control_probe::Sample, Diagnostic> {
+    with_bundle(path, || {
+        native::probe_control(path, class_id, plan, request)
+    })
 }
 
 pub(crate) fn render(

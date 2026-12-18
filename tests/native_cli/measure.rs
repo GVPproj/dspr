@@ -685,6 +685,28 @@ fn override_order_survives_mixed_flags_and_subcommand_boundaries() {
 
 #[test]
 #[ignore = "requires native fixtures"]
+fn normalized_override_rejects_a_transient_display_change() {
+    let doc = json_report(
+        measure(
+            "target/fixtures/level-display-drift/plughost-test-delay.vst3",
+            "silence",
+        )
+        .args(["--set-normalized", "Level=0.25"]),
+        2,
+    );
+    assert_eq!(doc["error"]["kind"], "readback_mismatch");
+    let level = parameter(&doc["parameters"], 1);
+    assert_eq!(level["display"], "25.000 units");
+    assert_eq!(
+        level["first_mismatch"],
+        json!({
+            "processed_frames":512, "effective_normalized":0.25, "display":"50.000 units"
+        })
+    );
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
 fn transient_drift_rejects_both_probes_without_losing_audio_evidence() {
     for (probe, flag, request) in [
         ("tone", "--set", "Gain=25 units"),

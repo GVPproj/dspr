@@ -1,6 +1,7 @@
 pub mod artifacts;
 pub mod cli;
 pub mod compare;
+pub mod control_probe;
 pub mod controls;
 pub mod curve;
 pub mod distortion;
@@ -14,6 +15,7 @@ pub mod measurement;
 pub mod noise;
 pub mod phase;
 pub mod probe;
+pub mod render;
 pub mod signal;
 pub mod spectrum;
 pub mod step;

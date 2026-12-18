@@ -15,6 +15,8 @@ mod artifacts;
 mod compare;
 #[path = "support/contract.rs"]
 mod contract;
+#[path = "native_cli/control_probe.rs"]
+mod control_probe;
 #[path = "native_cli/curves.rs"]
 mod curves;
 #[path = "native_cli/distortion.rs"]
@@ -27,6 +29,10 @@ mod lines;
 mod measure;
 #[path = "native_cli/regression.rs"]
 mod regression;
+#[path = "native_cli/render.rs"]
+mod render;
+#[path = "support/render.rs"]
+mod render_contract;
 #[path = "native_cli/smoke.rs"]
 mod smoke;
 #[path = "native_cli/suite.rs"]
@@ -53,6 +59,15 @@ static SMOKE: LazyLock<Validator> =
 
 fn schema(source: &str) -> Validator {
     jsonschema::validator_for(&serde_json::from_str(source).unwrap()).unwrap()
+}
+
+fn parameter(parameters: &Value, id: u64) -> &Value {
+    parameters
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == id)
+        .unwrap_or_else(|| panic!("missing parameter #{id}: {parameters}"))
 }
 
 fn smoke() -> Command {

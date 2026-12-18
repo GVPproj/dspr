@@ -60,6 +60,50 @@ fn error(args: &[&str], kind: &str) {
 }
 
 #[test]
+fn control_probes_are_explicit_and_bounded_before_loading() {
+    let help = run(&["probe", "--help"], 0);
+    for text in [
+        "1–32",
+        "fresh instance",
+        "--class-id",
+        "--layout",
+        "--set-normalized",
+        "resolution",
+    ] {
+        assert!(help.contains(text), "{help}");
+    }
+    let mut args = vec!["probe", "missing.vst3", "--json"];
+    error(&args, "invalid_parameter");
+    for _ in 0..32 {
+        args.extend(["--set-normalized", "Gain=0.5"]);
+    }
+    args.extend(["--set", "Gain=25 units"]);
+    error(&args, "invalid_parameter");
+    error(
+        &[
+            "probe",
+            "missing.vst3",
+            "--set-normalized",
+            "Gain=NaN",
+            "--json",
+        ],
+        "invalid_parameter",
+    );
+    error(
+        &[
+            "inspect",
+            "missing.vst3",
+            "--set-normalized",
+            "Gain=0",
+            "--json",
+        ],
+        "usage",
+    );
+    #[cfg(not(all(feature = "hosting", target_os = "macos", target_arch = "aarch64")))]
+    error(&args[..args.len() - 2], "no_host");
+}
+
+#[test]
 fn compare_requires_two_explicit_builds_and_a_valid_input() {
     let help = run(&["compare", "--help"], 0);
     for word in [
