@@ -317,58 +317,46 @@ impl Point {
         // Each side is anchored independently to its first rendered observation.
         // A failed point must never reset the identity or control baseline.
         let baseline = |side: fn(&Point) -> &Side| previous.iter().find_map(|p| side(p).rendered());
-        let ((a, x), (b, y)) = both(
+        let (reference, candidate) = both(
             self.reference
-                .check("reference", first, baseline(|p| &p.reference)),
+                .check("reference", first, baseline(|p| &p.reference), kind),
             self.candidate
-                .check("candidate", second, baseline(|p| &p.candidate)),
+                .check("candidate", second, baseline(|p| &p.candidate), kind),
         )?;
+        let (a, b) = (reference.report, candidate.report);
         if self.control_map.is_empty() {
             verify_controls(&a.parameters, &b.parameters)?;
         } else {
             mapping::verify(&self.control_map, &a.parameters, &b.parameters)?;
         }
-        let left = self.reference.observation(a, x);
-        let right = self.candidate.observation(b, y);
+        let (left, right) = (&reference.observation, &candidate.observation);
         let Some(kind) = kind else {
-            self.channels = compare(&left, &right)?;
+            self.channels = compare(left, right)?;
             return Ok(());
         };
-        // Plans (including FFT band and harmonics) are exact clones. Check
-        // their actual returned samples, channels and windows before analysis.
-        validate_pair(&left, &right)?;
-        match kind {
-            Kind::Response => {
-                self.response = response::stepped(self.frequency_hz.unwrap(), (a, x), (b, y))
-            }
-            Kind::Noise => self.response = response::noise(a, b)?,
-            Kind::Distortion => {
-                self.distortion = distortion::compare(a, b)?;
-                if let Some(row) = self
-                    .distortion
-                    .iter()
-                    .find(|c| c.fundamental_gain_db.delta.is_none())
-                {
-                    return Err(Diagnostic::invalid(
-                        "unavailable_fundamental",
-                        format!(
-                            "{}: output fundamental unresolved or below floor",
-                            row.channel
-                        ),
-                    ));
+
+        // A finite channel can lack a primary reading even when another channel
+        // has invalid audio. Check each side independently, but never subtract
+        // an invalid pair. Missing readings alone still allow partial rows.
+        let readings = both(
+            reference.check_primary(kind, "reference"),
+            candidate.check_primary(kind, "candidate"),
+        );
+        let comparison = validate_pair(left, right).and_then(|()| {
+            match kind {
+                Kind::Response => {
+                    self.response = response::stepped(
+                        self.frequency_hz.unwrap(),
+                        reference.fits,
+                        candidate.fits,
+                    )
                 }
+                Kind::Noise => self.response = response::noise(a, b)?,
+                Kind::Distortion => self.distortion = distortion::compare(a, b)?,
             }
-        }
-        if let Some(row) = self.response.iter().find(|r| r.gain_db.delta.is_none()) {
-            return Err(Diagnostic::invalid(
-                "unavailable_gain",
-                format!(
-                    "{}: incomplete coverage; gain unavailable at {} Hz",
-                    row.channel, row.frequency_hz
-                ),
-            ));
-        }
-        Ok(())
+            Ok(())
+        });
+        both(comparison, readings).map(|_| ())
     }
 }
 
@@ -409,6 +397,59 @@ fn verify_controls(
     Ok(())
 }
 
+struct Render<'a> {
+    report: &'a probe::Report,
+    observation: Observation<'a>,
+    // Only stepped tones need an additional fit beyond the probe analysis.
+    fits: Vec<curve::Fundamental>,
+}
+
+impl Render<'_> {
+    fn check_primary(&self, kind: Kind, side: &str) -> Result<(), Diagnostic> {
+        let missing_gain = |channel: &str, hz: f64| {
+            Diagnostic::invalid(
+                "unavailable_gain",
+                format!("{side} {channel}: incomplete coverage; gain unavailable at {hz} Hz"),
+            )
+        };
+        match kind {
+            Kind::Response => {
+                if let Some(channel) = curve::unavailable_channel(self.report, Some(&self.fits))
+                    && let probe::Probe::Tone { frequency_hz, .. } = self.report.plan.probe
+                {
+                    return Err(missing_gain(channel, frequency_hz));
+                }
+            }
+            Kind::Noise => {
+                // Invalid channels have no response; only actual bins can be unavailable.
+                let analysis = self.report.analysis.as_ref().expect("checked render");
+                let Some(spectrum) = &analysis.spectrum else {
+                    return Err(Diagnostic::invalid(
+                        "unavailable_window",
+                        "missing H1 analysis",
+                    ));
+                };
+                for output in &spectrum.outputs {
+                    if let Some(bins) = &output.response
+                        && let Some(bin) = bins.iter().find(|b| b.gain_db.is_none())
+                    {
+                        return Err(missing_gain(output.channel, bin.frequency_hz));
+                    }
+                }
+            }
+            Kind::Distortion => {
+                if let Some(channel) = curve::unavailable_channel(self.report, None) {
+                    return Err(Diagnostic::invalid(
+                        "unavailable_fundamental",
+                        format!("{side} {channel}: output fundamental unresolved or below floor"),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Side {
     fn rendered(&self) -> Option<&probe::Report> {
         match self {
@@ -426,7 +467,8 @@ impl Side {
         name: &str,
         audio: Option<&'a probe::Audio>,
         baseline: Option<&probe::Report>,
-    ) -> Result<(&'a probe::Report, &'a probe::Audio), Diagnostic> {
+        kind: Option<Kind>,
+    ) -> Result<Render<'a>, Diagnostic> {
         let failure = |error: &Diagnostic| Diagnostic {
             kind: error.kind,
             message: format!("{name}: {}", error.message),
@@ -446,7 +488,15 @@ impl Side {
             curve::verify_point(report, Some(first)).map_err(|e| failure(&e))?;
             verify_controls(&first.parameters, &report.parameters).map_err(|e| failure(&e))?;
         }
-        Ok((report, audio))
+        Ok(Render {
+            report,
+            observation: self.observation(report, audio),
+            fits: if matches!(kind, Some(Kind::Response)) {
+                curve::fit_channels(report, audio)
+            } else {
+                vec![]
+            },
+        })
     }
 
     fn observation<'a>(

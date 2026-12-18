@@ -81,7 +81,16 @@
             "points": { "maxItems": 1, "items": { "properties": {
               "frequency_hz": false, "level_dbfs_peak": false, "distortion": false,
               "reference": { "$ref": "#/$defs/noise_side" }, "candidate": { "$ref": "#/$defs/noise_side" },
-              "response": { "items": { "required": ["bin", "phase_delta_rad", "group_delay_delta_seconds"] } }
+              "response": { "items": {
+                "required": ["bin", "phase_delta_rad", "group_delay_delta_seconds"],
+                "allOf": [{
+                  "if": { "properties": { "gain_db": { "$ref": "#/$defs/unavailable" } } },
+                  "then": { "properties": { "phase_delta_rad": { "type": "null" } } }
+                }, {
+                  "if": { "properties": { "phase_delta_rad": { "type": "null" } } },
+                  "then": { "properties": { "group_delay_delta_seconds": { "type": "null" } } }
+                }]
+              } }
             } } }
           }
         },
@@ -298,7 +307,13 @@
       "properties": {
         "reference": { "$ref": "#/$defs/stereo" }, "candidate": { "$ref": "#/$defs/stereo" },
         "channels": { "$ref": "#/$defs/stereo_rows" }, "distortion": { "$ref": "#/$defs/stereo_rows" },
-        "response": { "minItems": 2, "items": { "properties": { "channel": { "enum": ["left", "right"] } } } }
+        "response": {
+          "items": { "properties": { "channel": { "enum": ["left", "right"] } } },
+          "allOf": [
+            { "contains": { "properties": { "channel": { "const": "left" } } } },
+            { "contains": { "properties": { "channel": { "const": "right" } } } }
+          ]
+        }
       }
     },
     "mono": {
@@ -350,7 +365,7 @@
     },
     "series_artifacts": {
       "type": "object", "additionalProperties": false, "required": ["audio"],
-      "anyOf": [{ "required": ["report", "settings"] }, { "required": ["error"] }],
+      "anyOf": [{ "required": ["report", "settings", "plots"] }, { "required": ["error"] }],
       "properties": {
         "report": { "$ref": "measure-v1.schema.json#/$defs/artifacts/properties/report" },
         "settings": { "$ref": "measure-v1.schema.json#/$defs/artifacts/properties/settings" },

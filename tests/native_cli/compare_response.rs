@@ -1,13 +1,5 @@
 use super::*;
 
-fn series(command: &mut Command, exit: i32) -> Value {
-    let doc: Value = serde_json::from_str(&run(command.arg("--json"), exit)).unwrap();
-    COMPARE.validate(&doc).unwrap();
-    let points = doc["points"].as_array().unwrap();
-    assert_eq!(points.iter().any(|p| p.get("error").is_some()), exit != 0);
-    doc
-}
-
 #[test]
 #[ignore = "requires native fixtures"]
 fn stepped_filter_comparison_scores_requested_frequencies_and_saves_pairs() {
@@ -75,6 +67,10 @@ fn declared_latency_cancels_but_residual_delay_survives_phase_wrapping() {
         let doc = series(
             pair(name).args([
                 "noise",
+                // Keep the 10 s analysis grid, but avoid a helper round trip
+                // per control every 512 frames during this long render.
+                "--block-frames",
+                "4096",
                 "--window",
                 "hann",
                 "--overlap-frames",

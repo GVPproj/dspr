@@ -1,5 +1,5 @@
-//! Plot reported pairs, not interpolated curves. Independent dots preserve
-//! isolated readings, repeated stimuli and gaps on either side of a comparison.
+//! Plot reported pairs, not interpolated curves. Dots preserve isolated readings
+//! and repeated stimuli; ticks flag missing deltas even when adjacent dots overlap.
 
 use super::{Kind, Point, Reading, distortion::Channel};
 use crate::artifacts::Artifacts;
@@ -155,7 +155,7 @@ fn write(out: &mut impl Write, kind: Kind, domain: (f64, f64), data: Data<'_>) -
 <title>{title} comparison{fixed}</title>
 <rect width="100%" height="100%" fill="white"/>
 <text x="28" y="32" font-size="20" font-weight="bold">{title} comparison{fixed}</text>
-<text x="28" y="59"><tspan fill="#006994">Reference</tspan> · <tspan fill="#b44312">Candidate</tspan> · <tspan fill="#674297">Delta: candidate − reference</tspan> · dots: measured only · gaps: unavailable or failed</text>"##
+<text x="28" y="59"><tspan fill="#006994">Reference</tspan> · <tspan fill="#b44312">Candidate</tspan> · <tspan fill="#674297">Delta: candidate − reference</tspan> · dots: measured only · gaps: unavailable or failed · <tspan fill="#b42318">red ticks above plots: unavailable delta</tspan></text>"##
     )?;
     if rows.is_empty() {
         writeln!(out, r#"<text x="28" y="110">No available readings</text>"#)?;
@@ -277,6 +277,23 @@ fn panel(
             y + 5.
         )?;
     }
+    let position = |value: f64| 440. * fraction(if log { value.log10() } else { value }, domain);
+    // Keep ticks clear of even the largest dots on densely sampled grids.
+    let mut gaps = row
+        .samples
+        .iter()
+        .filter(|(_, r)| !r.delta.is_some_and(f64::is_finite))
+        .peekable();
+    if gaps.peek().is_some() {
+        write!(
+            out,
+            r##"<path class="unavailable" stroke="#b42318" stroke-width="3" d=""##
+        )?;
+        for &(value, _) in gaps {
+            write!(out, "M{:.3} -11v6", position(value))?;
+        }
+        writeln!(out, "\"/>")?;
+    }
     // A larger reference dot leaves a blue rim when both readings coincide.
     let mut dots = |class: &str, color: &str, width: usize, read: fn(&Reading) -> Option<f64>| {
         let mut samples = row
@@ -292,7 +309,7 @@ fn panel(
             r#"<path class="{class}" fill="none" stroke="{color}" stroke-width="{width}" stroke-linecap="round" d=""#
         )?;
         for (value, level) in samples {
-            let x = 440. * fraction(if log { value.log10() } else { value }, domain);
+            let x = position(value);
             let y = 148. * (1. - fraction(level, (lo, hi)));
             write!(out, "M{x:.3} {y:.3}h0")?;
         }
@@ -377,6 +394,40 @@ mod tests {
                 ["M0.000 74.000h0M440.000 74.000h0", "M220.000 74.000h0"]
             );
         }
+    }
+
+    #[test]
+    fn dense_noise_marks_edge_and_isolated_gaps_above_both_panels() {
+        let equal = Reading::new(Some(0.), Some(0.), "", "");
+        let excluded = Reading::new(None, None, "outside_source_band", "outside_source_band");
+        let one_side = Reading::new(Some(0.), None, "", "low_coherence");
+        let mut data = Data::default();
+        // 2,001 bins in 440 SVG units: the 20 Hz dot extends past DC.
+        let mut bins: Vec<_> = (0..=2000).map(|i| (f64::from(i) * 10., &equal)).collect();
+        bins[0].1 = &excluded;
+        bins[1].1 = &excluded;
+        bins[1000].1 = &one_side;
+        data.gains.insert("mono", bins);
+        let svg = render(Kind::Noise, (0., 20000.), data);
+        let xml = Document::parse(&svg).unwrap();
+        let delta = paths(&xml, "delta")[0];
+        assert!(delta.starts_with("M0.440 74.000h0"));
+        assert_eq!(delta.matches('M').count(), 1998);
+        assert!(paths(&xml, "reference")[0].contains("M220.000 74.000h0"));
+        assert!(!paths(&xml, "candidate")[0].contains("M220.000 74.000h0"));
+        let ticks: Vec<_> = xml
+            .descendants()
+            .filter(|n| n.attribute("class") == Some("unavailable"))
+            .collect();
+        assert_eq!(ticks.len(), 2);
+        for path in ticks {
+            assert_eq!(path.attribute("stroke-width"), Some("3"));
+            assert_eq!(
+                path.attribute("d"),
+                Some("M0.000 -11v6M0.220 -11v6M220.000 -11v6")
+            );
+        }
+        assert!(svg.contains("red ticks above plots: unavailable delta"));
     }
 
     #[test]

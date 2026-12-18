@@ -2,7 +2,9 @@
 #[path = "support/contract.rs"]
 mod contract;
 
+use dspr::probe::Layout;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 static COMPARE: LazyLock<jsonschema::Validator> =
@@ -122,10 +124,26 @@ fn stereo_null_requires_complete_observations_and_ordered_results() {
     }
 }
 
+fn gain_endpoint() -> Value {
+    json!({"mode":"normalized", "request":"Gain=1", "id":0, "units":"units"})
+}
+
+// Joining map endpoints to each side's editable IDs is a consumer check, not a schema constraint.
+fn map_covers_controls(pair: &Value) -> bool {
+    let rows = pair["control_map"].as_array().unwrap();
+    ["reference", "candidate"].into_iter().all(|role| {
+        let ids = pair[role]["editable_ids"].as_array().unwrap();
+        let mut remaining: HashSet<_> = ids.iter().collect();
+        rows.iter()
+            .all(|row| row[role].is_null() || remaining.remove(&row[role]["id"]))
+            && remaining.is_empty()
+    })
+}
+
 #[test]
 fn mapped_reports_distinguish_pins_from_unresolved_edits() {
     let mut report = tone();
-    let gain = json!({"mode":"normalized", "request":"Gain=1", "id":0, "units":"units"});
+    let gain = gain_endpoint();
     report["candidate"]["editable_ids"] = json!([0, 1]);
     report["candidate"]["parameters"].as_array_mut().unwrap().push(json!({
         "id":1, "title":"Trim", "effective_normalized":1.0, "display":null,
@@ -137,6 +155,7 @@ fn mapped_reports_distinguish_pins_from_unresolved_edits() {
         {"reference":null, "candidate":trim}
     ]);
     COMPARE.validate(&report).unwrap();
+    assert!(map_covers_controls(&report));
     reject_mutations(
         &report,
         &[
@@ -266,14 +285,19 @@ fn failure_wavs_belong_only_to_the_non_finite_side() {
     assert!(!COMPARE.is_valid(&report));
 }
 
+fn series_artifacts(mode: &str) -> Value {
+    let mut files = artifacts();
+    files["plots"] = json!([{"case_index":1, "svg":format!("case-1-compare-{mode}.svg")}]);
+    files
+}
+
 fn check_series(report: &Value) {
     COMPARE.validate(report).unwrap();
     let mut saved = report.clone();
     let mode = report["comparison"].as_str().unwrap();
-    saved["artifacts"] = artifacts();
-    saved["artifacts"]["plots"] =
-        json!([{"case_index":1, "svg":format!("case-1-compare-{mode}.svg")}]);
+    saved["artifacts"] = series_artifacts(mode);
     COMPARE.validate(&saved).unwrap();
+    reject_missing(&saved, &["/artifacts/plots"]);
     let wrong = if mode == "noise" { "response" } else { "noise" };
     reject_mutations(
         &saved,
@@ -287,7 +311,11 @@ fn check_series(report: &Value) {
             ("/artifacts/audio", json!([recording(1)])),
         ],
     );
-    reject_extra(&tone(), &[("/artifacts", saved["artifacts"].take())]);
+    reject_extra(&tone(), &[("/artifacts", saved["artifacts"].clone())]);
+    remove(&mut saved["artifacts"], "plots");
+    saved["artifacts"]["error"] = json!({"kind":"artifact_io", "message":"plot write failed"});
+    COMPARE.validate(&saved).unwrap();
+    reject_mutations(&saved, &[("/artifacts/error/kind", json!("invalid_audio"))]);
 }
 
 fn reading(value: &Value) -> Value {
@@ -318,9 +346,10 @@ fn response() -> Value {
 #[test]
 fn response_requires_tone_points_and_ordered_channel_summaries() {
     let mut report = response();
-    report["points"][0]["control_map"] = json!([{"reference": null, "candidate":
-        {"mode":"normalized", "request":"Gain=1", "id":0, "units":null}}]);
+    let gain = gain_endpoint();
+    report["points"][0]["control_map"] = json!([{"reference":gain, "candidate":gain}]);
     check_series(&report);
+    assert!(map_covers_controls(&report["points"][0]));
     reject_missing(
         &report,
         &[
@@ -373,6 +402,17 @@ fn response_requires_tone_points_and_ordered_channel_summaries() {
             ("/summary/0/delta", json!(0)),
         ],
     );
+
+    let point = &mut report["points"][0];
+    point["control_map"][0]["reference"] = Value::Null;
+    remove(&mut point["reference"]["parameters"][0], "setting");
+    assert!(!map_covers_controls(point));
+    remove(point, "response");
+    point["error"] =
+        json!({"kind":"invalid_map", "message":"reference: unaccounted editable control #0 Gain"});
+    report["summary"] = json!([summary("left", 1, 0), summary("right", 1, 0)]);
+    COMPARE.validate(&report).unwrap();
+    reject_missing(&report, &["/points/0/error"]);
 }
 
 #[test]
@@ -453,7 +493,7 @@ fn failed_points_stay_in_the_series_and_number_both_sides() {
     remove(&mut failed, "response");
     report["points"].as_array_mut().unwrap().push(failed);
     report["summary"] = json!([summary("left", 2, 1), summary("right", 2, 1)]);
-    report["artifacts"] = artifacts();
+    report["artifacts"] = series_artifacts("response");
     report["artifacts"]["audio"] = json!([recording(4)]);
     COMPARE.validate(&report).unwrap();
     assert!(recordings_match(&report));
@@ -495,16 +535,15 @@ fn even_helper_failures_count_toward_the_point_limit() {
     assert!(!COMPARE.is_valid(&report));
 }
 
-#[test]
-fn noise_compares_bins_but_keeps_coherence_and_timing_reasons_on_each_side() {
+fn noise(layout: Layout) -> Value {
     use dspr::noise::{Color, Noise};
-    use dspr::probe::{Layout, Plan, Probe, Settings, analyze};
+    use dspr::probe::{Plan, Probe, Settings, analyze};
     use dspr::spectrum::{Options, Window};
 
     let settings = Settings {
         sample_rate_hz: 48000,
         block_frames: 512,
-        layout: Layout::Mono,
+        layout,
         settle_ms: 0.0,
         measure_ms: 40.0,
     };
@@ -526,7 +565,8 @@ fn noise_compares_bins_but_keeps_coherence_and_timing_reasons_on_each_side() {
         })
         .unwrap();
     let input = plan.stimulus(0).unwrap();
-    let analysis = analyze(&plan, &input, std::slice::from_ref(&input), 0, 0).unwrap();
+    let outputs = vec![input.clone(); layout.channels().len()];
+    let analysis = analyze(&plan, &input, &outputs, 0, 0).unwrap();
     let mut side = recipe_side(include_str!("../docs/src/recipes/response/report.json"));
     for fields in [json!(plan), json!(analysis)] {
         side.as_object_mut()
@@ -535,14 +575,63 @@ fn noise_compares_bins_but_keeps_coherence_and_timing_reasons_on_each_side() {
     }
     side["frames"] = json!(input.len());
     side["sample_sha256"] = side["stimulus"]["sample_sha256"].clone();
-    let rows: Vec<_> = (9..=11).map(|bin| {
-        json!({"channel":"mono", "bin":bin, "frequency_hz":bin*100, "gain_db":reading(&json!(0)),
-            "phase_delta_rad":0, "group_delay_delta_seconds":(bin == 10).then_some(0)})
-    }).collect();
-    let report = json!({"version":1, "comparison":"noise", "points":[{
-        "reference":side, "candidate":side, "response":rows}], "summary":[{
-        "channel":"mono", "band_hz":[900,1100], "weighting":"equal_per_bin", "total":3, "included":3,
-        "rms_error_db":0, "max_abs_error_db":0, "max_abs_error_hz":900}]});
+    let mut rows = Vec::new();
+    let mut summaries = Vec::new();
+    for channel in layout.channels() {
+        for bin in 9..=11 {
+            rows.push(json!({"channel":channel, "bin":bin, "frequency_hz":bin*100, "gain_db":reading(&json!(0)),
+                "phase_delta_rad":0, "group_delay_delta_seconds":(bin == 10).then_some(0)}));
+        }
+        summaries.push(json!({"channel":channel, "band_hz":[900,1100], "weighting":"equal_per_bin",
+            "total":3, "included":3, "rms_error_db":0, "max_abs_error_db":0, "max_abs_error_hz":900}));
+    }
+    json!({"version":1, "comparison":"noise", "points":[{
+        "reference":side, "candidate":side, "response":rows}], "summary":summaries})
+}
+
+#[test]
+fn stereo_noise_requires_bins_for_both_channels() {
+    let report = noise(Layout::Stereo);
+    COMPARE.validate(&report).unwrap();
+    let rows = report["points"][0]["response"].as_array().unwrap();
+    reject_mutations(
+        &report,
+        &[
+            ("/points/0/response", json!(rows[..3])),
+            ("/points/0/response", json!(rows[3..])),
+        ],
+    );
+}
+
+#[test]
+fn noise_timing_requires_gain_and_delay_requires_phase() {
+    let mut report = noise(Layout::Mono);
+    let row = &mut report["points"][0]["response"][1];
+    row["phase_delta_rad"] = Value::Null;
+    row["group_delay_delta_seconds"] = Value::Null;
+    COMPARE.validate(&report).unwrap();
+    reject_mutations(
+        &report,
+        &[("/points/0/response/1/group_delay_delta_seconds", json!(0))],
+    );
+
+    report["points"][0]["response"][1]["gain_db"] = reading(&Value::Null);
+    report["points"][0]["error"] =
+        json!({"kind":"unavailable_gain", "message":"no gain at 1000 Hz"});
+    report["summary"][0]["included"] = json!(2);
+    COMPARE.validate(&report).unwrap();
+    reject_mutations(
+        &report,
+        &[
+            ("/points/0/response/1/phase_delta_rad", json!(0)),
+            ("/points/0/response/1/group_delay_delta_seconds", json!(0)),
+        ],
+    );
+}
+
+#[test]
+fn noise_compares_bins_but_keeps_coherence_and_timing_reasons_on_each_side() {
+    let report = noise(Layout::Mono);
     check_series(&report);
     reject_missing(
         &report,
@@ -588,6 +677,7 @@ fn noise_compares_bins_but_keeps_coherence_and_timing_reasons_on_each_side() {
             ("/points/0/candidate/artifacts", artifacts()),
         ],
     );
+    let side = &point["reference"];
     reject_extra(
         &response(),
         &[

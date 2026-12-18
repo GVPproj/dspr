@@ -1,24 +1,15 @@
 use super::*;
 
-static COMPARE: LazyLock<Validator> =
-    LazyLock::new(|| contract::validator(include_str!("../../docs/src/compare-v1.schema.json")));
-
 fn pair(reference: &str, candidate: &str, levels: &str) -> Command {
-    let fixture = |name| format!("target/fixtures/{name}/plughost-test-delay.vst3");
-    let mut cmd = Command::new(DSPR);
-    cmd.arg("compare")
-        .arg(fixture(reference))
-        .arg(fixture(candidate))
-        .arg("distortion")
+    let mut cmd = builds(reference, candidate);
+    cmd.arg("distortion")
         .arg(format!("--levels-dbfs-peak={levels}"))
         .args(["--band-to-hz", "20000", "--max-order", "3"]);
     cmd
 }
 
 fn read(cmd: &mut Command, exit: i32) -> Value {
-    let doc: Value = serde_json::from_str(&run(cmd.arg("--json"), exit)).unwrap();
-    COMPARE.validate(&doc).unwrap();
-    assert_eq!(doc["version"], 1);
+    let doc = series(cmd, exit);
     assert_eq!(doc["comparison"], "distortion");
     doc
 }

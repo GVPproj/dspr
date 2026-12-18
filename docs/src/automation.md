@@ -92,13 +92,18 @@ For [curve comparisons](compare.md#compare-frequency-responses), each
 metric has `reference`, `candidate` and `delta` (candidate minus reference).
 A missing side gives a null delta and a reason in `reference_unavailable`
 or `candidate_unavailable`. A failed pair can omit the rows entirely.
-Exit status is the highest across all points and artifact writes.
+Exit status is the highest across all points and artifact writes. For
+example, a missing fundamental on a finite channel (2) takes precedence
+over non-finite audio on another channel (1). Check both sides for
+`first_non_finite` regardless of the exit status.
 
 - `points[].response[]` gives `gain_db` by channel and frequency.
   Noise uses one point; join `bin` by channel to each side’s
   `spectrum.outputs[].response[]` for coherence and timing limitations.
-  `phase_delta_rad` and `group_delay_delta_seconds` can be null independently
-  of gain. `summary[]` reports coverage, weighting and gain errors by channel.
+  A missing gain difference rules out both `phase_delta_rad` and
+  `group_delay_delta_seconds`. Gain alone doesn’t guarantee phase, and
+  phase alone doesn’t guarantee delay. `summary[]` reports coverage,
+  weighting and gain errors by channel.
   The first maximum in measurement order wins ties.
 - `points[].distortion[]` gives `fundamental_gain_db`, `thd_percent`,
   `thdn_percent` and `harmonics[]` by order. Percent deltas are percentage

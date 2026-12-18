@@ -188,7 +188,8 @@ any delay beyond the latency each build declared.
 
 Each FFT bin counts once, so changing the grid changes the weighting.
 Don’t mix H1 and stepped results. Both plots show paired readings and
-signed differences without interpolation. Missing gains leave gaps and
+signed differences without interpolation. Red ticks above the plots mark
+unavailable differences even where neighboring dots overlap. Missing gains
 exit 2: check `included` against `total` for each channel. The summary
 uses only paired gains and has no score if none qualify. Try
 `--band-from-hz 0`: bins below 20 Hz have no source excitation.
@@ -214,7 +215,7 @@ in absolute peak level. But the fundamental gains **1.27 dB**, so H3
 relative to that fundamental rises only **4.75 dB**. THD goes from
 **5.26% to 9.09%**, a change of **+3.83 percentage points**. Expect
 THD+N to agree here within 0.01 percentage points. H2 is unresolved:
-neither its level nor its difference is zero. See the
+its level and difference are unavailable, not measured zeros. See the
 [distortion rules](distortion.md) for floors, foldback and band limits.
 
 These comparisons use the same strict controls or explicit map as a null
@@ -233,9 +234,9 @@ controls and all editable parameter IDs, titles, effective normalized
 values and display readings must match, even for untouched knobs. Equivalent
 numbers such as `1 kHz` and `1000 Hz` match. Missing displays must be missing
 on both sides. In JSON, use each
-side’s `editable_ids` to exclude read-only meters. A knob that moves at a
-block boundary invalidates the comparison even if it returns to its original
-position by the end.
+side’s `editable_ids` to exclude read-only meters. A change in position
+or display value at a block boundary invalidates the comparison even if
+the original reading returns by the end.
 
 For example, add `--set 'Gain=25 units'`
 to the `delay37` comparison. Both builds now attenuate by 6.02 dB, so the

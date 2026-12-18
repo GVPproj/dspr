@@ -108,17 +108,17 @@ impl Summary {
 
 pub(super) fn stepped(
     hz: f64,
-    a: (&probe::Report, &probe::Audio),
-    b: (&probe::Report, &probe::Audio),
+    reference: Vec<Fundamental>,
+    candidate: Vec<Fundamental>,
 ) -> Vec<Response> {
     let reason = |fit: &Fundamental| match fit.unavailable {
         Some(curve::Unavailable::IllConditioned) => "ill_conditioned",
         Some(curve::Unavailable::InvalidAudio) => "invalid_audio",
         _ => "below_floor",
     };
-    curve::fit_channels(a.0, a.1)
+    reference
         .into_iter()
-        .zip(curve::fit_channels(b.0, b.1))
+        .zip(candidate)
         .map(|(a, b)| Response {
             channel: a.channel,
             frequency_hz: hz,
