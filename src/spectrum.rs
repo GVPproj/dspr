@@ -19,6 +19,7 @@ pub enum Window {
 
 #[derive(Clone, Copy, Debug, Args, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[group(skip)]
 pub struct Options {
     /// Even samples per segment, 4–65536. Bin spacing is sample rate / length.
     #[arg(long, default_value_t = 4800)]
@@ -142,7 +143,7 @@ pub struct Estimator {
     pub phase: crate::phase::Method,
 }
 
-#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Unavailable {
     TooFewSegments,
@@ -152,7 +153,7 @@ pub enum Unavailable {
     LowCoherence,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct ResponseBin {
     pub bin: usize,
     pub frequency_hz: f64,

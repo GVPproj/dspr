@@ -47,6 +47,15 @@ pub enum Command {
         #[command(subcommand)]
         probe: crate::curve::Measurement,
     },
+    /// Measure seeded-noise response across a grid of fixed controls.
+    ///
+    /// Run one fresh instance per combination, last axis varying fastest.
+    /// Up to 256 points, 28,800,000 input frames and 1,000,000 channel-bins.
+    /// Progress goes to stderr. Use --json for compact H1 rows and point evidence.
+    #[command(
+        after_help = "Example: dspr grid ./EQ.vst3 --axis normalized:Gain=1,0.5 --axis 'Frequency=1000 Hz,5000 Hz' --seed 42 --json"
+    )]
+    Grid(crate::grid::Options),
     /// Save a trusted effect's output on a supplied WAV to a new float32 WAV.
     ///
     /// Keep the input rate, mono or stereo layout and exact frame count. Remove

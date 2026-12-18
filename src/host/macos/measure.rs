@@ -1,5 +1,5 @@
 use super::{diagnostics, inspection, resolve, with_deadline, with_instance};
-use crate::controls::{Mode, Request, Setting};
+use crate::controls::{Mode, Origin, Request, Setting};
 use crate::host::{Diagnostic, Parameter};
 use crate::probe::{Audio, BoundaryReading, EffectiveParameter, Layout, Plan, Plugin, Rendered};
 use objc2_foundation::{NSBundle, NSString};
@@ -73,16 +73,49 @@ fn with_prepared<T>(
     })
 }
 
+/// A fresh, unedited instance at the actual rate and layout. Include editable
+/// defaults in the grid identity, not meters that can vary without an edit.
+pub(in crate::host) fn grid_identity(
+    path: &Path,
+    class_id: Option<&str>,
+    plan: &Plan,
+) -> Result<crate::grid::Identity, Diagnostic> {
+    with_prepared(path, class_id, plan, |chain, plugin| {
+        let mut starting_parameters = read_parameters(chain, &mut Edits::default())?;
+        starting_parameters.retain(|p| p.editable);
+        crate::probe::editable_controls(&starting_parameters)?;
+        starting_parameters.sort_by_key(|p| p.id);
+        Ok(crate::grid::Identity {
+            host_version: HOST_VERSION,
+            plugin,
+            starting_parameters,
+        })
+    })
+}
+
 pub(in crate::host) fn render(
     path: &Path,
     class_id: Option<&str>,
     plan: &Plan,
     controls: &[Request],
+    expected: Option<&crate::grid::Identity>,
 ) -> Result<Rendered, Diagnostic> {
     // The helper can die during processing or shutdown. Keep the verified
     // pre-render state outside its lifetime, never a partial output buffer.
     let mut prepared = None;
     let result = with_prepared(path, class_id, plan, |chain, plugin| {
+        if let Some(expected) = expected {
+            if plugin != expected.plugin {
+                return Err(Diagnostic::invalid(
+                    "identity_mismatch",
+                    "plugin changed during grid",
+                ));
+            }
+            let defaults = crate::probe::editable_controls(&expected.starting_parameters)?;
+            if let Some(error) = check_controls(chain, &defaults, 0)? {
+                return Err(error);
+            }
+        }
         let mut edits = Edits::default();
         if let Err(error) = configure(chain, controls, &mut edits) {
             if error.exit != 2 {
@@ -293,7 +326,9 @@ fn metadata_mismatch(
     info: &ParameterInfo,
     frames: usize,
 ) -> Option<Diagnostic> {
-    setting.original.map_row?;
+    if setting.original.origin == Origin::Override {
+        return None;
+    }
     let units = setting.units.as_deref().unwrap_or("");
     let reason = if info.flags.read_only {
         "became read-only".into()
@@ -419,9 +454,9 @@ fn configure(chain: &mut Chain, controls: &[Request], edits: &mut Edits) -> Resu
     }
     let mut parameters = chain.parameters(0)?;
     for (index, request) in controls.iter().enumerate() {
-        // A preceding mapped edit (notably a program) can change selectors,
+        // A preceding edit (notably a program) can change selectors,
         // units and available choices before this request is resolved.
-        if index > 0 && request.map_row.is_some() {
+        if index > 0 && request.origin != Origin::Override {
             parameters = chain.parameters(0)?;
         }
         let id = request.select(parameters.iter().map(|(p, _)| (p.id, p.title.as_str())))?;
@@ -464,7 +499,7 @@ fn read_parameters(
     let mut parameters = Vec::new();
     for (info, effective_normalized) in chain.parameters(0)? {
         if let Some(edit) = edits.by_id.get_mut(&info.id)
-            && edit.setting.original.map_row.is_some()
+            && edit.setting.original.origin != Origin::Override
         {
             if let Some(error) = metadata_mismatch(
                 &edit.setting,

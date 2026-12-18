@@ -21,7 +21,7 @@ pub struct Method {
     pub latency_removed_frames: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Unavailable {
     NoTransfer,
@@ -31,7 +31,7 @@ pub enum Unavailable {
     UncertainDelay,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, serde::Deserialize)]
 pub struct Timing {
     pub phase_rad: Option<f64>,
     pub group_delay_seconds: Option<f64>,

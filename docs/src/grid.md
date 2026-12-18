@@ -1,0 +1,112 @@
+# Sweep fixed EQ settings
+
+How much does an EQ change 1 kHz when you move **both** gain and frequency?
+`dspr grid` runs a fresh [seeded-noise measurement](noise.md) at every
+combination. The controls stay fixed during each render. This isn't an
+automation ramp or a [swept sine](sweep.md).
+
+[Build the example plugins](gain.md#try-the-example-plugins) and run from
+the repository root. The stereo test EQ has linear Gain and a one-pole
+filter. Use `jq` to read just the left channel at bin 100:
+
+```sh
+eq=target/fixtures/eq/plughost-test-delay.vst3
+dspr inspect "$eq"
+out=$(mktemp -d)
+grid() {
+  dspr grid "$eq" --axis normalized:Gain=1,0.5 \
+    --axis 'Frequency=1000 Hz,5000 Hz' --seed 42 \
+    --window hann --overlap-frames 2400 \
+    --band-from-hz 990 --band-to-hz 1010 --json "$@"
+}
+grid --jobs 2 > "$out/grid.json"
+jq '.points as $points | .rows[] | select(.[1] == "left" and .[2] == 100) |
+    . as $row | [$points[$row[0]-1].requests[].request, $row[6], $row[7]]' \
+    "$out/grid.json"
+```
+
+At 48 kHz, the default 4,800-frame FFT gives 10 Hz between bins. The
+analysis band keeps bins 99–101; it doesn't narrow the noise sent through
+the filter. Nine overlapping windows cover frames `[24000, 48000)`. On
+both channels, expect these approximate readings at **1 kHz**:
+
+| Point | Gain (normalized) | Frequency control | H1 gain | Coherence |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1 | 1000 Hz | −3.00 dB | >0.999 |
+| 2 | 1 | 5000 Hz | −0.17 dB | >0.999 |
+| 3 | 0.5 | 1000 Hz | −9.02 dB | >0.999 |
+| 4 | 0.5 | 5000 Hz | −6.19 dB | >0.999 |
+
+Raising the filter frequency reduces the cut. Halving the gain subtracts
+about 6.02 dB at either frequency. Check point 3 independently:
+
+```sh
+dspr measure "$eq" noise --set-normalized Gain=0.5 --set 'Frequency=1000 Hz' \
+  --seed 42 --window hann --overlap-frames 2400 \
+  --band-from-hz 990 --band-to-hz 1010 --json |
+  jq '.spectrum.outputs[].response[] | select(.bin == 100)'
+```
+
+## Choose controls and read rows
+
+- Repeat `--axis 'CONTROL=VALUE,VALUE'` in edit order, programs first.
+  Use exact display text including units, or prefix a selector with
+  `normalized:` for positions in `[0,1]`. A single value pins a control.
+  Each edit must fit in 4,096 bytes. Commas separate values, so use
+  normalized positions for labels with commas. dspr first prepares an
+  unedited instance, then verifies the same editable defaults before each
+  point and checks that controls stay fixed at block boundaries.
+  Each edit uses the controls available after earlier edits. If a program
+  leaves a control read-only, only that combination fails.
+  Check `observation.parameters` for resolved, quantized and effective edits.
+  Read bare numbers in `display` with the corresponding `setting.units`
+  (`null` if the plugin declares no unit). For each successful point,
+  match every request to a `setting` by `mode` and `request`; the schema
+  can't check this join. Different requests can land at the same position.
+- The last axis changes fastest. `--jobs` limits concurrent points to 1–4
+  (default 1). Progress goes to stderr in completion order. The grid allows
+  1–16 controls, 256 combinations, 28,800,000 input frames including settling
+  and 1,000,000 rows before failures. Narrow the analysis band to reduce rows.
+- Check `version: 1` and any top-level `error`. The shared `experiment` records
+  build, class, tool, host, editable defaults, actual stimulus hash, analysis
+  plan and windows. Each point has its own requests, `exit_code` and, when
+  available, `observation`. Rejected settings, invalid audio and helper failures
+  stay in `points` with `error` but have **no rows**. Other points still run.
+  The highest [exit code](automation.md#exit-codes) wins.
+- `columns` names the fields in each row. Join `point_index` to `points[].index`
+  (one-based). Within a point, rows follow layout order then ascending bin.
+  `real` and `imaginary` are complex H1 components, `gain_db` is magnitude
+  in dB, and `coherence` is magnitude-squared coherence. Check `unavailable`
+  before using a bin. [Gaps](noise.md#when-a-bin-is-missing) are observations,
+  not 0 dB. Export the table without losing the JSON evidence:
+
+```sh
+jq -r '(.columns, .rows[]) | @csv' "$out/grid.json" > "$out/response.csv"
+```
+
+## Interrupt and resume
+
+By default dspr writes no files. For a long run, choose a new or empty
+checkpoint directory. Interrupt with Ctrl-C after the first `exit 0` progress
+line, or let it finish. Then repeat the same experiment with `--resume`:
+
+```sh
+grid --checkpoint "$out/points" > "$out/first.json"
+grid --checkpoint "$out/points" --resume --jobs 2 > "$out/resumed.json"
+```
+
+Use the **resumed** JSON; an interrupted stdout document may be empty.
+The restart loads an unedited instance to check identity and defaults. It
+verifies the manifest and saved point checksums before running missing points.
+Only completed successes are reused. `--resume` also explicitly retries each
+failed point once, announcing it on stderr and replacing its checkpoint. Keep
+prior reports if you need the failure history. Without `--resume`, a nonempty
+directory is refused.
+
+The point `id` hashes the experiment and ordered requests, not the worker or
+point number. Changing jobs is fine. Changing the lists, seed, FFT settings,
+plugin path, build, class, defaults or dspr executable requires a new directory.
+Keep the directory private: checksums detect damage, not deliberate forgery.
+`manifest.json` and `point-N.json` are restart files, including full spectra
+under `data.spectrum`. Use the [versioned JSON export](grid-v1.schema.json)
+for downstream analysis.

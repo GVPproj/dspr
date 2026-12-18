@@ -307,10 +307,10 @@ pub struct Plan {
     pub probe: Probe,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<Box<Source>>,
-    /// Decoded WAV or a generated stimulus prepared once for two renders.
+    /// Decoded WAV or a generated stimulus shared across independent renders.
     #[serde(skip)]
     prepared: Option<std::sync::Arc<[Vec<f32>]>>,
-    /// Comparisons and WAV exports require stable readback for every editable control.
+    /// Verify stable readback of every editable control at block boundaries.
     #[serde(skip)]
     pub(crate) strict_controls: bool,
     pub settling: Range<usize>,
@@ -353,16 +353,18 @@ fn budget_error() -> Diagnostic {
 impl Plan {
     /// Prepare the exact input once. Each helper has its own latency flush;
     /// analyze_channels verifies its copy bit for bit before accepting readings.
-    pub(crate) fn pair(mut self) -> Result<([Self; 2], String), Diagnostic> {
-        let digest = if let Some(source) = &self.source {
-            source.sample_sha256.clone()
-        } else {
-            let input = self.input(0)?;
-            let digest = sample_sha256(&input);
-            self.prepared = Some(input.into());
-            digest
-        };
+    pub(crate) fn prepare_shared(&mut self) -> Result<&[Vec<f32>], Diagnostic> {
+        if self.prepared.is_none() {
+            self.prepared = Some(self.input(0)?.into());
+        }
         self.strict_controls = true;
+        Ok(self.prepared.as_deref().unwrap())
+    }
+
+    pub(crate) fn pair(mut self) -> Result<([Self; 2], String), Diagnostic> {
+        let digest = self.source.as_ref().map(|s| s.sample_sha256.clone());
+        let input = self.prepare_shared()?;
+        let digest = digest.unwrap_or_else(|| sample_sha256(input));
         Ok(([self.clone(), self], digest))
     }
 
@@ -558,7 +560,7 @@ fn sample_sha256(channels: &[Vec<f32>]) -> String {
     format!("{:x}", hash.finalize())
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct Plugin {
     pub bundle: PathBuf,
     pub format: Format,
@@ -602,7 +604,7 @@ pub(crate) fn editable_controls(
     Ok(controls)
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, serde::Deserialize)]
 pub struct BoundaryReading {
     /// Raw frames completed at observation (zero before processing).
     /// This is not necessarily the instant a control changed.
@@ -999,10 +1001,17 @@ pub fn run_plan(
 pub(crate) fn render(
     path: &Path,
     class_id: Option<&str>,
-    mut plan: Plan,
+    plan: Plan,
     requests: &[crate::controls::Request],
 ) -> Result<(Report, Option<Audio>), Diagnostic> {
-    let render = host::render(path, class_id, &plan, requests)?;
+    let render = host::render(path, class_id, &plan, requests, None)?;
+    observe(plan, render)
+}
+
+pub(crate) fn observe(
+    mut plan: Plan,
+    render: Rendered,
+) -> Result<(Report, Option<Audio>), Diagnostic> {
     let analysis = render
         .audio
         .as_ref()

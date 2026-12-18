@@ -102,7 +102,16 @@ mod native {
         _: Option<&str>,
         _: &crate::probe::Plan,
         _: &[crate::controls::Request],
+        _: Option<&crate::grid::Identity>,
     ) -> Result<crate::probe::Rendered, Diagnostic> {
+        Err(unavailable())
+    }
+
+    pub(super) fn grid_identity(
+        _: &Path,
+        _: Option<&str>,
+        _: &crate::probe::Plan,
+    ) -> Result<crate::grid::Identity, Diagnostic> {
         Err(unavailable())
     }
 
@@ -137,6 +146,14 @@ pub fn inspect(path: &Path, class_id: Option<&str>) -> Result<Inspection, Diagno
     with_bundle(path, || native::inspect(path, class_id))
 }
 
+pub(crate) fn grid_identity(
+    path: &Path,
+    class_id: Option<&str>,
+    plan: &crate::probe::Plan,
+) -> Result<crate::grid::Identity, Diagnostic> {
+    with_bundle(path, || native::grid_identity(path, class_id, plan))
+}
+
 pub(crate) fn probe_control(
     path: &Path,
     class_id: Option<&str>,
@@ -153,8 +170,11 @@ pub(crate) fn render(
     class_id: Option<&str>,
     plan: &crate::probe::Plan,
     controls: &[crate::controls::Request],
+    expected: Option<&crate::grid::Identity>,
 ) -> Result<crate::probe::Rendered, Diagnostic> {
-    with_bundle(path, || native::render(path, class_id, plan, controls))
+    with_bundle(path, || {
+        native::render(path, class_id, plan, controls, expected)
+    })
 }
 
 /// Render the sole effect at unity and −6 dB in fresh instances.

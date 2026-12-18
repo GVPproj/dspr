@@ -1,0 +1,186 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "dspr grid v1",
+  "type": "object", "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": { "const": 1 },
+    "error": { "$ref": "measure-v1.schema.json#/properties/error" },
+    "experiment": { "$ref": "#/$defs/experiment" },
+    "points": { "type": "array", "minItems": 1, "maxItems": 256, "items": { "$ref": "#/$defs/point" } },
+    "columns": { "const": ["point_index", "channel", "bin", "frequency_hz", "real", "imaginary", "gain_db", "coherence", "unavailable"] },
+    "rows": {
+      "description": "Join point_index to the one-based index in points. Only points with exit_code 0 have rows.",
+      "type": "array", "maxItems": 1000000, "items": { "$ref": "#/$defs/row" }
+    },
+    "exit_code": { "enum": [0, 1, 2, 3] }
+  },
+  "if": { "required": ["error"] },
+  "then": { "maxProperties": 2 },
+  "else": { "required": ["experiment", "points", "columns", "rows", "exit_code"] },
+  "dependentSchemas": {
+    "exit_code": {
+      "$comment": "The highest point exit code wins, regardless of point order.",
+      "if": { "properties": { "points": { "contains": { "properties": { "exit_code": { "const": 3 } } } } } },
+      "then": { "properties": { "exit_code": { "const": 3 } } },
+      "else": {
+        "if": { "properties": { "points": { "contains": { "properties": { "exit_code": { "const": 2 } } } } } },
+        "then": { "properties": { "exit_code": { "const": 2 } } },
+        "else": {
+          "if": { "properties": { "points": { "contains": { "properties": { "exit_code": { "const": 1 } } } } } },
+          "then": { "properties": { "exit_code": { "const": 1 } } },
+          "else": { "properties": { "exit_code": { "const": 0 } } }
+        }
+      }
+    },
+    "points": {
+      "if": { "properties": { "points": { "contains": { "properties": { "exit_code": { "const": 0 } } } } } },
+      "then": { "properties": { "rows": { "minItems": 1 } } },
+      "else": { "properties": { "rows": { "const": [] } } }
+    },
+    "experiment": {
+      "if": { "properties": { "experiment": { "properties": { "settings": { "properties": { "layout": { "const": "mono" } } } } } } },
+      "then": { "properties": {
+        "experiment": { "properties": { "stimulus": { "properties": { "channels": { "const": ["mono"] } } } } },
+        "points": { "items": { "properties": { "observation": { "properties": {
+          "channels": { "$ref": "measure-v1.schema.json#/$defs/mono_capture/properties/outputs" },
+          "first_non_finite": { "properties": { "channel": { "const": "mono" } } }
+        } } } } },
+        "rows": { "items": { "prefixItems": [true, { "const": "mono" }] } }
+      } },
+      "else": { "properties": {
+        "experiment": { "properties": { "stimulus": { "properties": { "channels": { "const": ["left", "right"] } } } } },
+        "points": { "items": { "properties": { "observation": { "properties": {
+          "channels": { "$ref": "measure-v1.schema.json#/$defs/stereo_capture/properties/outputs" },
+          "first_non_finite": { "properties": { "channel": { "enum": ["left", "right"] } } }
+        } } } } },
+        "rows": { "items": { "prefixItems": [true, { "enum": ["left", "right"] }] } }
+      } }
+    }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "parameters": { "type": "array", "items": { "$ref": "measure-v1.schema.json#/$defs/parameter" } },
+    "experiment": {
+      "type": "object", "additionalProperties": false,
+      "required": ["tool_version", "tool_sha256", "host_version", "os", "cpu", "plugin", "starting_parameters", "sample_format", "settings", "probe", "settling", "measurement", "fft", "stimulus"],
+      "properties": {
+        "tool_version": { "type": "string" }, "tool_sha256": { "$ref": "#/$defs/sha256" },
+        "host_version": { "type": "string" }, "os": { "type": "string" }, "cpu": { "type": "string" },
+        "plugin": { "$ref": "measure-v1.schema.json#plugin" },
+        "starting_parameters": { "description": "Editable parameters before applying requests.", "$ref": "#/$defs/parameters" },
+        "sample_format": { "const": "float32" },
+        "settings": { "$ref": "measure-v1.schema.json#settings" },
+        "probe": { "$ref": "measure-v1.schema.json#/$defs/noise" },
+        "settling": { "$ref": "measure-v1.schema.json#/$defs/window" },
+        "measurement": { "$ref": "measure-v1.schema.json#/$defs/window" },
+        "fft": { "$ref": "measure-v1.schema.json#/$defs/fft" },
+        "stimulus": { "$ref": "measure-v1.schema.json#/$defs/stimulus" }
+      }
+    },
+    "index": { "type": "integer", "minimum": 1, "maximum": 256 },
+    "point": {
+      "type": "object", "additionalProperties": false,
+      "required": ["index", "id", "requests", "exit_code"],
+      "properties": {
+        "index": { "$ref": "#/$defs/index" }, "id": { "$ref": "#/$defs/sha256" },
+        "requests": {
+          "type": "array", "minItems": 1, "maxItems": 16,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["mode", "request"],
+            "properties": { "mode": { "enum": ["display", "normalized"] }, "request": { "type": "string" } }
+          }
+        },
+        "exit_code": { "$ref": "#/properties/exit_code" },
+        "observation": { "$ref": "#/$defs/observation" },
+        "error": { "$ref": "measure-v1.schema.json#/properties/error" }
+      },
+      "if": { "properties": { "exit_code": { "const": 0 } } },
+      "then": {
+        "required": ["observation"],
+        "properties": {
+          "error": false,
+          "observation": {
+            "required": ["channels"],
+            "properties": {
+              "parameters": {
+                "contains": { "required": ["setting"] },
+                "items": {
+                  "properties": { "first_mismatch": false },
+                  "if": { "required": ["setting"] },
+                  "then": { "properties": { "effective_normalized": { "type": "number" } } }
+                }
+              },
+              "first_non_finite": { "type": "null" }
+            }
+          }
+        }
+      },
+      "else": { "required": ["error"] }
+    },
+    "readback": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "title", "effective_normalized", "display"],
+      "dependentRequired": { "first_mismatch": ["setting"] },
+      "properties": {
+        "id": { "$ref": "measure-v1.schema.json#/$defs/parameter/properties/id" },
+        "title": { "type": "string" },
+        "effective_normalized": { "$ref": "measure-v1.schema.json#/$defs/parameter/properties/effective_normalized" },
+        "display": { "type": ["string", "null"] },
+        "first_mismatch": { "$ref": "measure-v1.schema.json#/$defs/parameter/properties/first_mismatch" },
+        "setting": {
+          "type": "object", "additionalProperties": false,
+          "required": ["mode", "request", "resolved_normalized", "quantized", "units"],
+          "properties": {
+            "mode": { "enum": ["display", "normalized"] },
+            "request": { "type": "string" },
+            "resolved_normalized": { "type": "number", "minimum": 0, "maximum": 1 },
+            "quantized": { "type": "boolean" },
+            "units": { "type": ["string", "null"] }
+          }
+        }
+      }
+    },
+    "observation": {
+      "type": "object", "additionalProperties": false,
+      "required": ["parameters", "latency_frames", "diagnostics"],
+      "dependentRequired": {
+        "channels": ["first_non_finite", "estimator"], "first_non_finite": ["channels"], "estimator": ["channels"]
+      },
+      "properties": {
+        "parameters": { "type": "array", "items": { "$ref": "#/$defs/readback" } },
+        "latency_frames": { "type": "integer", "minimum": 0 },
+        "diagnostics": { "type": "array", "items": { "type": "string" } },
+        "channels": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "measure-v1.schema.json#/$defs/channel" } },
+        "first_non_finite": { "$ref": "measure-v1.schema.json#first_non_finite" },
+        "estimator": { "$ref": "measure-v1.schema.json#/$defs/spectrum/properties/estimator" }
+      },
+      "if": { "properties": { "first_non_finite": { "type": "null" } } },
+      "then": { "properties": { "channels": { "items": { "$ref": "measure-v1.schema.json#/$defs/finite_channel" } } } },
+      "else": {
+        "if": { "properties": { "first_non_finite": { "properties": { "channel": { "const": "right" } } } } },
+        "then": { "properties": { "channels": { "prefixItems": [true, { "not": { "$ref": "measure-v1.schema.json#/$defs/finite_channel" } }] } } },
+        "else": { "properties": { "channels": { "prefixItems": [{ "not": { "$ref": "measure-v1.schema.json#/$defs/finite_channel" } }] } } }
+      }
+    },
+    "row": {
+      "type": "array", "minItems": 9, "items": false,
+      "prefixItems": [
+        { "$ref": "#/$defs/index" }, true,
+        { "$ref": "measure-v1.schema.json#/$defs/transfer_bin/properties/bin", "maximum": 32768 },
+        { "$ref": "measure-v1.schema.json#/$defs/transfer_bin/properties/frequency_hz" },
+        true, true, true,
+        { "$ref": "measure-v1.schema.json#/$defs/transfer_bin/properties/coherence" },
+        { "$ref": "measure-v1.schema.json#/$defs/transfer_bin/properties/unavailable" }
+      ],
+      "anyOf": [
+        { "prefixItems": [true, true, true, true,
+          { "type": "number" }, { "type": "number" }, { "type": "number" }, { "type": "number", "minimum": 0.9 }, { "type": "null" }] },
+        { "prefixItems": [true, true, true, true,
+          { "type": "null" }, { "type": "null" }, { "type": "null" }, { "type": "null" }, { "type": "string", "not": { "const": "low_coherence" } }] },
+        { "prefixItems": [true, true, true, true,
+          { "type": "null" }, { "type": "null" }, { "type": "null" }, { "type": "number", "exclusiveMaximum": 0.9 }, { "const": "low_coherence" }] }
+      ]
+    }
+  }
+}

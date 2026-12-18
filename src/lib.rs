@@ -7,6 +7,7 @@ pub mod curve;
 pub mod distortion;
 pub mod envelope;
 pub mod foldback;
+pub mod grid;
 pub mod host;
 pub mod imd;
 pub mod impulse;
