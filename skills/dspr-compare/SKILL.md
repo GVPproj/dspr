@@ -1,6 +1,6 @@
 ---
 name: dspr-compare
-description: Compare trusted VST3 or Audio Unit builds or different effects with explicitly mapped controls on the same tone or custom WAV. Check a sample null, explain signed gain and RMS changes, or interpret captured dspr compare JSON.
+description: Compare trusted VST3 or Audio Unit builds or different effects with explicitly mapped controls on matched inputs. Check a sample null, compare frequency response or distortion curves, or interpret captured dspr compare JSON.
 ---
 
 # Compare two builds
@@ -48,8 +48,18 @@ dspr compare "$ref" "$cand" wav "$input" --json || rc=$?
 echo "exit $rc" >&2
 ```
 
-Ask before using `--artifacts` with a new or empty directory. Point 1 is
-reference, point 2 candidate. Only non-finite audio triggers failure WAVs,
+For curves choose **one** matching estimator. Set drive, frequency grid
+or FFT band explicitly. For example:
+
+```sh
+dspr compare "$ref" "$cand" response --frequencies-hz 100,1000,10000 --json
+dspr compare "$ref" "$cand" noise --seed 42 --band-from-hz 100 --band-to-hz 10000 --window hann --overlap-frames 2400 --measure-ms 10000 --json
+dspr compare "$ref" "$cand" distortion --levels-dbfs-peak=-24,-12,-6 --band-to-hz 20000 --json
+```
+
+Ask before using `--artifacts` with a new or empty directory. Settings and
+audio count reference then candidate per pair (1, 2; 3, 4; …). Curves
+also produce an SVG. Only non-finite audio triggers failure WAVs,
 which can include the entire input. Never play invalid audio.
 
 ## Verify before interpreting
@@ -58,8 +68,10 @@ which can include the entire input. Never play invalid audio.
    Check top-level `error` and `artifacts.error`, then each side’s `error`
    and `first_non_finite`. Early errors may have no sides or only a side
    error. A processing failure can preserve pre-render settings without
-   readings. Readings alongside an error are diagnostic only. Without
-   top-level `channels`, report the failure, not a verdict.
+   readings. Readings alongside an error are diagnostic only. Tone and WAV
+   need top-level `channels`. For a `comparison` series check every `points[]`
+   entry’s `error` and repeat the checks below for each pair. Verify stable
+   build and controls per side across the grid.
 2. Read `reference` and `candidate` directly. Match each `plugin.bundle`,
    format, class ID, plugin version and `binary_sha256` to the intended
    build. A shared class ID doesn’t identify a rebuild. Record both
@@ -88,7 +100,18 @@ which can include the entire input. Never play invalid audio.
   stimulus, fingerprints and input-time window. Each side starts fresh.
   dspr removes declared latency once. It compares only the measurement
   window without gain matching or further alignment.
-- By channel, quote each side’s output RMS in dBFS and gain in dB. Top-level
+- For `response` or `noise`, report `points[].response[].gain_db` by
+  channel and frequency. Check `summary` band, weighting and included/total
+  before quoting RMS and worst absolute error. Never mix stepped fits
+  and noise H1. For noise join by channel and bin to each side’s spectrum
+  for coherence and exclusions. Report wrapped phase differences in rad
+  and delay differences in seconds only where both sides support them.
+- For `distortion`, verify both FFT plans, band, orders and input drives.
+  Report fundamental gain and harmonic peak/relative changes in dB,
+  distinguishing dBFS peak from dBc. THD and THD+N changes are percentage
+  points. In all curves `delta` is candidate minus reference. Give reasons
+  for unavailable readings; never replace nulls with zero or score gaps.
+- For a sample comparison, quote each side’s output RMS in dBFS and gain in dB. Top-level
   `channels[].deltas` are **candidate minus reference** readings. Select by
   `metric` and `unit`, not index. Report `rms_dbfs` and `gain_db` changes in
   dB. A `null` dB delta is unavailable, not zero. Linear peak, RMS and DC

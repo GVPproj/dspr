@@ -13,6 +13,8 @@ use std::time::Duration;
 mod artifacts;
 #[path = "native_cli/compare.rs"]
 mod compare;
+#[path = "native_cli/compare_distortion.rs"]
+mod compare_distortion;
 #[path = "support/contract.rs"]
 mod contract;
 #[path = "native_cli/curves.rs"]

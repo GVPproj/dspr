@@ -55,7 +55,7 @@ impl Timing {
     }
 }
 
-fn principal(delta: f64) -> f64 {
+pub(crate) fn principal(delta: f64) -> f64 {
     delta - TAU * (delta / TAU).round()
 }
 

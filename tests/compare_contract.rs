@@ -24,14 +24,37 @@ fn reject_mutations(report: &Value, mutations: &[(&str, Value)]) {
     }
 }
 
-fn tone() -> Value {
-    let mut report: Value =
-        serde_json::from_str(include_str!("../docs/src/recipes/response/report.json")).unwrap();
+fn reject_missing(report: &Value, paths: &[&str]) {
+    for path in paths {
+        let mut bad = report.clone();
+        let (parent, key) = path.rsplit_once('/').unwrap();
+        remove(bad.pointer_mut(parent).unwrap(), key);
+        assert!(!COMPARE.is_valid(&bad), "accepted missing {path}");
+    }
+}
+
+fn reject_extra(report: &Value, fields: &[(&str, Value)]) {
+    for (path, value) in fields {
+        let mut bad = report.clone();
+        let (parent, key) = path.rsplit_once('/').unwrap();
+        let fields = bad.pointer_mut(parent).unwrap().as_object_mut().unwrap();
+        assert!(fields.insert(key.into(), value.clone()).is_none());
+        assert!(!COMPARE.is_valid(&bad), "accepted extra {path}");
+    }
+}
+
+fn recipe_side(recipe: &str) -> Value {
+    let mut report: Value = serde_json::from_str(recipe).unwrap();
     let mut side = report["results"][0]["points"][0]["observation"].take();
     remove(&mut side, "version");
-    side["frames"] = json!(48000);
+    side["frames"] = side["measurement"]["end"].clone();
     side["editable_ids"] = json!([0]);
     side["sample_sha256"] = json!("ab".repeat(32));
+    side
+}
+
+fn tone() -> Value {
+    let side = recipe_side(include_str!("../docs/src/recipes/response/report.json"));
     let exact_null = |channel: &str| {
         json!({"channel": channel, "residual": {
             "peak": 0, "rms": 0, "dc_offset": 0, "silent": true, "peak_dbfs": null, "rms_dbfs": null
@@ -80,19 +103,18 @@ fn stereo_null_requires_complete_observations_and_ordered_results() {
         bad["candidate"][key] = value;
         assert!(!COMPARE.is_valid(&bad), "accepted nested {key}");
     }
-    for (path, key) in [
-        ("", "candidate"),
-        ("", "channels"),
-        ("/reference", "plugin"),
-        ("/reference", "frames"),
-        ("/reference", "sample_sha256"),
-        ("/candidate", "editable_ids"),
-        ("/channels/0/deltas/0", "value"),
-    ] {
-        let mut bad = report.clone();
-        remove(bad.pointer_mut(path).unwrap(), key);
-        assert!(!COMPARE.is_valid(&bad), "accepted missing {path}/{key}");
-    }
+    reject_missing(
+        &report,
+        &[
+            "/candidate",
+            "/channels",
+            "/reference/plugin",
+            "/reference/frames",
+            "/reference/sample_sha256",
+            "/candidate/editable_ids",
+            "/channels/0/deltas/0/value",
+        ],
+    );
     for path in ["/channels", "/channels/1/deltas"] {
         let mut bad = report.clone();
         bad.pointer_mut(path).unwrap().as_array_mut().unwrap().pop();
@@ -203,25 +225,29 @@ fn early_helper_and_rejection_errors_never_have_results() {
     assert!(!COMPARE.is_valid(&report));
 }
 
-#[test]
-fn failure_wavs_belong_only_to_the_non_finite_side() {
-    let mut report = tone();
-    report["artifacts"] = artifacts();
-    COMPARE.validate(&report).unwrap();
-    let recording = |point| {
-        json!({"case_index": 1, "point_index": point, "channels": ["left", "right"],
-            "input": format!("case-1-point-{point}-input.wav"),
-            "output": format!("case-1-point-{point}-output.wav")})
-    };
-    report["artifacts"]["audio"] = json!([recording(2)]);
-    assert!(!COMPARE.is_valid(&report));
-    report["artifacts"]["audio"] = json!([]);
-    let side = &mut report["candidate"];
+fn recording(point: usize) -> Value {
+    json!({"case_index": 1, "point_index": point, "channels": ["left", "right"],
+        "input": format!("case-1-point-{point}-input.wav"),
+        "output": format!("case-1-point-{point}-output.wav")})
+}
+
+fn non_finite(side: &mut Value) {
     side["first_non_finite"] = json!({"channel": "right", "frame": 7, "raw_frame": 7});
     let right = &mut side["channels"][1];
     right["non_finite_count"] = json!(1);
     right["output"] = Value::Null;
     right["gain_db"] = Value::Null;
+}
+
+#[test]
+fn failure_wavs_belong_only_to_the_non_finite_side() {
+    let mut report = tone();
+    report["artifacts"] = artifacts();
+    COMPARE.validate(&report).unwrap();
+    report["artifacts"]["audio"] = json!([recording(2)]);
+    assert!(!COMPARE.is_valid(&report));
+    report["artifacts"]["audio"] = json!([]);
+    non_finite(&mut report["candidate"]);
     assert!(!COMPARE.is_valid(&report));
     remove(&mut report, "channels");
     report["error"] = json!({"kind": "invalid_audio", "message": "non-finite audio on right"});
@@ -238,4 +264,405 @@ fn failure_wavs_belong_only_to_the_non_finite_side() {
     COMPARE.validate(&report).unwrap();
     report["artifacts"]["audio"][1]["input"] = json!("case-1-point-1-input.wav");
     assert!(!COMPARE.is_valid(&report));
+}
+
+fn check_series(report: &Value) {
+    COMPARE.validate(report).unwrap();
+    let mut saved = report.clone();
+    let mode = report["comparison"].as_str().unwrap();
+    saved["artifacts"] = artifacts();
+    saved["artifacts"]["plots"] =
+        json!([{"case_index":1, "svg":format!("case-1-compare-{mode}.svg")}]);
+    COMPARE.validate(&saved).unwrap();
+    let wrong = if mode == "noise" { "response" } else { "noise" };
+    reject_mutations(
+        &saved,
+        &[
+            ("/artifacts/plots/0/case_index", json!(2)),
+            (
+                "/artifacts/plots/0/svg",
+                json!(format!("case-1-compare-{wrong}.svg")),
+            ),
+            ("/artifacts/plots/0/svg", json!("case-1-response.svg")),
+            ("/artifacts/audio", json!([recording(1)])),
+        ],
+    );
+    reject_extra(&tone(), &[("/artifacts", saved["artifacts"].take())]);
+}
+
+fn reading(value: &Value) -> Value {
+    let reason = value.is_null().then_some("below_floor");
+    json!({"reference": value, "candidate": value, "delta": value.is_number().then_some(0),
+        "reference_unavailable": reason, "candidate_unavailable": reason})
+}
+
+fn summary(channel: &str, total: usize, included: usize) -> Value {
+    let scored = included > 0;
+    json!({"channel": channel, "band_hz": [100, 100], "weighting": "equal_per_point",
+        "total": total, "included": included, "rms_error_db": scored.then_some(0),
+        "max_abs_error_db": scored.then_some(0), "max_abs_error_hz": scored.then_some(100)})
+}
+
+fn response() -> Value {
+    let side = recipe_side(include_str!("../docs/src/recipes/response/report.json"));
+    let row = |i: usize| {
+        let channel = &side["channels"][i];
+        json!({"channel": channel["channel"], "frequency_hz": 100, "gain_db": reading(&channel["gain_db"])})
+    };
+    json!({"version": 1, "comparison": "response", "points": [{
+        "frequency_hz": 100, "level_dbfs_peak": -24, "reference": side, "candidate": side,
+        "response": [row(0), row(1)]
+    }], "summary": [summary("left", 1, 1), summary("right", 1, 1)]})
+}
+
+#[test]
+fn response_requires_tone_points_and_ordered_channel_summaries() {
+    let mut report = response();
+    report["points"][0]["control_map"] = json!([{"reference": null, "candidate":
+        {"mode":"normalized", "request":"Gain=1", "id":0, "units":null}}]);
+    check_series(&report);
+    reject_missing(
+        &report,
+        &[
+            "/comparison",
+            "/points",
+            "/summary",
+            "/points/0/reference",
+            "/points/0/candidate",
+            "/points/0/frequency_hz",
+            "/points/0/level_dbfs_peak",
+            "/points/0/response",
+            "/points/0/response/0/frequency_hz",
+            "/points/0/response/0/gain_db",
+            "/summary/0/band_hz",
+            "/summary/0/weighting",
+            "/summary/0/max_abs_error_hz",
+        ],
+    );
+    reject_mutations(
+        &report,
+        &[
+            ("/comparison", json!("transfer")),
+            ("/points", json!([])),
+            ("/points/0/control_map/0/candidate/id", Value::Null),
+            ("/points/0/reference/probe", json!({"type":"silence"})),
+            ("/points/0/response", json!([])),
+            ("/points/0/response/0/channel", json!("right")),
+            ("/summary", json!([summary("mono", 1, 1)])),
+            ("/summary/0/channel", json!("right")),
+            ("/summary/0/weighting", json!("equal_per_bin")),
+            ("/summary/0/band_hz", json!([100])),
+            ("/summary/0/included", json!(0)),
+            ("/summary/0/total", json!(1.5)),
+            ("/summary/0/rms_error_db", Value::Null),
+            ("/summary/0/max_abs_error_db", Value::Null),
+        ],
+    );
+    let error = json!({"kind":"invalid_audio", "message":"bad audio"});
+    reject_extra(
+        &report,
+        &[
+            ("/error", error.clone()),
+            ("/points/0/error", error),
+            ("/reference", report["points"][0]["reference"].clone()),
+            ("/points/0/channels", tone()["channels"].take()),
+            ("/points/0/candidate/version", json!(1)),
+            ("/points/0/response/0/bin", json!(1)),
+            ("/points/0/response/0/phase_delta_rad", Value::Null),
+            ("/points/0/response/0/gain_db/unit", json!("dB")),
+            ("/summary/0/delta", json!(0)),
+        ],
+    );
+}
+
+#[test]
+fn unavailable_readings_retain_reasons_and_exclude_missing_pairs() {
+    let mut report = response();
+    let path = "/points/0/response/0/gain_db";
+    for key in report.pointer(path).unwrap().as_object().unwrap().keys() {
+        reject_missing(&report, &[&format!("{path}/{key}")]);
+    }
+    reject_mutations(
+        &report,
+        &[
+            ("/points/0/response/0/gain_db/delta", Value::Null),
+            (
+                "/points/0/response/0/gain_db/reference_unavailable",
+                json!("below_floor"),
+            ),
+        ],
+    );
+    let gain = report.pointer_mut(path).unwrap();
+    gain["candidate"] = Value::Null;
+    gain["candidate_unavailable"] = json!("below_floor");
+    gain["delta"] = Value::Null;
+    report["points"][0]["error"] =
+        json!({"kind":"unavailable_gain", "message":"no candidate gain"});
+    report["summary"][0] = summary("left", 1, 0);
+    COMPARE.validate(&report).unwrap();
+    reject_mutations(
+        &report,
+        &[
+            (
+                "/points/0/response/0/gain_db/candidate_unavailable",
+                Value::Null,
+            ),
+            (
+                "/points/0/response/0/gain_db/candidate_unavailable",
+                json!(42),
+            ),
+            ("/points/0/response/0/gain_db/delta", json!(0)),
+            ("/summary/0/rms_error_db", json!(0)),
+            ("/summary/0/max_abs_error_db", json!(0)),
+            ("/summary/0/max_abs_error_hz", json!(100)),
+        ],
+    );
+    reject_missing(&report, &["/points/0/error"]);
+    let mut bad = report.clone();
+    non_finite(&mut bad["points"][0]["reference"]);
+    assert!(!COMPARE.is_valid(&bad));
+    let rejection = json!({"kind":"readback_mismatch", "message":"Gain"});
+    reject_extra(&report, &[("/points/0/candidate/error", rejection.clone())]);
+    report["points"][0]["candidate"]["error"] = rejection.clone();
+    report["points"][0]["error"] = rejection;
+    report["summary"][1] = summary("right", 1, 0);
+    remove(&mut report["points"][0], "response");
+    COMPARE.validate(&report).unwrap();
+}
+
+// Draft 2020-12 cannot join a computed point index to another array or to a filename.
+// After schema validation a consumer can check those links without reading the WAVs.
+fn recordings_match(report: &Value) -> bool {
+    let audio = report["artifacts"]["audio"].as_array().unwrap();
+    audio.iter().all(|file| {
+        let n = file["point_index"].as_u64().unwrap() as usize;
+        let role = ["reference", "candidate"][(n - 1) % 2];
+        let side = &report["points"][(n - 1) / 2][role];
+        side["first_non_finite"].is_object()
+            && file["input"] == format!("case-1-point-{n}-input.wav")
+            && file["output"] == format!("case-1-point-{n}-output.wav")
+    })
+}
+
+#[test]
+fn failed_points_stay_in_the_series_and_number_both_sides() {
+    let mut report = response();
+    let mut failed = report["points"][0].clone();
+    failed["error"] = json!({"kind":"invalid_audio", "message":"non-finite audio"});
+    non_finite(&mut failed["candidate"]);
+    remove(&mut failed, "response");
+    report["points"].as_array_mut().unwrap().push(failed);
+    report["summary"] = json!([summary("left", 2, 1), summary("right", 2, 1)]);
+    report["artifacts"] = artifacts();
+    report["artifacts"]["audio"] = json!([recording(4)]);
+    COMPARE.validate(&report).unwrap();
+    assert!(recordings_match(&report));
+    reject_mutations(
+        &report,
+        &[
+            ("/artifacts/audio", json!([recording(3)])),
+            ("/artifacts/audio/0/case_index", json!(2)),
+            ("/artifacts/audio/0/point_index", json!(513)),
+            (
+                "/artifacts/audio/0/input",
+                json!("case-2-point-4-input.wav"),
+            ),
+        ],
+    );
+    non_finite(&mut report["points"][1]["reference"]);
+    report["artifacts"]["audio"] = json!([recording(3), recording(4)]);
+    COMPARE.validate(&report).unwrap();
+    assert!(recordings_match(&report));
+    for index in [2, 6] {
+        report["artifacts"]["audio"] = json!([recording(index)]);
+        assert!(!recordings_match(&report));
+    }
+    report["artifacts"]["audio"] = json!([recording(4)]);
+    report["artifacts"]["audio"][0]["input"] = recording(3)["input"].take();
+    assert!(!recordings_match(&report));
+}
+
+#[test]
+fn even_helper_failures_count_toward_the_point_limit() {
+    let error = json!({"kind":"helper_crash", "message":"helper terminated"});
+    let failure = json!({"error": error});
+    let point = json!({"frequency_hz": 100, "level_dbfs_peak": -24,
+        "reference": failure, "candidate": failure, "error": error});
+    let mut report = json!({"version":1, "comparison":"response", "points":vec![point.clone(); 256],
+        "summary":[summary("mono", 256, 0)]});
+    COMPARE.validate(&report).unwrap();
+    report["points"].as_array_mut().unwrap().push(point);
+    assert!(!COMPARE.is_valid(&report));
+}
+
+#[test]
+fn noise_compares_bins_but_keeps_coherence_and_timing_reasons_on_each_side() {
+    use dspr::noise::{Color, Noise};
+    use dspr::probe::{Layout, Plan, Probe, Settings, analyze};
+    use dspr::spectrum::{Options, Window};
+
+    let settings = Settings {
+        sample_rate_hz: 48000,
+        block_frames: 512,
+        layout: Layout::Mono,
+        settle_ms: 0.0,
+        measure_ms: 40.0,
+    };
+    let noise = Noise {
+        color: Color::White,
+        seed: 42,
+        from_hz: 20.0,
+        to_hz: 20000.0,
+        level_dbfs_rms: -18.0,
+    };
+    let plan = Plan::new(settings, Probe::Noise(noise))
+        .unwrap()
+        .with_fft(Options {
+            fft_length: 480,
+            window: Window::Hann,
+            overlap_frames: 0,
+            band_from_hz: 900.0,
+            band_to_hz: Some(1100.0),
+        })
+        .unwrap();
+    let input = plan.stimulus(0).unwrap();
+    let analysis = analyze(&plan, &input, std::slice::from_ref(&input), 0, 0).unwrap();
+    let mut side = recipe_side(include_str!("../docs/src/recipes/response/report.json"));
+    for fields in [json!(plan), json!(analysis)] {
+        side.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+    }
+    side["frames"] = json!(input.len());
+    side["sample_sha256"] = side["stimulus"]["sample_sha256"].clone();
+    let rows: Vec<_> = (9..=11).map(|bin| {
+        json!({"channel":"mono", "bin":bin, "frequency_hz":bin*100, "gain_db":reading(&json!(0)),
+            "phase_delta_rad":0, "group_delay_delta_seconds":(bin == 10).then_some(0)})
+    }).collect();
+    let report = json!({"version":1, "comparison":"noise", "points":[{
+        "reference":side, "candidate":side, "response":rows}], "summary":[{
+        "channel":"mono", "band_hz":[900,1100], "weighting":"equal_per_bin", "total":3, "included":3,
+        "rms_error_db":0, "max_abs_error_db":0, "max_abs_error_hz":900}]});
+    check_series(&report);
+    reject_missing(
+        &report,
+        &[
+            "/summary",
+            "/points/0/reference/fft",
+            "/points/0/reference/stimulus",
+            "/points/0/candidate/spectrum",
+            "/points/0/reference/spectrum/estimator",
+            "/points/0/reference/spectrum/outputs/0/response/0/timing_unavailable",
+            "/points/0/response/0/bin",
+            "/points/0/response/0/phase_delta_rad",
+            "/points/0/response/0/group_delay_delta_seconds",
+        ],
+    );
+    let point = &report["points"][0];
+    reject_mutations(
+        &report,
+        &[
+            ("/points", json!([point, point])),
+            ("/summary/0/weighting", json!("equal_per_point")),
+            ("/points/0/response/0/bin", json!(-1)),
+            ("/points/0/response/0/phase_delta_rad", json!("0")),
+            (
+                "/points/0/response/0/group_delay_delta_seconds",
+                json!(false),
+            ),
+            (
+                "/points/0/reference/spectrum/outputs/0/response/0/coherence",
+                json!(2),
+            ),
+            ("/points/0/candidate/fft/fft_length", json!(3)),
+        ],
+    );
+    reject_extra(
+        &report,
+        &[
+            ("/points/0/frequency_hz", json!(1000)),
+            ("/points/0/level_dbfs_peak", json!(-24)),
+            ("/points/0/response/0/coherence", json!(1)),
+            ("/points/0/response/0/timing_unavailable", Value::Null),
+            ("/points/0/reference/analyze", json!(["response"])),
+            ("/points/0/candidate/artifacts", artifacts()),
+        ],
+    );
+    reject_extra(
+        &response(),
+        &[
+            ("/points/0/reference/fft", side["fft"].clone()),
+            ("/points/0/reference/spectrum", side["spectrum"].clone()),
+        ],
+    );
+}
+
+#[test]
+fn distortion_uses_planned_tones_and_paired_harmonic_readings_without_summary() {
+    let side = recipe_side(include_str!("../docs/src/recipes/distortion/report.json"));
+    let row = |i: usize| {
+        let output = &side["distortion"][i];
+        let harmonics: Vec<_> = output["harmonics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| {
+                json!({"order":h["order"], "frequency_hz":h["frequency_hz"],
+                "dbfs_peak":reading(&h["dbfs_peak"]), "dbc":reading(&h["dbc"])})
+            })
+            .collect();
+        let gain = output["fundamental_dbfs_peak"].as_f64().unwrap()
+            - side["probe"]["level_dbfs_peak"].as_f64().unwrap();
+        json!({"channel":output["channel"], "fundamental_gain_db":reading(&json!(gain)),
+            "thd_percent":reading(&output["thd_percent"]), "thdn_percent":reading(&output["thdn_percent"]),
+            "harmonics":harmonics})
+    };
+    let mut report = json!({"version":1, "comparison":"distortion", "points":[{
+        "frequency_hz":1000, "level_dbfs_peak":-18, "reference":side, "candidate":side,
+        "distortion":[row(0),row(1)]}]});
+    check_series(&report);
+    reject_missing(
+        &report,
+        &[
+            "/points/0/level_dbfs_peak",
+            "/points/0/reference/distortion_plan",
+            "/points/0/reference/distortion",
+            "/points/0/distortion/0/fundamental_gain_db",
+            "/points/0/distortion/0/thd_percent",
+            "/points/0/distortion/0/thdn_percent",
+            "/points/0/distortion/0/harmonics/0/dbc",
+        ],
+    );
+    reject_mutations(
+        &report,
+        &[
+            ("/points/0/candidate", tone()["candidate"].take()),
+            ("/points/0/distortion/0/channel", json!("right")),
+            ("/points/0/distortion/0/thd_percent", json!(0)),
+            ("/points/0/distortion/0/harmonics/0/order", json!(1)),
+            (
+                "/points/0/distortion/0/harmonics/0/dbfs_peak/reference_unavailable",
+                Value::Null,
+            ),
+            ("/points/0/distortion/0/harmonics/0/dbc/delta", json!(0)),
+        ],
+    );
+    reject_extra(
+        &report,
+        &[
+            ("/summary", response()["summary"].take()),
+            (
+                "/points/0/response",
+                response()["points"][0]["response"].take(),
+            ),
+        ],
+    );
+    reject_mutations(&tone(), &[("/reference", side.clone())]);
+    reject_mutations(&response(), &[("/points/0/reference", side)]);
+    report["points"][0]["distortion"][0]["fundamental_gain_db"] = reading(&Value::Null);
+    report["points"][0]["error"] =
+        json!({"kind":"unavailable_fundamental", "message":"no fundamental"});
+    COMPARE.validate(&report).unwrap();
+    remove(&mut report["points"][0], "distortion");
+    COMPARE.validate(&report).unwrap();
 }

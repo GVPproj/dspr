@@ -3,13 +3,13 @@ use dspr::probe::{Layout, Plan, Settings, analyze};
 use std::f64::consts::TAU;
 
 fn plans(levels: &[f64], frequency_hz: f64, max_order: usize, band_to_hz: f64) -> Vec<Plan> {
-    Measurement::Distortion {
+    Measurement::Distortion(dspr::curve::Distortion {
         frequency_hz,
         levels_dbfs_peak: levels.to_vec(),
         band_from_hz: 0.,
         band_to_hz: Some(band_to_hz),
         max_order,
-    }
+    })
     .plans(Settings {
         sample_rate_hz: 48_000,
         block_frames: 127,

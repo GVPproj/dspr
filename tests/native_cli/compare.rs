@@ -1,4 +1,7 @@
 use super::*;
+
+#[path = "compare_response.rs"]
+mod response;
 use std::f64::consts::{PI, SQRT_2};
 use wav_fixture::{HASH, PULSES, pcm};
 

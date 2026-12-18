@@ -67,6 +67,9 @@ fn compare_requires_two_explicit_builds_and_a_valid_input() {
         "<CANDIDATE>",
         "tone",
         "wav",
+        "response",
+        "noise",
+        "distortion",
         "--reference-class-id",
         "--candidate-class-id",
         "--map <REFERENCE> <CANDIDATE>",
@@ -79,6 +82,32 @@ fn compare_requires_two_explicit_builds_and_a_valid_input() {
     error(&["compare", "ref.vst3", "tone", "--json"], "usage");
     for (args, kind) in [
         (&["silence"][..], "usage"),
+        (
+            &["response", "--frequencies-hz", "1000,24000"],
+            "invalid_frequency",
+        ),
+        (
+            &[
+                "response",
+                "--from-hz",
+                "10",
+                "--to-hz",
+                "200",
+                "--points",
+                "257",
+            ],
+            "invalid_grid",
+        ),
+        (&["noise", "--fft-length", "99"], "invalid_fft"),
+        (
+            &[
+                "distortion",
+                "--levels-dbfs-peak=-18,-6",
+                "--frequency-hz",
+                "1001",
+            ],
+            "invalid_carrier",
+        ),
         (&["tone", "--frequency-hz", "24000"], "invalid_frequency"),
         (&["tone", "--set-normalized", "Gain=2"], "invalid_parameter"),
         (&["tone", "--map", "Gain=1"], "usage"),

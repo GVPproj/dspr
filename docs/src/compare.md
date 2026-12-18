@@ -145,12 +145,89 @@ RMS is half the pulse magnitude.
   displays alone cannot prove two controls serve the same purpose.
   [Inspect](measure.md#change-one-control) both effects before pairing them.
 
+## Compare frequency responses
+
+Use `response` for a [stepped sine](curves.md) and `noise` for
+[H1](noise.md). Both compare **gain at the same frequency**, not output
+RMS or subtracted samples. Try a unity reference against a low-pass filter:
+
+```sh
+out=$(mktemp -d)
+ref=target/fixtures/gain/plughost-test-delay.vst3
+cand=target/fixtures/lowpass/plughost-test-delay.vst3
+dspr compare "$ref" "$cand" response --frequencies-hz 100,1000,2200,10000 \
+  --artifacts "$out/tones" --json > "$out/tones.json"
+jq '.summary' "$out/tones.json"
+open "$out/tones/case-1-compare-response.svg"
+```
+
+Each frequency gets two fresh instances. At 48 kHz the example filter
+computes `y[n] = 0.25 x[n] + 0.75 y[n−1]`. Expect **−12.74 dB** at
+10 kHz, the largest absolute change. Both channels have **6.55 dB** RMS
+error (±0.01 dB). That’s the square root of the mean of the four squared
+dB differences, **not** the gain of a broadband signal. Each requested
+point counts once, even on a log grid or if repeated.
+
+For a denser comparison, share one seeded input across the pair. Look at
+five 10 Hz bins around 1 kHz. Source limits and the scored FFT band are
+separate; both default to 20–20,000 Hz here.
+
+```sh
+dspr compare "$ref" "$cand" noise --seed 42 --measure-ms 2000 \
+  --window hann --overlap-frames 2400 --band-from-hz 980 --band-to-hz 1020 \
+  --artifacts "$out/noise" --json > "$out/noise.json"
+jq '.points[0].response[] | select(.bin == 100)' "$out/noise.json"
+```
+
+Expect about **−0.81 dB** (±0.01 dB) and **−0.36 rad** at 1 kHz.
+Check both sides’ coherence before interpreting the slope. Phase differences
+wrap to the shortest angle. Delay differences subtract two supported
+[group delays](sweep.md#read-phase-and-group-delay) in seconds, so the
+first and last bins have no delay difference. Neither calculation removes
+any delay beyond the latency each build declared.
+
+Each FFT bin counts once, so changing the grid changes the weighting.
+Don’t mix H1 and stepped results. Both plots show paired readings and
+signed differences without interpolation. Missing gains leave gaps and
+exit 2: check `included` against `total` for each channel. The summary
+uses only paired gains and has no score if none qualify. Try
+`--band-from-hz 0`: bins below 20 Hz have no source excitation.
+
+## Compare distortion across drive levels
+
+Does more distortion come with more gain? Compare `x + x³` with `x + 2x³`
+on coherent 1 kHz tones, in order, with one 24,000-frame rectangular FFT
+after 24,000 frames of settling:
+
+```sh
+out=$(mktemp -d)
+dspr compare target/fixtures/cubic/plughost-test-delay.vst3 \
+  target/fixtures/cubic-strong/plughost-test-delay.vst3 distortion \
+  --levels-dbfs-peak=-12.0412,-6.0206 --max-order 3 --band-to-hz 20000 \
+  --artifacts "$out/drives" --json > "$out/drives.json"
+jq '.points[1].distortion[0]' "$out/drives.json"
+open "$out/drives/case-1-compare-distortion.svg"
+```
+
+At the second drive (peak 0.5), the third harmonic doubles: **+6.02 dB**
+in absolute peak level. But the fundamental gains **1.27 dB**, so H3
+relative to that fundamental rises only **4.75 dB**. THD goes from
+**5.26% to 9.09%**, a change of **+3.83 percentage points**. Expect
+THD+N to agree here within 0.01 percentage points. H2 is unresolved:
+neither its level nor its difference is zero. See the
+[distortion rules](distortion.md) for floors, foldback and band limits.
+
+These comparisons use the same strict controls or explicit map as a null
+test. A missing fundamental exits 2; unresolved harmonics alone do not.
+Check every point for errors before drawing conclusions about a curve.
+
 ## Compare your own builds
 
 [Inspect](measure.md#change-one-control) both trusted bundles first. For
 multiple effects select each class with `--reference-class-id` and
-`--candidate-class-id`. Use the same tone flags or WAV arguments and
-measurement settings as `dspr measure`. In strict mode (no `--map`), each
+`--candidate-class-id`. Use the corresponding probe flags and
+measurement settings from `dspr measure`, noting the narrower default
+analysis band for noise comparisons. In strict mode (no `--map`), each
 `--set` or `--set-normalized` applies to **both** sides. The requested
 controls and all editable parameter IDs, titles, effective normalized
 values and display readings must match, even for untouched knobs. Equivalent

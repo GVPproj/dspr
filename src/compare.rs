@@ -1,15 +1,50 @@
-//! Sample subtraction in input time. The caller removes declared latency once,
-//! before comparison. No gain matching, delay estimation or shifting is performed.
+//! Compare samples or paired response and distortion readings in input time.
+//! The caller removes declared latency once. Never match gain or shift outputs
+//! to improve agreement; a reported group delay is not a correction.
 
+mod distortion;
 mod mapping;
+mod plot;
+mod response;
 mod run;
+
+use response::Response;
 pub use run::{Comparison, Report};
+use run::{Kind, Point};
 
 use crate::host::Diagnostic;
 use crate::measurement::{Levels, measure, measure_f64};
 use crate::probe::{self, Layout};
 use serde::Serialize;
 use std::ops::Range;
+
+/// A signed metric difference in the readings' own scale. Keep the missing
+/// side and its reason even when the other measurement succeeded.
+#[derive(Clone, Copy, Debug, Serialize)]
+struct Reading {
+    reference: Option<f64>,
+    candidate: Option<f64>,
+    delta: Option<f64>,
+    reference_unavailable: Option<&'static str>,
+    candidate_unavailable: Option<&'static str>,
+}
+
+impl Reading {
+    fn new(
+        reference: Option<f64>,
+        candidate: Option<f64>,
+        a: &'static str,
+        b: &'static str,
+    ) -> Self {
+        Self {
+            reference,
+            candidate,
+            delta: candidate.zip(reference).map(|(b, a)| b - a),
+            reference_unavailable: reference.is_none().then_some(a),
+            candidate_unavailable: candidate.is_none().then_some(b),
+        }
+    }
+}
 
 /// One observation, with half-open windows in frames from the start of the input.
 /// The caller validates the stimulus samples; comparison checks their fingerprint,
@@ -142,6 +177,24 @@ pub fn compare(
     reference: &Observation<'_>,
     candidate: &Observation<'_>,
 ) -> Result<Vec<ChannelComparison>, Diagnostic> {
+    validate_pair(reference, candidate)?;
+    let window = reference.measurement.clone();
+    Ok(reference
+        .channels
+        .iter()
+        .zip(&candidate.channels)
+        .map(|(a, b)| ChannelComparison {
+            channel: a.metrics.channel,
+            residual: residual(&a.output[window.clone()], &b.output[window.clone()]),
+            deltas: deltas(a.metrics, b.metrics),
+        })
+        .collect())
+}
+
+fn validate_pair(
+    reference: &Observation<'_>,
+    candidate: &Observation<'_>,
+) -> Result<(), Diagnostic> {
     let mismatch =
         |field| Diagnostic::invalid("incompatible_observations", format!("different {field}"));
     if !reference
@@ -185,16 +238,7 @@ pub fn compare(
     {
         return Err(error);
     }
-    Ok(reference
-        .channels
-        .iter()
-        .zip(&candidate.channels)
-        .map(|(a, b)| ChannelComparison {
-            channel: a.metrics.channel,
-            residual: residual(&a.output[window.clone()], &b.output[window.clone()]),
-            deltas: deltas(a.metrics, b.metrics),
-        })
-        .collect())
+    Ok(())
 }
 
 // Widen before subtracting so even opposite finite f32 extrema stay finite.
