@@ -23,6 +23,8 @@ mod curves;
 mod distortion;
 #[path = "native_cli/dynamics.rs"]
 mod dynamics;
+#[path = "native_cli/grid.rs"]
+mod grid;
 #[path = "native_cli/lines.rs"]
 mod lines;
 #[path = "native_cli/measure.rs"]

@@ -1,7 +1,7 @@
 //! A map is an ordered list of edits, not a relaxation of the strict ID check.
 //! Bind rows to settings from the actual renders, never a separate inspection.
 
-use crate::controls::{Mode, Overrides, Readback, Request};
+use crate::controls::{Mode, Origin, Overrides, Readback, Request};
 use crate::host::Diagnostic;
 use crate::probe::{EffectiveParameter, editable_controls};
 use clap::Args;
@@ -82,15 +82,13 @@ impl Mapping {
                 if text == "-" {
                     return Ok(None);
                 }
-                let (mode, edit) = match text.strip_prefix("normalized:") {
-                    Some(edit) => (Mode::Normalized, edit),
-                    None => (Mode::Display, text),
-                };
-                let mut request = Request::parse(mode, edit.into()).map_err(|mut error| {
-                    error.message = format!("map row {row} {name}: {}", error.message);
-                    error
-                })?;
-                request.map_row = Some(row);
+                let (mode, edit) = Mode::inline(text);
+                let request = Request::parse(mode, edit.into(), Origin::MapRow(row)).map_err(
+                    |mut error| {
+                        error.message = format!("map row {row} {name}: {}", error.message);
+                        error
+                    },
+                )?;
                 edits[role as usize].push(request.clone());
                 Ok(Some(Endpoint {
                     request,
@@ -118,7 +116,7 @@ impl Mapping {
 pub(super) fn record(rows: &mut [Row], role: Role, parameters: &[EffectiveParameter]) {
     for p in parameters {
         let Some(setting) = &p.setting else { continue };
-        let Some(index) = setting.original.map_row else {
+        let Origin::MapRow(index) = setting.original.origin else {
             continue;
         };
         let row = &mut rows[index - 1];

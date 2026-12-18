@@ -60,6 +60,53 @@ fn error(args: &[&str], kind: &str) {
 }
 
 #[test]
+fn grids_validate_axes_and_aggregate_work_before_opening_a_bundle() {
+    let help = run(&["grid", "--help"], 0);
+    for flag in [
+        "--axis",
+        "normalized:",
+        "--jobs",
+        "--checkpoint",
+        "--resume",
+        "--seed",
+        "--fft-length",
+    ] {
+        assert!(help.contains(flag), "{help}");
+    }
+    for (flags, kind) in [
+        ("", "usage"),
+        ("--axis A", "invalid_grid"),
+        ("--axis A=1,,2", "invalid_parameter"),
+        ("--axis normalized:A=0,1,NaN", "invalid_parameter"),
+        ("--axis normalized:A=0,1.1", "invalid_parameter"),
+        ("--axis normalized:A=.5,0.50", "invalid_grid"),
+        ("--axis A=foo,foo", "invalid_grid"),
+        ("--axis A=1 --axis normalized:title:A=0", "invalid_grid"),
+        ("--axis A=1 --jobs 0", "usage"),
+        ("--axis A=1 --jobs 5", "usage"),
+        ("--axis A=1 --resume", "usage"),
+        ("--axis A=1 --fft-length 3", "invalid_fft"),
+        ("--axis A=1 --level-dbfs-rms -1", "invalid_level"),
+        (
+            "--axis A=1,2,3,4,5,6,7,8,9,10,11 --settle-ms 0 --measure-ms 60000",
+            "invalid_grid",
+        ),
+        (
+            "--axis A=1,2,3,4 --axis B=1,2,3,4 --fft-length 65536 --measure-ms 6000",
+            "invalid_grid",
+        ),
+        (
+            "--axis A=1,2,3,4,5 --axis B=1,2,3,4 --axis C=1,2,3,4 --axis D=1,2,3,4",
+            "invalid_grid",
+        ),
+    ] {
+        let mut args = vec!["grid", "missing.vst3", "--json"];
+        args.extend(flags.split_whitespace());
+        error(&args, kind);
+    }
+}
+
+#[test]
 fn control_probes_are_explicit_and_bounded_before_loading() {
     let help = run(&["probe", "--help"], 0);
     for text in [
@@ -499,6 +546,10 @@ fn disabled_host_does_not_pretend_to_find_no_plugins() {
     }
     error(&["scan", "--json"], "no_host");
     error(&["inspect", "local.component", "--json"], "no_host");
+    error(
+        &["grid", "local.vst3", "--axis", "A=1,2", "--json"],
+        "no_host",
+    );
     for probe in ["tone", "silence", "step", "envelope"] {
         error(&["measure", "local.vst3", probe, "--json"], "no_host");
     }

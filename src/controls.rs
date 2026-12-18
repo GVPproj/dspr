@@ -15,20 +15,36 @@ pub enum Mode {
     Normalized,
 }
 
+impl Mode {
+    pub(crate) fn inline(edit: &str) -> (Self, &str) {
+        match edit.strip_prefix("normalized:") {
+            Some(text) => (Self::Normalized, text),
+            None => (Self::Display, edit),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Origin {
+    Override,
+    Axis,
+    /// One-based row of an explicit comparison, including side-only pins.
+    MapRow(usize),
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Request {
     pub mode: Mode,
     pub request: String,
     #[serde(skip)]
     selector: Selector,
-    /// One-based row of an explicit comparison, including side-only pins.
     #[serde(skip)]
-    pub(crate) map_row: Option<usize>,
+    pub(crate) origin: Origin,
     #[serde(skip)]
     value: Value,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Selector {
     Id(u64),
     Title(String),
@@ -62,7 +78,7 @@ impl Overrides {
     pub fn requests(self) -> Result<Vec<Request>, Diagnostic> {
         self.0
             .into_iter()
-            .map(|(mode, request)| Request::parse(mode, request))
+            .map(|(mode, request)| Request::parse(mode, request, Origin::Override))
             .collect()
     }
 }
@@ -74,7 +90,7 @@ pub(crate) enum Resolution {
 }
 
 impl Request {
-    pub(crate) fn parse(mode: Mode, request: String) -> Result<Self, Diagnostic> {
+    pub(crate) fn parse(mode: Mode, request: String, origin: Origin) -> Result<Self, Diagnostic> {
         let error =
             |reason: &str| Diagnostic::invalid("invalid_parameter", format!("{request}: {reason}"));
         let (key, text) = request
@@ -115,15 +131,27 @@ impl Request {
             mode,
             request,
             selector,
-            map_row: None,
+            origin,
             value,
         })
     }
 
+    pub(crate) fn same_selector(&self, other: &Self) -> bool {
+        self.selector == other.selector
+    }
+
+    pub(crate) fn same_value(&self, other: &Self) -> bool {
+        match (&self.value, &other.value) {
+            (Value::Normalized(a), Value::Normalized(b)) => a == b,
+            (Value::Display(a), Value::Display(b)) => a.equivalent(&b.text, None),
+            _ => false,
+        }
+    }
+
     pub(crate) fn description(&self) -> String {
-        match self.map_row {
-            Some(row) => format!("map row {row} ({})", self.request),
-            None => self.request.clone(),
+        match self.origin {
+            Origin::MapRow(row) => format!("map row {row} ({})", self.request),
+            _ => self.request.clone(),
         }
     }
 
@@ -195,10 +223,10 @@ impl Request {
                     .filter(|c| c.label.as_deref().is_some_and(matches));
                 let choice = choices.next();
                 let rejected = |reason: &str| {
-                    let prefix = if self.map_row.is_some() {
-                        "normalized:"
-                    } else {
-                        "--set-normalized "
+                    let prefix = match self.origin {
+                        Origin::MapRow(_) => "normalized:",
+                        Origin::Axis => "--axis normalized:",
+                        Origin::Override => "--set-normalized ",
                     };
                     self.error(&format!(
                         "#{} {}: {reason}; use {prefix}id:{}=VALUE",

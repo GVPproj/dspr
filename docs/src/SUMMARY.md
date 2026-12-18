@@ -16,6 +16,7 @@
 - [Test a build](test.md)
 - [Plot a curve](curves.md)
 - [Check a filter with noise](noise.md)
+- [Sweep fixed EQ settings](grid.md)
 - [Find a delay with an impulse](impulse.md)
 - [Recover an impulse and read group delay](sweep.md)
 - [Measure settling and compressor timing](dynamics.md)

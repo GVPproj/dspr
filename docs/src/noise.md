@@ -29,6 +29,9 @@ With this stereo fixture the input SHA-256 was
 `17b0b6e7d78b399f449cab59520e42030dff2df5b3ee328230911ba0cbc6cdc9`.
 Check your own fingerprint before comparing runs.
 
+To compare multiple settings on the same noise samples, run a
+[grid of fixed controls](grid.md).
+
 ## Cross-check with stepped tones
 
 ```sh

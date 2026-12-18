@@ -14,6 +14,7 @@ enum Report {
     Inspect(Inspection),
     Probe(dspr::control_probe::Report),
     Measure(Box<dspr::probe::Report>),
+    Grid(Box<dspr::grid::Report>),
     Render(dspr::render::Report),
     Compare(Box<dspr::compare::Report>),
     Curve(curve::Report),
@@ -78,6 +79,7 @@ fn execute(command: Command, artifacts: &mut Artifacts) -> Result<Report, Diagno
                 )?),
             }
         }
+        Command::Grid(options) => Report::Grid(Box::new(options.run()?)),
         Command::Render(options) => Report::Render(options.run()?),
         Command::Compare(options) => Report::Compare(Box::new(options.run(artifacts)?)),
         Command::Test { suite, plugin, .. } => Report::Test(suite::run_with_artifacts(
@@ -116,6 +118,7 @@ impl Document {
             Report::Curve(r) => r.exit_code(),
             Report::Test(r) => r.exit_code,
             Report::Probe(r) => r.exit_code(),
+            Report::Grid(r) => r.exit_code,
             Report::Render(r) => r.exit_code(),
             Report::Measure(r) => match &r.rejection {
                 Some(error) => error.exit,
@@ -133,6 +136,7 @@ impl Document {
         match &self.report {
             Report::Error { error } => eprintln!("{}: {}", error.kind, error.message),
             Report::Measure(r) => print_measurement(r),
+            Report::Grid(r) => r.print(),
             Report::Render(r) => r.print(),
             Report::Compare(r) => r.print(),
             Report::Curve(r) => r.print(),

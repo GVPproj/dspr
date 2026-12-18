@@ -71,6 +71,13 @@ dspr measure "$plugin" tone --class-id "$class_id" --json
   by channel and **bin number**, not array position. Quote gain with coherence
   and check `spectrum.estimator`. Cross-check with stepped `response` using
   `points[].fundamental`, not broadband RMS gain. Note level differences.
+- **Fixed control grid:** use `dspr grid "$plugin" --seed 42 --json` with
+  verified axes like `--axis normalized:Gain=1,0.5` and
+  `--axis 'Frequency=1000 Hz,5000 Hz'`. Check `experiment`, each point’s
+  `exit_code` and effective parameters.
+  Join `rows` by `columns` and one-based `point_index` to `points[].index`.
+  Failed points have no rows. Only use `--checkpoint DIR` with permission;
+  `--resume` verifies saved successes and retries failures.
 - **Sweep:** match law, endpoints, level, fades, tail and regularization.
   Check `valid_bands_hz` and `unavailable` before reading signed lags from
   `origin_frame`. Even unity can ring. For truncation extend the tail and
