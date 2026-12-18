@@ -11,7 +11,7 @@
 +const LEVEL_READONLY: bool = matches!(env!("DSPR_DELAY").as_bytes(), b"level-readonly");
 +const LEVEL_UNITS: bool = matches!(env!("DSPR_DELAY").as_bytes(), b"level-units");
 +const LEVEL: bool = DISPLAY_DRIFT || LEVEL_READONLY || LEVEL_UNITS
-+    || matches!(env!("DSPR_DELAY").as_bytes(), b"level" | b"level-drift");
++    || matches!(env!("DSPR_DELAY").as_bytes(), b"level" | b"level-drift" | b"rounded" | b"unreadable");
 +const DISPLAY_ID: ParamID = if LEVEL { 1 } else { GAIN };
 +const COMPRESSOR: bool = matches!(env!("DSPR_DELAY").as_bytes(), b"compressor");
 +const TIMING: bool = matches!(env!("DSPR_DELAY").as_bytes(), b"timing" | b"slow");
@@ -420,13 +420,26 @@
 +        let (_, to_normalized) = conversions(id);
 +        to_normalized(value)
      }
-@@ -945,2 +1198,5 @@
+@@ -917,2 +1170,11 @@
+-        lock(&self.values).get(id as usize).copied().unwrap_or(0.0)
++        let value = lock(&self.values).get(id as usize).copied().unwrap_or(0.0);
++        // A continuous control with a coarser controller readback than its parser.
++        if id == DISPLAY_ID {
++            match env!("DSPR_DELAY") {
++                "rounded" => return (value * 1000.0).round() / 1000.0,
++                "unreadable" => return f64::NAN,
++                _ => {}
++            }
++        }
++        value
+     }
+@@ -945,2 +1207,5 @@
          };
 +        if LEVEL_UNITS && id == GAIN && changed {
 +            self.metadata_changed();
 +        }
          let handler = lock(&self.handler).clone();
-@@ -1023,3 +1279,5 @@
+@@ -1023,3 +1288,5 @@
 -struct Factory;
 -
 +struct Factory {
@@ -434,12 +447,12 @@
 +}
 +
  impl Class for Factory {
-@@ -1040,3 +1298,3 @@
+@@ -1040,3 +1307,3 @@
      unsafe fn countClasses(&self) -> int32 {
 -        1
 +        self.classes.len() as int32
      }
-@@ -1044,11 +1302,11 @@
+@@ -1044,11 +1311,11 @@
      unsafe fn getClassInfo(&self, index: int32, info: *mut PClassInfo) -> tresult {
 -        if index != 0 {
 +        let Some(class) = self.classes.get(index as usize) else {
@@ -455,7 +468,7 @@
 -        copy_c(variant().name(), &mut info.name);
 +        copy_c(class.name, &mut info.name);
          kResultOk
-@@ -1063,12 +1321,13 @@
+@@ -1063,12 +1330,13 @@
          // SAFETY: the host passes a 16-byte class ID.
 -        if unsafe { *(cid as *const TUID) } != class_id() {
 +        let cid = unsafe { *(cid as *const TUID) };
@@ -473,7 +486,7 @@
 -            ComWrapper::new(Delay::<NoLearn>::new()).to_com_ptr::<FUnknown>()
 +            ComWrapper::new(Delay::<NoLearn>::new(class)).to_com_ptr::<FUnknown>()
          };
-@@ -1086,13 +1345,13 @@
+@@ -1086,13 +1354,13 @@
      unsafe fn getClassInfo2(&self, index: int32, info: *mut PClassInfo2) -> tresult {
 -        if index != 0 {
 +        let Some(class) = self.classes.get(index as usize) else {
@@ -492,13 +505,13 @@
 -        copy_c("Fx|Delay", &mut info.subCategories);
 +        copy_c(class.categories, &mut info.subCategories);
          copy_c("plughost", &mut info.vendor);
-@@ -1107,2 +1366,5 @@
+@@ -1107,2 +1375,5 @@
  extern "C" fn bundleEntry(_bundle: *mut c_void) -> bool {
 +    if let Some(path) = std::env::var_os("DSPR_LOAD_SENTINEL") {
 +        return std::fs::write(path, b"loaded\n").is_ok();
 +    }
      true
-@@ -1186,2 +1448,2 @@
+@@ -1186,2 +1457,2 @@
 -    ComWrapper::new(Factory)
 +    ComWrapper::new(Factory { classes: classes() })
          .to_com_ptr::<IPluginFactory>()

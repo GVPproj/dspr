@@ -47,6 +47,13 @@ pub enum Command {
         #[command(subcommand)]
         probe: crate::curve::Measurement,
     },
+    /// Save a trusted effect's output on a supplied WAV to a new float32 WAV.
+    ///
+    /// Keep the input rate, mono or stereo layout and exact frame count. Remove
+    /// declared latency once, with no settling trim, extra tail, normalization
+    /// or clipping. Input plus latency must fit in 2,880,000 frames.
+    #[command(after_help = "Example: dspr render ./Filter.vst3 input.wav --output wet.wav --json")]
+    Render(crate::render::Render),
     /// Compare two trusted builds on the same input, candidate minus reference.
     ///
     /// Render each point once per build in fresh helpers. By default both sides must
@@ -90,6 +97,18 @@ pub enum Command {
         /// Search only this directory and its subdirectories instead.
         dir: Option<PathBuf>,
     },
+    /// Probe 1–32 independent control requests on a trusted effect.
+    ///
+    /// Unlike inspect, this edits one control per fresh instance. Repeat --set
+    /// or --set-normalized to sample positions. Check before processing and
+    /// after each 512-frame block of 100 ms silence at 48 kHz plus latency.
+    /// Mismatches are observations, not verified settings. Samples cannot
+    /// establish the full range or resolution.
+    #[command(
+        mut_arg("set", |a| a.help("Probe display text by exact title or host ID, even if formatting rounds it (repeatable).")),
+        after_help = "Example: dspr probe ./Filter.vst3 --set-normalized Gain=0.5 --set 'Gain=3.75 dB' --json"
+    )]
+    Probe(crate::control_probe::Options),
     /// List effects, main bus layouts and host parameters for one bundle.
     ///
     /// Loads plugin code in a helper, not a sandbox. Only inspect trusted builds.

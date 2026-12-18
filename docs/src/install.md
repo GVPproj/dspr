@@ -59,8 +59,8 @@ folder. Bash and Zsh completions are under `share/` too.
 
 ## Find an effect
 
-`dspr scan` lists candidates without loading them. Only inspect, measure
-or test plugins you trust. The helper runs plugin code and isn’t a sandbox.
+`dspr scan` lists candidates without loading them. Only load
+plugins you trust. The helper runs plugin code and isn’t a sandbox.
 
 ## Remove the download
 

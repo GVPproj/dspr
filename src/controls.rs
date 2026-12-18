@@ -152,6 +152,17 @@ impl Request {
         p: &Parameter,
         convert: impl FnOnce(&str) -> Result<(f64, Option<String>), Diagnostic>,
     ) -> Result<Setting, Diagnostic> {
+        self.resolve_position(p, convert, true)
+    }
+
+    /// Only a deliberate control probe can audition a finite position whose
+    /// formatter disagrees with the request. Verification still records it.
+    pub(crate) fn resolve_position(
+        &self,
+        p: &Parameter,
+        convert: impl FnOnce(&str) -> Result<(f64, Option<String>), Diagnostic>,
+        require_round_trip: bool,
+    ) -> Result<Setting, Diagnostic> {
         if !p.editable {
             return Err(self.error(&format!("#{} {} is read-only", p.id, p.title)));
         }
@@ -203,7 +214,7 @@ impl Request {
                     })?;
                     if !(0.0..=1.0).contains(&value)
                         || grid(value) != value
-                        || !label.as_deref().is_some_and(matches)
+                        || (require_round_trip && !label.as_deref().is_some_and(matches))
                     {
                         return Err(rejected(&format!(
                             "cannot verify conversion to {value} ({})",

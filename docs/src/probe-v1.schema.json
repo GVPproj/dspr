@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "dspr control probe, version 1",
+  "type": "object",
+  "required": ["version"],
+  "properties": { "version": { "const": 1 } },
+  "unevaluatedProperties": false,
+  "oneOf": [
+    { "required": ["error"], "properties": { "error": { "$ref": "measure-v1.schema.json#/properties/error" } } },
+    { "required": ["help"], "properties": { "help": { "type": "string" } } },
+    {
+      "required": ["tool_version", "os", "cpu", "settings", "stimulus", "sampling_limit", "samples"],
+      "properties": {
+        "tool_version": { "type": "string" }, "os": { "type": "string" }, "cpu": { "type": "string" },
+        "settings": {
+          "$ref": "measure-v1.schema.json#settings",
+          "properties": {
+            "sample_rate_hz": { "const": 48000 }, "block_frames": { "const": 512 },
+            "settle_ms": { "const": 0 }, "measure_ms": { "const": 100 }
+          }
+        },
+        "stimulus": { "const": "silence" },
+        "sampling_limit": { "type": "string", "minLength": 1 },
+        "samples": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/$defs/sample" } }
+      }
+    }
+  ],
+  "$defs": {
+    "reading": { "$ref": "measure-v1.schema.json#/$defs/parameter/properties/first_mismatch" },
+    "sample": {
+      "type": "object", "additionalProperties": false,
+      "required": ["host_version", "plugin", "latency_frames", "starting_parameters", "control", "setting",
+        "resolved_display", "resolved_plain", "initial", "first_mismatch", "first_change", "first_unavailable_frame",
+        "final_readback", "first_non_finite", "diagnostics", "same_initial_as", "same_display_as", "linear_reference"],
+      "properties": {
+        "host_version": { "type": "string" },
+        "plugin": { "$ref": "measure-v1.schema.json#plugin" },
+        "latency_frames": { "type": "integer", "minimum": 0, "maximum": 2875200 },
+        "starting_parameters": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "$ref": "measure-v1.schema.json#/$defs/parameter",
+            "properties": { "setting": false, "first_mismatch": false }
+          }
+        },
+        "control": { "$ref": "catalog-v1.schema.json#/definitions/parameter", "properties": { "editable": { "const": true } } },
+        "setting": { "$ref": "measure-v1.schema.json#/$defs/parameter/properties/setting" },
+        "resolved_display": { "type": ["string", "null"] },
+        "resolved_plain": { "type": ["number", "null"] },
+        "initial": { "$ref": "#/$defs/reading", "properties": { "processed_frames": { "const": 0 } } },
+        "first_mismatch": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/reading" }] },
+        "first_change": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/reading", "properties": { "processed_frames": { "minimum": 1 } } }] },
+        "first_unavailable_frame": { "type": ["integer", "null"], "minimum": 0, "maximum": 2880000 },
+        "final_readback": { "$ref": "#/$defs/reading", "properties": { "processed_frames": { "minimum": 4800 } } },
+        "first_non_finite": { "$ref": "measure-v1.schema.json#first_non_finite" },
+        "diagnostics": { "type": "array", "items": { "type": "string" } },
+        "same_initial_as": { "type": ["integer", "null"], "minimum": 1, "maximum": 31 },
+        "same_display_as": { "type": ["integer", "null"], "minimum": 1, "maximum": 31 },
+        "linear_reference": { "type": ["number", "null"] }
+      }
+    }
+  }
+}

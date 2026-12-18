@@ -15,6 +15,8 @@ mod artifacts;
 mod compare;
 #[path = "support/contract.rs"]
 mod contract;
+#[path = "native_cli/control_probe.rs"]
+mod control_probe;
 #[path = "native_cli/curves.rs"]
 mod curves;
 #[path = "native_cli/distortion.rs"]
@@ -27,6 +29,8 @@ mod lines;
 mod measure;
 #[path = "native_cli/regression.rs"]
 mod regression;
+#[path = "native_cli/render.rs"]
+mod render;
 #[path = "native_cli/smoke.rs"]
 mod smoke;
 #[path = "native_cli/suite.rs"]

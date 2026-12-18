@@ -128,7 +128,7 @@ pub(super) fn display(
     }
 }
 
-fn parameter(
+pub(super) fn parameter(
     chain: &mut Chain,
     info: ParameterInfo,
     normalized: Option<f64>,

@@ -23,6 +23,38 @@ fn fingerprint(bundle: &Path) -> Result<String, Diagnostic> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
+#[path = "control_probe.rs"]
+mod control_probe;
+pub(in crate::host) use control_probe::probe_control;
+
+fn prepare(chain: &mut Chain, plan: &Plan) -> Result<(), Diagnostic> {
+    let settings = &plan.settings;
+    let layout = match settings.layout {
+        Layout::Mono => plughost::Layout::Mono,
+        Layout::Stereo => plughost::Layout::Stereo,
+    };
+    let config = chain.main_bus_config(
+        f64::from(settings.sample_rate_hz),
+        settings.block_frames as usize,
+        layout,
+        &[layout],
+    )?;
+    chain.prepare_audio(&config)?;
+    Ok(())
+}
+
+fn identity(chain: &Chain, bundle: &super::Bundle, binary_sha256: String) -> Plugin {
+    let class = &chain.plugins()[0];
+    Plugin {
+        bundle: bundle.path.clone(),
+        format: bundle.format,
+        class_id: class.id.class_id().as_str().to_owned(),
+        name: class.name.clone(),
+        plugin_version: (!class.version.is_empty()).then(|| class.version.clone()),
+        binary_sha256,
+    }
+}
+
 pub(in crate::host) fn render(
     path: &Path,
     class_id: Option<&str>,
@@ -37,18 +69,7 @@ pub(in crate::host) fn render(
     let mut prepared = None;
     let result = with_deadline(|options| {
         with_instance(&bundle.helper, options, selected, |chain| {
-            let settings = &plan.settings;
-            let layout = match settings.layout {
-                Layout::Mono => plughost::Layout::Mono,
-                Layout::Stereo => plughost::Layout::Stereo,
-            };
-            let config = chain.main_bus_config(
-                f64::from(settings.sample_rate_hz),
-                settings.block_frames as usize,
-                layout,
-                &[layout],
-            )?;
-            chain.prepare_audio(&config)?;
+            prepare(chain, plan)?;
             let mut edits = Edits::default();
             if let Err(error) = configure(chain, controls, &mut edits) {
                 if error.exit != 2 {
@@ -57,16 +78,8 @@ pub(in crate::host) fn render(
                 edits.rejection = Some(error);
             }
             let latency_frames = chain.latency();
-            let class = &chain.plugins()[0];
-            let plugin = Plugin {
-                bundle: bundle.path.clone(),
-                format: bundle.format,
-                class_id: class.id.class_id().as_str().to_owned(),
-                name: class.name.clone(),
-                plugin_version: (!class.version.is_empty()).then(|| class.version.clone()),
-                binary_sha256,
-            };
-            if plan.comparison && edits.rejection.is_none() {
+            let plugin = identity(chain, &bundle, binary_sha256);
+            if plan.strict_controls && edits.rejection.is_none() {
                 let mut parameters = read_parameters(chain, &mut edits)?;
                 for p in &mut parameters {
                     p.setting = edits.by_id.get(&p.id).map(|edit| edit.setting.clone());
@@ -84,12 +97,23 @@ pub(in crate::host) fn render(
             // Don't start a rejected experiment. If readback drifts during the
             // render, finish this one pass so no audio faults are hidden.
             let audio = if edits.rejection.is_none() {
+                let initial = prepared
+                    .as_ref()
+                    .map(|state| crate::probe::editable_controls(&state.parameters))
+                    .transpose()?;
                 Some(process_blocks(
                     chain,
                     plan,
                     latency_frames,
-                    &mut edits,
-                    prepared.as_ref(),
+                    |chain, end| {
+                        edits.check_boundary(chain, end)?;
+                        if let Some(initial) = &initial
+                            && edits.rejection.is_none()
+                        {
+                            edits.rejection = check_controls(chain, initial, &mut edits)?;
+                        }
+                        Ok(())
+                    },
                 )?)
             } else {
                 None
@@ -124,12 +148,8 @@ fn process_blocks(
     chain: &mut Chain,
     plan: &Plan,
     latency: u32,
-    edits: &mut Edits,
-    prepared: Option<&Rendered>,
+    mut check_boundary: impl FnMut(&mut Chain, usize) -> Result<(), Diagnostic>,
 ) -> Result<Audio, Diagnostic> {
-    let initial = prepared
-        .map(|state| crate::probe::editable_controls(&state.parameters))
-        .transpose()?;
     Process::<f32>::begin_render(chain)?;
     let mut input = plan.input(latency)?;
     let body = input[0].len();
@@ -163,12 +183,7 @@ fn process_blocks(
             &events,
             &mut produced,
         )?;
-        edits.check_boundary(chain, end)?;
-        if let Some(initial) = &initial
-            && edits.rejection.is_none()
-        {
-            edits.rejection = check_controls(chain, initial, edits)?;
-        }
+        check_boundary(chain, end)?;
         if chain.latency() != latency {
             return Err(Diagnostic::invalid(
                 "unavailable_window",
@@ -349,12 +364,7 @@ impl Edits {
             if edit.first_mismatch.is_some() {
                 continue;
             }
-            let value = match chain.parameter_value(0, id).map_err(Diagnostic::from) {
-                Ok(value) => value,
-                // A disappeared parameter is an unverifiable setting, not a helper failure.
-                Err(error) if error.exit == 2 => None,
-                Err(error) => return Err(error),
-            };
+            let value = read_value(chain, id)?;
             // Strict comparisons check the remaining displays in check_controls.
             let label = match value {
                 Some(v)
@@ -369,6 +379,27 @@ impl Edits {
         }
         Ok(())
     }
+}
+
+fn read_value(chain: &mut Chain, id: u64) -> Result<Option<f64>, Diagnostic> {
+    match chain.parameter_value(0, id).map_err(Diagnostic::from) {
+        Ok(value) => Ok(value),
+        // A disappeared parameter is an unverifiable setting, not a helper failure.
+        Err(error) if error.exit == 2 => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn apply(chain: &mut Chain, request: &Request, id: u64, resolved: f64) -> Result<(), Diagnostic> {
+    chain.set_parameter(0, id, resolved).map_err(|e| {
+        let mut error = Diagnostic::from(e);
+        error.message = format!(
+            "{}: #{id} resolved {resolved}: {}",
+            request.description(),
+            error.message
+        );
+        error
+    })
 }
 
 fn configure(chain: &mut Chain, controls: &[Request], edits: &mut Edits) -> Result<(), Diagnostic> {
@@ -408,15 +439,7 @@ fn configure(chain: &mut Chain, controls: &[Request], edits: &mut Edits) -> Resu
                 first_mismatch: None,
             },
         );
-        chain.set_parameter(0, id, resolved).map_err(|e| {
-            let mut error = Diagnostic::from(e);
-            error.message = format!(
-                "{}: #{id} resolved {resolved}: {}",
-                request.description(),
-                error.message
-            );
-            error
-        })?;
+        apply(chain, request, id, resolved)?;
     }
     // A later edit (for instance, changing program) can undo an earlier one.
     edits.check_boundary(chain, 0)

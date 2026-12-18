@@ -310,9 +310,9 @@ pub struct Plan {
     /// Decoded WAV or a generated stimulus prepared once for two renders.
     #[serde(skip)]
     prepared: Option<std::sync::Arc<[Vec<f32>]>>,
-    /// Compare requires stable readback even for controls without an override.
+    /// Comparisons and WAV exports require stable readback for every editable control.
     #[serde(skip)]
-    pub(crate) comparison: bool,
+    pub(crate) strict_controls: bool,
     pub settling: Range<usize>,
     pub measurement: Range<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -362,7 +362,7 @@ impl Plan {
             self.prepared = Some(input.into());
             digest
         };
-        self.comparison = true;
+        self.strict_controls = true;
         Ok(([self.clone(), self], digest))
     }
 
@@ -372,7 +372,7 @@ impl Plan {
             probe,
             source: None,
             prepared: None,
-            comparison: false,
+            strict_controls: false,
             settling: 0..measurement.start,
             measurement,
             fft: None,
@@ -474,6 +474,25 @@ impl Plan {
 
     pub(crate) fn output_window(&self, latency: usize) -> Range<usize> {
         self.measurement.start + latency..self.measurement.end + latency
+    }
+
+    /// Compare decoded samples bit for bit, including signed zeros and channel order.
+    pub(crate) fn matches_prepared(&self, channels: &[impl AsRef<[f32]>]) -> bool {
+        let Some(prepared) = &self.prepared else {
+            return false;
+        };
+        channels.len() == prepared.len()
+            && channels
+                .iter()
+                .zip(prepared.iter())
+                .all(|(channel, expected)| {
+                    let actual = channel.as_ref();
+                    actual.len() == expected.len()
+                        && actual
+                            .iter()
+                            .zip(expected)
+                            .all(|(a, b)| a.to_bits() == b.to_bits())
+                })
     }
 
     /// Prepare one buffer per channel. Latency flush is not part of the input.
@@ -583,7 +602,7 @@ pub(crate) fn editable_controls(
     Ok(controls)
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct ReadbackMismatch {
     /// Raw output frames completed when the mismatch was observed, not the instant of change.
     pub processed_frames: usize,
@@ -710,17 +729,8 @@ pub fn analyze_channels(
         )
     };
     let input = inputs[0].as_ref();
-    if let Some(prepared) = &plan.prepared {
-        let matches = inputs.len() == prepared.len()
-            && inputs.iter().zip(prepared.iter()).all(|(input, expected)| {
-                let actual = input.as_ref();
-                actual.len() == expected.len()
-                    && actual
-                        .iter()
-                        .zip(expected)
-                        .all(|(a, b)| a.to_bits() == b.to_bits())
-            });
-        if !matches {
+    if plan.prepared.is_some() {
+        if !plan.matches_prepared(inputs) {
             return Err(missing());
         }
     } else if inputs.iter().skip(1).any(|s| s.as_ref() != input) {
@@ -978,7 +988,7 @@ pub(crate) fn render(
         })
         .transpose()?;
     // Reports can span hundreds of independent pairs; retain no input buffers.
-    if plan.comparison && plan.source.is_none() {
+    if plan.strict_controls && plan.source.is_none() {
         plan.prepared = None;
     }
     let report = Report {

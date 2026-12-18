@@ -40,6 +40,7 @@ before individual controls.
 
 Check `error` and `first_mismatch` even if final readback looks right.
 A control can drift and return. Readings from a rejected edit are diagnostic only.
+[Probe the control](probe.md) to distinguish initial rounding from later changes.
 
 For a waveshaper, [compare harmonics across drive](distortion.md).
 RMS gain alone can’t distinguish a stronger third harmonic from added noise.
@@ -167,6 +168,7 @@ samples as interleaved little-endian float32, along with rate, layout,
 every file byte. Neither includes the filename. No audio is saved by
 default. With `--artifacts`, non-finite output saves the entire decoded
 input and raw output as float WAVs. Treat both as private.
+To save a successful output for listening, use [render](render.md) instead.
 
 ## Check for noise
 

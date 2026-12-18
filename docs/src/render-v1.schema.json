@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "dspr render v1",
+  "type": "object",
+  "required": ["version"],
+  "properties": { "version": { "const": 1 } },
+  "unevaluatedProperties": false,
+  "oneOf": [
+    {
+      "required": ["error"],
+      "properties": { "error": { "$ref": "measure-v1.schema.json#/properties/error" } }
+    },
+    {
+      "$ref": "measure-v1.schema.json#observation",
+      "required": ["destination", "output", "channels"],
+      "properties": {
+        "destination": { "type": "string", "minLength": 1 },
+        "output": {
+          "$ref": "measure-v1.schema.json#/$defs/source",
+          "properties": { "format": { "const": "float32" } }
+        },
+        "probe": { "const": { "type": "wav" } },
+        "settings": { "properties": { "settle_ms": { "const": 0 } } },
+        "settling": { "const": { "start": 0, "end": 0 } },
+        "measurement": { "properties": { "start": { "const": 0 }, "end": { "minimum": 1 } } },
+        "latency_frames": { "maximum": 2879999 },
+        "parameters": { "items": { "properties": {
+          "effective_normalized": { "type": "number" }, "first_mismatch": false
+        } } },
+        "channels": { "items": { "$ref": "measure-v1.schema.json#/$defs/finite_channel" } },
+        "first_non_finite": { "type": "null" }
+      }
+    }
+  ]
+}

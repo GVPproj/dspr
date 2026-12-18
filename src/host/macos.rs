@@ -4,7 +4,7 @@ mod discovery;
 mod inspection;
 #[path = "macos/measure.rs"]
 mod measure;
-pub(super) use measure::render;
+pub(super) use measure::{probe_control, render};
 
 use super::{
     BLOCK_FRAMES, Candidate, Diagnostic, Experiment, Format, GAIN_TOLERANCE_DB, Inspection, Render,
