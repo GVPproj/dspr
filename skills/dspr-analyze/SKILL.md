@@ -25,7 +25,8 @@ installed interface. If missing or `no_host`, ask for a hosting build or a repor
   with 1–32 independent `--set` or `--set-normalized` requests. Compare
   `resolved_display`, `initial`, `first_mismatch` and `final_readback`.
   Frame 0 precedes audio. A repeated display needn’t mean equal normalized
-  positions. Verify the intended setting with `measure` before relying on it.
+  positions. Check each sample’s `channels` and `first_non_finite`. Verify the
+  intended setting with `measure` before relying on it.
 
 For gain, start with a steady tone in the relevant band, with headroom and
 settling time. Add requested settings **before** running:
@@ -60,7 +61,8 @@ dspr measure "$plugin" tone --class-id "$class_id" --json
   Ask before using `--artifacts`: failed renders can save the entire input.
   Only when asked to save processed audio, use
   `dspr render "$plugin" "$input" --output "$new_file" --json`. Check exit 0,
-  frame count and output hashes. No extra tail; float peaks can exceed unity.
+  frame count and output hashes. On failure check both `error` and
+  `first_non_finite`. No extra tail; float peaks can exceed unity.
 - **Spectrum:** match FFT length, window, spacing, band and `fft.frames`.
   Distinguish sine peak, power density and integrated band RMS. A quiet
   output bin alone doesn’t establish gain.

@@ -14,7 +14,7 @@ enum Report {
     Inspect(Inspection),
     Probe(dspr::control_probe::Report),
     Measure(Box<dspr::probe::Report>),
-    Render(Box<dspr::render::Report>),
+    Render(dspr::render::Report),
     Compare(Box<dspr::compare::Report>),
     Curve(curve::Report),
     Test(suite::Report),
@@ -78,7 +78,7 @@ fn execute(command: Command, artifacts: &mut Artifacts) -> Result<Report, Diagno
                 )?),
             }
         }
-        Command::Render(options) => Report::Render(Box::new(options.run()?)),
+        Command::Render(options) => Report::Render(options.run()?),
         Command::Compare(options) => Report::Compare(Box::new(options.run(artifacts)?)),
         Command::Test { suite, plugin, .. } => Report::Test(suite::run_with_artifacts(
             &suite,
@@ -116,6 +116,7 @@ impl Document {
             Report::Curve(r) => r.exit_code(),
             Report::Test(r) => r.exit_code,
             Report::Probe(r) => r.exit_code(),
+            Report::Render(r) => r.exit_code(),
             Report::Measure(r) => match &r.rejection {
                 Some(error) => error.exit,
                 None => u8::from(

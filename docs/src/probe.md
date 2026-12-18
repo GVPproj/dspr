@@ -51,7 +51,14 @@ Here `initial` and `final_readback` both show 0.25. `first_mismatch` shows
 0.0625 after 512 frames. That’s the first **observed boundary**, not the exact
 instant the value changed. `first_change` records the first different position
 or display relative to `initial`, even if the initial edit already mismatched.
+Even a position change too small to affect the label counts as drift.
 Don’t use a recovered final value as evidence that a control held steady.
+
+Check each sample’s `channels` too. For this fixture, both outputs are
+silent. Output peak and RMS cover the 4,800 frames after declared latency.
+A non-finite sample anywhere in the raw output, including the latency
+prefix, increments that channel’s `non_finite_count` and makes its
+`output` null. Gain is undefined for silent input.
 
 ## Check a mapping
 

@@ -3,7 +3,7 @@
 use crate::controls::{Overrides, Setting};
 use crate::host::{self, Diagnostic, Parameter};
 use crate::probe::{
-    DEFAULT_SETTINGS, EffectiveParameter, Layout, Plan, Plugin, Probe, ReadbackMismatch as Reading,
+    BoundaryReading, Channel, DEFAULT_SETTINGS, EffectiveParameter, Layout, Plan, Plugin, Probe,
     SampleFault, Settings,
 };
 use clap::Args;
@@ -45,11 +45,12 @@ pub(crate) struct Sample {
     pub setting: Setting,
     pub resolved_display: Option<String>,
     pub resolved_plain: Option<f64>,
-    pub initial: Reading,
-    pub first_mismatch: Option<Reading>,
-    pub first_change: Option<Reading>,
+    pub initial: BoundaryReading,
+    pub first_mismatch: Option<BoundaryReading>,
+    pub first_change: Option<BoundaryReading>,
     pub first_unavailable_frame: Option<usize>,
-    pub final_readback: Reading,
+    pub final_readback: BoundaryReading,
+    pub channels: Vec<Channel>,
     pub first_non_finite: Option<SampleFault>,
     pub diagnostics: Vec<String>,
     pub same_initial_as: Option<usize>,
@@ -190,13 +191,6 @@ impl Report {
                 );
             }
             let p = &s.control;
-            let label = |r: &Reading| {
-                format!(
-                    "{} ({})",
-                    number(r.effective_normalized),
-                    r.display.as_deref().unwrap_or("no display")
-                )
-            };
             println!(
                 "{}. {} #{} {} [{}], declared {}: start {}",
                 index + 1,
@@ -225,16 +219,10 @@ impl Report {
             );
             println!(
                 "   initial {}, final {} after {} frames",
-                label(&s.initial),
-                label(&s.final_readback),
-                s.final_readback.processed_frames
+                s.initial, s.final_readback, s.final_readback.processed_frames
             );
             if let Some(r) = &s.first_mismatch {
-                println!(
-                    "   first mismatch at frame {}: {}",
-                    r.processed_frames,
-                    label(r)
-                );
+                println!("   first mismatch at frame {}: {r}", r.processed_frames);
             }
             if let Some(r) = &s.first_change
                 && s.first_mismatch
@@ -242,9 +230,8 @@ impl Report {
                     .is_none_or(|m| m.processed_frames != r.processed_frames)
             {
                 println!(
-                    "   changed from initial at frame {}: {}",
-                    r.processed_frames,
-                    label(r)
+                    "   changed from initial at frame {}: {r}",
+                    r.processed_frames
                 );
             }
             if let Some(n) = s.same_initial_as {
@@ -258,6 +245,19 @@ impl Report {
             }
             if let Some(frame) = s.first_unavailable_frame {
                 println!("   unavailable readback at frame {frame}");
+            }
+            for c in &s.channels {
+                if let Some(output) = c.output {
+                    println!(
+                        "   {} output: peak {}, RMS {}",
+                        c.channel, output.peak, output.rms
+                    );
+                } else {
+                    println!(
+                        "   {}: {} non-finite samples",
+                        c.channel, c.non_finite_count
+                    );
+                }
             }
             if let Some(fault) = &s.first_non_finite {
                 println!(

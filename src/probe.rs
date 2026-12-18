@@ -580,7 +580,7 @@ pub struct EffectiveParameter {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub setting: Option<crate::controls::Setting>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub first_mismatch: Option<ReadbackMismatch>,
+    pub first_mismatch: Option<BoundaryReading>,
 }
 
 /// Compare readbacks by ID, never enumeration order or read-only meter values.
@@ -603,11 +603,40 @@ pub(crate) fn editable_controls(
 }
 
 #[derive(Clone, Serialize)]
-pub struct ReadbackMismatch {
-    /// Raw output frames completed when the mismatch was observed, not the instant of change.
+pub struct BoundaryReading {
+    /// Raw frames completed at observation (zero before processing).
+    /// This is not necessarily the instant a control changed.
     pub processed_frames: usize,
     pub effective_normalized: Option<f64>,
     pub display: Option<String>,
+}
+
+impl BoundaryReading {
+    /// Tolerate rounding when applying a request, never between two readbacks.
+    /// Numeric labels may change formatting without changing their value.
+    pub fn changed_from(&self, initial: &Self, units: Option<&str>) -> bool {
+        use crate::controls::Readback;
+        let before = Readback {
+            display: initial.display.as_deref(),
+            units,
+        };
+        let after = Readback {
+            display: self.display.as_deref(),
+            units,
+        };
+        self.effective_normalized != initial.effective_normalized
+            || (self.display != initial.display && !before.equivalent(after))
+    }
+}
+
+impl std::fmt::Display for BoundaryReading {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.effective_normalized {
+            Some(value) => write!(f, "{value}")?,
+            None => f.write_str("unknown")?,
+        }
+        write!(f, " ({})", self.display.as_deref().unwrap_or("no display"))
+    }
 }
 
 pub(crate) struct Audio {

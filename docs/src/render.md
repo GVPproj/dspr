@@ -67,5 +67,10 @@ dspr reads the staged file back and checks the sample bits against the render
 before publishing it. NaN or infinity anywhere in the input or
 raw output, even the discarded prefix, fails (exit 1). Invalid requests, an
 existing destination or changed control readbacks at block boundaries fail
-with exit 2. Helper and write failures exit 3. On failure `--json` reports
-`error` instead of a saved output. Don't play a pre-existing file after an error.
+with exit 2. Even a small change from the initial effective position counts,
+whether or not the display changes. Helper and write failures exit 3.
+
+On failure `--json` reports `error` instead of a saved output. If both a
+control and the audio fail, exit 2 takes precedence, but `first_non_finite`
+still identifies the channel and raw frame. Don't play a pre-existing file
+after an error.

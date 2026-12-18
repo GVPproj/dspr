@@ -14,6 +14,19 @@ pub fn pcm(path: &Path, channels: u16, samples: &[i16]) {
     );
 }
 
+pub fn float(path: &Path, channels: u16, samples: &[f32]) {
+    write(
+        path,
+        WavSpec {
+            channels,
+            sample_rate: 44_100,
+            bits_per_sample: 32,
+            sample_format: SampleFormat::Float,
+        },
+        samples,
+    );
+}
+
 pub fn write<T: Sample + Copy>(path: &Path, spec: WavSpec, samples: &[T]) {
     let mut writer = WavWriter::create(path, spec).unwrap();
     for sample in samples {

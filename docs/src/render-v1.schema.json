@@ -6,9 +6,13 @@
   "properties": { "version": { "const": 1 } },
   "unevaluatedProperties": false,
   "oneOf": [
+    { "required": ["help"], "properties": { "help": { "type": "string" } } },
     {
       "required": ["error"],
-      "properties": { "error": { "$ref": "measure-v1.schema.json#/properties/error" } }
+      "properties": {
+        "error": { "$ref": "measure-v1.schema.json#/properties/error" },
+        "first_non_finite": { "$ref": "measure-v1.schema.json#first_non_finite", "type": "object" }
+      }
     },
     {
       "$ref": "measure-v1.schema.json#observation",

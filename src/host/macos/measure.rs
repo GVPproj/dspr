@@ -1,7 +1,7 @@
 use super::{diagnostics, inspection, resolve, with_deadline, with_instance};
 use crate::controls::{Mode, Request, Setting};
 use crate::host::{Diagnostic, Parameter};
-use crate::probe::{Audio, EffectiveParameter, Layout, Plan, Plugin, ReadbackMismatch, Rendered};
+use crate::probe::{Audio, BoundaryReading, EffectiveParameter, Layout, Plan, Plugin, Rendered};
 use objc2_foundation::{NSBundle, NSString};
 use plughost::{BlockContext, Chain, Events, ParameterInfo, Process};
 use sha2::{Digest, Sha256};
@@ -55,81 +55,92 @@ fn identity(chain: &Chain, bundle: &super::Bundle, binary_sha256: String) -> Plu
     }
 }
 
+fn with_prepared<T>(
+    path: &Path,
+    class_id: Option<&str>,
+    plan: &Plan,
+    run: impl FnOnce(&mut Chain, Plugin) -> Result<T, Diagnostic>,
+) -> Result<T, Diagnostic> {
+    let bundle = resolve(path, class_id)?;
+    let selected = bundle.selected()?;
+    let binary_sha256 = fingerprint(&bundle.path)?;
+    with_deadline(|options| {
+        with_instance(&bundle.helper, options, selected, |chain| {
+            prepare(chain, plan)?;
+            let plugin = identity(chain, &bundle, binary_sha256);
+            run(chain, plugin)
+        })
+    })
+}
+
 pub(in crate::host) fn render(
     path: &Path,
     class_id: Option<&str>,
     plan: &Plan,
     controls: &[Request],
 ) -> Result<Rendered, Diagnostic> {
-    let bundle = resolve(path, class_id)?;
-    let selected = bundle.selected()?;
-    let binary_sha256 = fingerprint(&bundle.path)?;
     // The helper can die during processing or shutdown. Keep the verified
     // pre-render state outside its lifetime, never a partial output buffer.
     let mut prepared = None;
-    let result = with_deadline(|options| {
-        with_instance(&bundle.helper, options, selected, |chain| {
-            prepare(chain, plan)?;
-            let mut edits = Edits::default();
-            if let Err(error) = configure(chain, controls, &mut edits) {
-                if error.exit != 2 {
-                    return Err(error);
-                }
-                edits.rejection = Some(error);
+    let result = with_prepared(path, class_id, plan, |chain, plugin| {
+        let mut edits = Edits::default();
+        if let Err(error) = configure(chain, controls, &mut edits) {
+            if error.exit != 2 {
+                return Err(error);
             }
-            let latency_frames = chain.latency();
-            let plugin = identity(chain, &bundle, binary_sha256);
-            if plan.strict_controls && edits.rejection.is_none() {
-                let mut parameters = read_parameters(chain, &mut edits)?;
-                for p in &mut parameters {
-                    p.setting = edits.by_id.get(&p.id).map(|edit| edit.setting.clone());
-                }
-                prepared = Some(Rendered {
-                    audio: None,
-                    rejection: None,
-                    plugin: plugin.clone(),
-                    host_version: HOST_VERSION,
-                    latency_frames,
-                    parameters,
-                    diagnostics: Vec::new(),
-                });
+            edits.rejection = Some(error);
+        }
+        let latency_frames = chain.latency();
+        if plan.strict_controls && edits.rejection.is_none() {
+            let mut parameters = read_parameters(chain, &mut edits)?;
+            for p in &mut parameters {
+                p.setting = edits.by_id.get(&p.id).map(|edit| edit.setting.clone());
             }
-            // Don't start a rejected experiment. If readback drifts during the
-            // render, finish this one pass so no audio faults are hidden.
-            let audio = if edits.rejection.is_none() {
-                let initial = prepared
-                    .as_ref()
-                    .map(|state| crate::probe::editable_controls(&state.parameters))
-                    .transpose()?;
-                Some(process_blocks(
-                    chain,
-                    plan,
-                    latency_frames,
-                    |chain, end| {
-                        edits.check_boundary(chain, end)?;
-                        if let Some(initial) = &initial
-                            && edits.rejection.is_none()
-                        {
-                            edits.rejection = check_controls(chain, initial, &mut edits)?;
-                        }
-                        Ok(())
-                    },
-                )?)
-            } else {
-                None
-            };
-            let mut messages = diagnostics(chain, None)?;
-            let parameters = snapshot(chain, &mut edits)?;
-            messages.extend(diagnostics(chain, None)?);
-            Ok(Rendered {
-                audio,
-                rejection: edits.rejection,
-                plugin,
+            prepared = Some(Rendered {
+                audio: None,
+                rejection: None,
+                plugin: plugin.clone(),
                 host_version: HOST_VERSION,
                 latency_frames,
                 parameters,
-                diagnostics: messages,
-            })
+                diagnostics: Vec::new(),
+            });
+        }
+        // Don't start a rejected experiment. If readback drifts during the
+        // render, finish this one pass so no audio faults are hidden.
+        let audio = if edits.rejection.is_none() {
+            let initial = prepared
+                .as_ref()
+                .map(|state| crate::probe::editable_controls(&state.parameters))
+                .transpose()?;
+            Some(process_blocks(
+                chain,
+                plan,
+                latency_frames,
+                |chain, end| {
+                    edits.check_boundary(chain, end)?;
+                    if let Some(initial) = &initial
+                        && edits.rejection.is_none()
+                    {
+                        edits.rejection = check_controls(chain, initial, end)?;
+                    }
+                    Ok(())
+                },
+            )?)
+        } else {
+            None
+        };
+        let mut messages = diagnostics(chain, None)?;
+        let parameters = snapshot(chain, &mut edits)?;
+        messages.extend(diagnostics(chain, None)?);
+        Ok(Rendered {
+            audio,
+            rejection: edits.rejection,
+            plugin,
+            host_version: HOST_VERSION,
+            latency_frames,
+            parameters,
+            diagnostics: messages,
         })
     });
     match (result, prepared) {
@@ -197,18 +208,13 @@ fn process_blocks(
     Ok(Audio { input, output })
 }
 
-fn checks_display(setting: &Setting) -> bool {
-    setting.original.mode == Mode::Display || setting.original.map_row.is_some()
-}
-
 // Verify the editable set and any readbacks not covered by the requests
 // against the post-configuration snapshot, not just the final block.
 fn check_controls(
     chain: &mut Chain,
     initial: &BTreeMap<u64, &EffectiveParameter>,
-    edits: &mut Edits,
+    frames: usize,
 ) -> Result<Option<Diagnostic>, Diagnostic> {
-    let frames = edits.processed_frames;
     let mismatch = |reason: String| {
         Some(Diagnostic::invalid(
             "readback_mismatch",
@@ -237,7 +243,7 @@ fn check_controls(
                 p.id, p.title
             )));
         }
-        if p.setting.is_none() && p.effective_normalized != value {
+        if p.effective_normalized != value {
             let position = |v: Option<f64>| v.map_or_else(|| "unknown".into(), |x| x.to_string());
             return Ok(mismatch(format!(
                 "#{} {} changed from {} to {}",
@@ -247,8 +253,8 @@ fn check_controls(
                 position(value)
             )));
         }
-        // Display requests and map rows already check the label in check_boundary.
-        if p.setting.as_ref().is_some_and(checks_display) {
+        // All edited controls already checked their display in check_boundary.
+        if p.setting.is_some() {
             continue;
         }
         let display = match value {
@@ -263,13 +269,6 @@ fn check_controls(
                 p.display.as_deref().unwrap_or("unavailable"),
                 display.as_deref().unwrap_or("unavailable")
             );
-            if let Some(edit) = edits.by_id.get_mut(&p.id) {
-                edit.first_mismatch = Some(ReadbackMismatch {
-                    processed_frames: frames,
-                    effective_normalized: value,
-                    display,
-                });
-            }
             return Ok(mismatch(reason));
         }
     }
@@ -318,35 +317,45 @@ fn metadata_mismatch(
 struct Edit {
     parameter: Parameter,
     setting: Setting,
-    first_mismatch: Option<ReadbackMismatch>,
+    initial: Option<BoundaryReading>,
+    first_mismatch: Option<BoundaryReading>,
 }
 
 impl Edit {
-    fn observe(
-        &mut self,
-        value: Option<f64>,
-        label: Option<&str>,
-        frames: usize,
-        rejection: &mut Option<Diagnostic>,
-    ) {
+    fn observe(&mut self, reading: BoundaryReading, rejection: &mut Option<Diagnostic>) {
         if self.first_mismatch.is_some() {
             return;
         }
-        // Mapped normalized edits also rely on stable display readback.
-        if frames == 0 && self.setting.original.map_row.is_some() {
-            self.parameter.display = label.map(str::to_owned);
-        }
-        if let Err(mut error) = self.setting.verify(&self.parameter, value, label) {
-            self.first_mismatch = Some(ReadbackMismatch {
-                processed_frames: frames,
-                effective_normalized: value,
-                display: label.map(str::to_owned),
-            });
-            error
-                .message
-                .push_str(&format!(" after {frames} processed frames"));
-            rejection.get_or_insert(error);
-        }
+        let value = reading.effective_normalized;
+        let label = reading.display.as_deref();
+        let frames = reading.processed_frames;
+        let result = self.setting.verify(&self.parameter, value, label);
+        let mut error = match result {
+            Err(error) => error,
+            Ok(()) => {
+                let Some(initial) = &self.initial else {
+                    self.initial = Some(reading);
+                    return;
+                };
+                if !reading.changed_from(initial, self.parameter.units.as_deref()) {
+                    return;
+                }
+                Diagnostic::invalid(
+                    "readback_mismatch",
+                    format!(
+                        "{}: #{} {} changed from {initial} to {reading}",
+                        self.setting.original.description(),
+                        self.parameter.id,
+                        self.parameter.title,
+                    ),
+                )
+            }
+        };
+        self.first_mismatch = Some(reading);
+        error
+            .message
+            .push_str(&format!(" after {frames} processed frames"));
+        rejection.get_or_insert(error);
     }
 }
 
@@ -364,30 +373,32 @@ impl Edits {
             if edit.first_mismatch.is_some() {
                 continue;
             }
-            let value = read_value(chain, id)?;
-            // Strict comparisons check the remaining displays in check_controls.
-            let label = match value {
-                Some(v)
-                    if checks_display(&edit.setting)
-                        || !edit.setting.matches_position(&edit.parameter, v) =>
-                {
-                    inspection::display(chain, id, v)?.0
-                }
-                _ => None,
-            };
-            edit.observe(value, label.as_deref(), frames, &mut self.rejection);
+            edit.observe(read_boundary(chain, id, frames)?, &mut self.rejection);
         }
         Ok(())
     }
 }
 
-fn read_value(chain: &mut Chain, id: u64) -> Result<Option<f64>, Diagnostic> {
-    match chain.parameter_value(0, id).map_err(Diagnostic::from) {
-        Ok(value) => Ok(value),
+fn read_boundary(
+    chain: &mut Chain,
+    id: u64,
+    processed_frames: usize,
+) -> Result<BoundaryReading, Diagnostic> {
+    let effective_normalized = match chain.parameter_value(0, id).map_err(Diagnostic::from) {
+        Ok(value) => value,
         // A disappeared parameter is an unverifiable setting, not a helper failure.
-        Err(error) if error.exit == 2 => Ok(None),
-        Err(error) => Err(error),
-    }
+        Err(error) if error.exit == 2 => None,
+        Err(error) => return Err(error),
+    };
+    let display = match effective_normalized {
+        Some(value) => inspection::display(chain, id, value)?.0,
+        None => None,
+    };
+    Ok(BoundaryReading {
+        processed_frames,
+        effective_normalized,
+        display,
+    })
 }
 
 fn apply(chain: &mut Chain, request: &Request, id: u64, resolved: f64) -> Result<(), Diagnostic> {
@@ -436,6 +447,7 @@ fn configure(chain: &mut Chain, controls: &[Request], edits: &mut Edits) -> Resu
             Edit {
                 parameter: p,
                 setting,
+                initial: None,
                 first_mismatch: None,
             },
         );
@@ -487,9 +499,11 @@ fn snapshot(chain: &mut Chain, edits: &mut Edits) -> Result<Vec<EffectiveParamet
     for p in &mut parameters {
         if let Some(mut edit) = edits.by_id.remove(&p.id) {
             edit.observe(
-                p.effective_normalized,
-                p.display.as_deref(),
-                edits.processed_frames,
+                BoundaryReading {
+                    processed_frames: edits.processed_frames,
+                    effective_normalized: p.effective_normalized,
+                    display: p.display.clone(),
+                },
                 &mut edits.rejection,
             );
             p.setting = Some(edit.setting);
@@ -498,7 +512,14 @@ fn snapshot(chain: &mut Chain, edits: &mut Edits) -> Result<Vec<EffectiveParamet
     }
     // Keep the requested setting even if the control vanished from the class.
     for (id, mut edit) in std::mem::take(&mut edits.by_id) {
-        edit.observe(None, None, edits.processed_frames, &mut edits.rejection);
+        edit.observe(
+            BoundaryReading {
+                processed_frames: edits.processed_frames,
+                effective_normalized: None,
+                display: None,
+            },
+            &mut edits.rejection,
+        );
         parameters.push(EffectiveParameter {
             setting: Some(edit.setting),
             first_mismatch: edit.first_mismatch,

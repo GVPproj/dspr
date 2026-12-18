@@ -1,15 +1,17 @@
 #[path = "support/contract.rs"]
 mod contract;
 
-use hound::{SampleFormat, WavSpec, WavWriter};
+#[path = "support/render.rs"]
+mod render_contract;
+#[path = "support/wav.rs"]
+pub mod wav;
+
+use assert_cmd::Command;
+use render_contract::{SCHEMA, report};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
-use std::sync::LazyLock;
-
-static SCHEMA: LazyLock<jsonschema::Validator> =
-    LazyLock::new(|| contract::validator(include_str!("../docs/src/render-v1.schema.json")));
+use wav::float;
 
 fn render(plugin: &str, input: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_dspr"));
@@ -17,32 +19,16 @@ fn render(plugin: &str, input: &Path) -> Command {
     cmd
 }
 
-fn report(cmd: &mut Command, exit: i32) -> Value {
-    let result = cmd.arg("--json").output().unwrap();
-    assert_eq!(result.status.code(), Some(exit), "{cmd:?}: {result:?}");
+#[test]
+fn render_help_matches_the_json_contract() {
+    let result = Command::new(env!("CARGO_BIN_EXE_dspr"))
+        .args(["render", "--help", "--json"])
+        .output()
+        .unwrap();
+    assert!(result.status.success());
     let doc: Value = serde_json::from_slice(&result.stdout).unwrap();
     SCHEMA.validate(&doc).unwrap();
-    assert_eq!(doc["version"], 1);
-    assert_eq!(doc.get("output").is_some(), exit == 0);
-    assert_eq!(doc.get("error").is_some(), exit != 0);
-    doc
-}
-
-fn float(path: &Path, channels: u16, samples: &[f32]) {
-    let mut writer = WavWriter::create(
-        path,
-        WavSpec {
-            channels,
-            sample_rate: 44_100,
-            bits_per_sample: 32,
-            sample_format: SampleFormat::Float,
-        },
-    )
-    .unwrap();
-    for &sample in samples {
-        writer.write_sample(sample).unwrap();
-    }
-    writer.finalize().unwrap();
+    assert!(doc["help"].as_str().unwrap().contains("--output"));
 }
 
 #[test]

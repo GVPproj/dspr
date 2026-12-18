@@ -37,9 +37,18 @@ fn continuous_rounding_is_not_a_declared_step_or_a_successful_measurement() {
         json!({"processed_frames":0, "effective_normalized":0.038, "display":"3.800 units"})
     );
     assert_eq!(a["first_mismatch"], a["initial"]);
+    for (index, name) in ["left", "right"].iter().enumerate() {
+        let channel = &a["channels"][index];
+        assert_eq!(channel["channel"], *name);
+        assert_eq!(channel["output"]["silent"], true);
+        assert_eq!(channel["non_finite_count"], 0);
+    }
     assert!(a["first_change"].is_null());
     let b = &doc["samples"][1];
-    assert_eq!(b["starting_parameters"][1]["effective_normalized"], 1.0);
+    assert_eq!(
+        parameter(&b["starting_parameters"], 1)["effective_normalized"],
+        1.0
+    );
     assert_eq!(b["same_initial_as"], 1);
     assert!(b["first_mismatch"].is_null());
     let rejected = measure::json_report(
@@ -48,7 +57,10 @@ fn continuous_rounding_is_not_a_declared_step_or_a_successful_measurement() {
     );
     assert_eq!(rejected["error"]["kind"], "readback_mismatch");
     assert_eq!(rejected["plugin"], a["plugin"]);
-    assert_eq!(rejected["parameters"][1]["first_mismatch"], a["initial"]);
+    assert_eq!(
+        parameter(&rejected["parameters"], 1)["first_mismatch"],
+        a["initial"]
+    );
     doc["samples"][0]["initial"]["processed_frames"] = json!(512);
     assert!(!PROBE.is_valid(&doc));
 }
@@ -141,6 +153,25 @@ fn transient_position_and_display_changes_survive_recovery() {
 
 #[test]
 #[ignore = "requires native fixtures"]
+fn a_small_change_with_an_unchanged_label_is_still_drift() {
+    let doc = probe(
+        "target/fixtures/level-drift/plughost-test-delay.vst3",
+        &["--set-normalized", "Level=0.000001"],
+        0,
+    );
+    let sample = &doc["samples"][0];
+    assert_eq!(sample["initial"]["effective_normalized"], 1e-6);
+    assert_eq!(
+        sample["first_mismatch"],
+        json!({
+            "processed_frames":512, "effective_normalized":2.5e-7, "display":"0.000 units"
+        })
+    );
+    assert_eq!(sample["first_mismatch"], sample["first_change"]);
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
 fn missing_readback_bad_audio_and_host_failure_do_not_pass() {
     let args = ["--set-normalized", "Gain=0.5"];
     let missing = probe(
@@ -153,6 +184,8 @@ fn missing_readback_bad_audio_and_host_failure_do_not_pass() {
     assert!(s["first_mismatch"]["effective_normalized"].is_null());
     let drift = probe("target/fixtures/drift/plughost-test-delay.vst3", &args, 1);
     assert_eq!(drift["samples"][0]["first_non_finite"]["raw_frame"], 487);
+    assert_eq!(drift["samples"][0]["channels"][1]["non_finite_count"], 1);
+    assert!(drift["samples"][0]["channels"][1]["output"].is_null());
     assert_eq!(
         drift["samples"][0]["first_mismatch"]["processed_frames"],
         512

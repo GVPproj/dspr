@@ -37,11 +37,18 @@ pub struct Render {
 }
 
 #[derive(Serialize)]
-pub struct Report {
-    #[serde(flatten)]
-    observation: probe::Report,
-    destination: String,
-    output: Box<Source>,
+#[serde(untagged)]
+pub enum Report {
+    Saved {
+        #[serde(flatten)]
+        observation: Box<probe::Report>,
+        destination: String,
+        output: Box<Source>,
+    },
+    InvalidAudio {
+        error: Diagnostic,
+        first_non_finite: probe::SampleFault,
+    },
 }
 
 impl Render {
@@ -70,27 +77,46 @@ impl Render {
         plan.strict_controls = true;
         let (mut observation, audio) =
             probe::render(&self.plugin, self.class_id.as_deref(), plan, &requests)?;
-        if let Some(error) = observation.rejection {
+        observation.parameters.retain(|p| p.editable);
+        let rejection = observation
+            .rejection
+            .take()
+            .or_else(|| probe::editable_controls(&observation.parameters).err());
+        // A control rejection outranks invalid audio but must not hide it.
+        if let Some(fault) = observation
+            .analysis
+            .as_mut()
+            .and_then(|a| a.first_non_finite.take())
+        {
+            let message = format!(
+                "non-finite sample on {} at raw frame {}",
+                fault.channel, fault.raw_frame
+            );
+            let error = match rejection {
+                Some(mut error) => {
+                    error.message.push_str(&format!("; {message}"));
+                    error
+                }
+                None => Diagnostic {
+                    kind: "non_finite_output",
+                    message,
+                    exit: 1,
+                },
+            };
+            return Ok(Report::InvalidAudio {
+                error,
+                first_non_finite: fault,
+            });
+        }
+        if let Some(error) = rejection {
             return Err(error);
         }
-        let (Some(audio), Some(analysis)) = (audio, &observation.analysis) else {
+        let (Some(audio), Some(_)) = (audio, &observation.analysis) else {
             return Err(Diagnostic::invalid(
                 "unavailable_window",
                 "no audio returned",
             ));
         };
-        observation.parameters.retain(|p| p.editable);
-        probe::editable_controls(&observation.parameters)?;
-        if let Some(fault) = &analysis.first_non_finite {
-            return Err(Diagnostic {
-                kind: "non_finite_output",
-                message: format!(
-                    "non-finite sample on {} at raw frame {}",
-                    fault.channel, fault.raw_frame
-                ),
-                exit: 1,
-            });
-        }
         // probe::render validated the full raw buffers, not just this slice.
         let window = observation
             .plan
@@ -101,8 +127,8 @@ impl Render {
             window,
             &audio.output,
         )?;
-        Ok(Report {
-            observation,
+        Ok(Report::Saved {
+            observation: Box::new(observation),
             destination: self.output,
             output,
         })
@@ -110,8 +136,25 @@ impl Render {
 }
 
 impl Report {
+    pub fn exit_code(&self) -> u8 {
+        match self {
+            Self::Saved { .. } => 0,
+            Self::InvalidAudio { error, .. } => error.exit,
+        }
+    }
+
     pub fn print(&self) {
-        let r = &self.observation;
+        let (r, destination, output) = match self {
+            Self::Saved {
+                observation,
+                destination,
+                output,
+            } => (observation, destination, output),
+            Self::InvalidAudio { error, .. } => {
+                eprintln!("{}: {}", error.kind, error.message);
+                return;
+            }
+        };
         let settings = r.plan.settings;
         println!(
             "{}  {}  {}",
@@ -122,13 +165,9 @@ impl Report {
         r.print_settings();
         println!(
             "Saved {}  float32 WAV  {} Hz  {:?}  {} frames  latency {} frames removed",
-            self.destination,
-            settings.sample_rate_hz,
-            settings.layout,
-            self.output.frames,
-            r.latency_frames
+            destination, settings.sample_rate_hz, settings.layout, output.frames, r.latency_frames
         );
-        println!("Output sample sha256 {}", self.output.sample_sha256);
+        println!("Output sample sha256 {}", output.sample_sha256);
         for diagnostic in &r.diagnostics {
             eprintln!("{diagnostic}");
         }

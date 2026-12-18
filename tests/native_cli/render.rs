@@ -4,16 +4,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use wav_fixture as wav;
 
-static SCHEMA: LazyLock<Validator> =
-    LazyLock::new(|| contract::validator(include_str!("../../docs/src/render-v1.schema.json")));
-
-fn report(cmd: &mut Command, exit: i32) -> Value {
-    let doc: Value = serde_json::from_str(&run(cmd.arg("--json"), exit)).unwrap();
-    SCHEMA.validate(&doc).unwrap();
-    assert_eq!(doc.get("output").is_some(), exit == 0);
-    assert_eq!(doc.get("error").is_some(), exit != 0);
-    doc
-}
+use render_contract::{SCHEMA, report};
 
 fn fixture(name: &str, input: &Path, output: &Path) -> Command {
     let plugin = format!("target/fixtures/{name}/plughost-test-delay.vst3");
@@ -81,8 +72,9 @@ fn declared_delay_longer_than_input_preserves_both_endpoints_and_gain() {
     assert_eq!(doc["source"]["frames"], 4);
     assert_eq!(doc["latency_frames"], 37);
     assert_eq!(doc["measurement"], json!({"start": 0, "end": 4}));
-    assert_eq!(doc["parameters"][0]["effective_normalized"], 0.5);
-    assert_eq!(doc["parameters"][0]["setting"]["request"], "Gain=0.5");
+    let gain = parameter(&doc["parameters"], 0);
+    assert_eq!(gain["effective_normalized"], 0.5);
+    assert_eq!(gain["setting"]["request"], "Gain=0.5");
     check_file(
         &doc,
         &output,
@@ -99,12 +91,20 @@ fn declared_delay_longer_than_input_preserves_both_endpoints_and_gain() {
         "/output/file_sha256",
         "/output/sample_sha256",
         "/latency_frames",
-        "/parameters/0/effective_normalized",
     ] {
         let mut bad = doc.clone();
         *bad.pointer_mut(pointer).unwrap() = Value::Null;
         assert!(!SCHEMA.is_valid(&bad), "{pointer}");
     }
+    let mut bad = doc.clone();
+    let gain = bad["parameters"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|p| p["id"] == 0)
+        .unwrap();
+    gain["effective_normalized"] = Value::Null;
+    assert!(!SCHEMA.is_valid(&bad));
     let mut bad = doc.clone();
     bad["output"]["format"] = json!("pcm16");
     assert!(!SCHEMA.is_valid(&bad));
@@ -136,16 +136,7 @@ fn float_headroom_survives_and_undeclared_delay_is_not_trimmed() {
     let mut samples = [0.0; 80];
     samples[..4].copy_from_slice(&[1.25, -1.5, -0.25, 0.125]);
     samples[79] = 2.0;
-    wav::write(
-        &input,
-        WavSpec {
-            channels: 2,
-            sample_rate: 44_100,
-            bits_per_sample: 32,
-            sample_format: SampleFormat::Float,
-        },
-        &samples,
-    );
+    wav::float(&input, 2, &samples);
     for (name, delay) in [("zero", 0), ("hidden37", 37)] {
         let output = dir.path().join(format!("{name}.wav"));
         let doc = report(
@@ -162,6 +153,27 @@ fn float_headroom_survives_and_undeclared_delay_is_not_trimmed() {
         expected[delay * 2..].copy_from_slice(&samples[..80 - delay * 2]);
         check_file(&doc, &output, 44_100, &expected);
     }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn no_publication_when_gain_halves_inside_the_initial_request_tolerance() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("dry.wav");
+    let output = dir.path().join("wet.wav");
+    wav::pcm(&input, 2, &[16384; 10_000]);
+    let doc = report(
+        fixture("level-drift", &input, &output).args(["--set-normalized", "Level=0.000001"]),
+        2,
+    );
+    assert_eq!(doc["error"]["kind"], "readback_mismatch");
+    assert!(
+        doc["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("512 processed frames")
+    );
+    assert!(!output.exists());
 }
 
 #[test]
@@ -186,6 +198,11 @@ fn no_publication_on_invalid_raw_prefix_drift_helper_or_write_failure() {
         2,
     );
     assert_eq!(drift["error"]["kind"], "readback_mismatch");
+    assert_eq!(
+        drift["first_non_finite"],
+        json!({"channel":"right", "raw_frame":487, "frame":7})
+    );
+    assert!(!output.exists());
     let crash = "target/fixtures/plughost-test-crash-in-process.vst3";
     let doc = report(
         Command::new(DSPR)
