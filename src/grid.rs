@@ -7,7 +7,7 @@ mod checkpoint;
 use crate::controls::{Mode, Origin, Request};
 use crate::host::{self, Diagnostic};
 use crate::noise::{Noise, Stimulus};
-use crate::probe::{self, EffectiveParameter, Plan, Plugin};
+use crate::probe::{self, BoundaryReading, EffectiveParameter, Plan, Plugin};
 use crate::spectrum::{self, Spectrum, Unavailable};
 use clap::Args;
 use serde::{Deserialize, Serialize};
@@ -148,9 +148,81 @@ struct Point {
 struct Outcome {
     exit_code: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
-    observation: Option<Value>,
+    observation: Option<Observation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<Failure>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Observation {
+    parameters: Vec<Readback>,
+    latency_frames: u32,
+    diagnostics: Vec<String>,
+    #[serde(flatten)]
+    capture: Option<Capture>,
+}
+
+impl Observation {
+    fn verifies(&self, requests: &[Request]) -> bool {
+        requests.iter().all(|request| {
+            self.parameters.iter().any(|p| {
+                p.setting
+                    .as_ref()
+                    .is_some_and(|s| s.request == request.request && s.mode == request.mode)
+                    && p.effective_normalized.is_some()
+                    && p.first_mismatch.is_none()
+            })
+        })
+    }
+}
+
+// Retain the measurement's channel levels and estimator verbatim. The
+// checkpoint only needs to inspect the channel identity and fault count.
+#[derive(Serialize, Deserialize)]
+struct Capture {
+    channels: Vec<Value>,
+    first_non_finite: Value,
+    estimator: Value,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Readback {
+    id: u64,
+    title: String,
+    effective_normalized: Option<f64>,
+    display: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    setting: Option<Applied>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    first_mismatch: Option<BoundaryReading>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Applied {
+    mode: Mode,
+    request: String,
+    resolved_normalized: f64,
+    quantized: bool,
+    units: Option<String>,
+}
+
+impl From<EffectiveParameter> for Readback {
+    fn from(p: EffectiveParameter) -> Self {
+        Self {
+            id: p.id,
+            title: p.title,
+            effective_normalized: p.effective_normalized,
+            display: p.display,
+            setting: p.setting.map(|s| Applied {
+                mode: s.original.mode,
+                request: s.original.request,
+                resolved_normalized: s.resolved_normalized,
+                quantized: s.quantized,
+                units: s.units,
+            }),
+            first_mismatch: p.first_mismatch,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -184,8 +256,9 @@ const COLUMNS: [&str; 9] = [
     "unavailable",
 ];
 
+/// A compact grid v1 row in report column order.
 #[derive(Serialize)]
-struct Row(
+pub struct Row(
     usize,
     &'static str,
     usize,
@@ -197,9 +270,9 @@ struct Row(
     Option<Unavailable>,
 );
 
-// Fresh and resumed points use the very same projection. The checkpoint
-// stores the original response, never a second copy of the numerical table.
-fn rows(
+/// Project one channel's H1 response into the rows used by both fresh
+/// and resumed reports. Point indices are one-based.
+pub fn rows(
     index: usize,
     channel: &'static str,
     bins: &[spectrum::ResponseBin],
@@ -252,21 +325,8 @@ impl Options {
         let layout = plan.settings.layout;
         let stimulus = Stimulus::measure(&plan.prepare_shared()?[0], layout)?;
         let identity = host::grid_identity(&self.plugin, self.class_id.as_deref(), &plan)?;
-        // Titles and IDs can alias the same control. The host still resolves
-        // and verifies the actual requests on each fresh instance.
-        let mut selected = Vec::new();
-        for request in &requests[0] {
-            let id = request.select(
-                identity
-                    .starting_parameters
-                    .iter()
-                    .map(|p| (p.id, p.title.as_str())),
-            )?;
-            if selected.contains(&id) {
-                return Err(invalid(format!("multiple axes for control #{id}")));
-            }
-            selected.push(id);
-        }
+        // A program can enable or rename later controls. Resolve selectors
+        // and reject aliases on each instance, after the preceding edits.
         let experiment = Experiment {
             tool_version: env!("CARGO_PKG_VERSION"),
             tool_sha256: tool_sha256()?,
@@ -401,36 +461,49 @@ impl Experiment {
             Ok((report, _)) => report,
             Err(error) => return (Outcome::failed(error), None),
         };
-        let mut observation = json!({
-            "parameters": report.parameters,
-            "latency_frames": report.latency_frames,
-            "diagnostics": report.diagnostics,
-        });
         let mut rejection = report.rejection;
+        let mut capture = None;
         let spectrum = report.analysis.and_then(|analysis| {
-            observation["channels"] = json!(analysis.channels);
-            observation["first_non_finite"] = json!(analysis.first_non_finite);
             if let Some(fault) = &analysis.first_non_finite {
-                rejection.get_or_insert_with(|| Diagnostic {
-                    kind: "non_finite_output",
-                    message: format!(
-                        "non-finite sample on {} at raw frame {}",
-                        fault.channel, fault.raw_frame
-                    ),
-                    exit: 1,
-                });
+                let message = format!(
+                    "non-finite sample on {} at raw frame {}",
+                    fault.channel, fault.raw_frame
+                );
+                if let Some(error) = &mut rejection {
+                    error.message.push_str(&format!("; {message}"));
+                } else {
+                    rejection = Some(Diagnostic {
+                        kind: "non_finite_output",
+                        message,
+                        exit: 1,
+                    });
+                }
             }
-            analysis.spectrum
-        });
-        if let Some(spectrum) = &spectrum {
-            observation["estimator"] = json!(spectrum.estimator);
-        } else {
-            rejection.get_or_insert_with(|| {
-                Diagnostic::invalid("unavailable_window", "no noise analysis returned")
+            let spectrum = analysis.spectrum?;
+            capture = Some(Capture {
+                channels: analysis
+                    .channels
+                    .iter()
+                    .map(|channel| json!(channel))
+                    .collect(),
+                first_non_finite: json!(analysis.first_non_finite),
+                estimator: json!(spectrum.estimator),
             });
+            Some(spectrum)
+        });
+        if spectrum.is_none() && rejection.is_none() {
+            rejection = Some(Diagnostic::invalid(
+                "unavailable_window",
+                "no noise analysis returned",
+            ));
         }
         let mut outcome = rejection.map_or_else(Outcome::default, Outcome::failed);
-        outcome.observation = Some(observation);
+        outcome.observation = Some(Observation {
+            parameters: report.parameters.into_iter().map(Readback::from).collect(),
+            latency_frames: report.latency_frames,
+            diagnostics: report.diagnostics,
+            capture,
+        });
         (outcome, spectrum)
     }
 }

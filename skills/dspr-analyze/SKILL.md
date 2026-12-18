@@ -74,7 +74,8 @@ dspr measure "$plugin" tone --class-id "$class_id" --json
 - **Fixed control grid:** use `dspr grid "$plugin" --seed 42 --json` with
   verified axes like `--axis normalized:Gain=1,0.5` and
   `--axis 'Frequency=1000 Hz,5000 Hz'`. Check `experiment`, each point’s
-  `exit_code` and effective parameters.
+  `exit_code` and effective parameters. Interpret numeric displays with
+  `setting.units`; earlier edits can change a control’s unit or availability.
   Join `rows` by `columns` and one-based `point_index` to `points[].index`.
   Failed points have no rows. Only use `--checkpoint DIR` with permission;
   `--resume` verifies saved successes and retries failures.

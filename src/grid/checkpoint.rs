@@ -85,13 +85,16 @@ impl Store {
         })
         .unwrap();
         let mut file = if resume {
-            if !path.is_file() || path.is_symlink() {
-                return Err(invalid(&path, "expected an existing manifest"));
+            match path.symlink_metadata() {
+                Ok(meta) if meta.is_file() => {}
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(error(e)),
+                _ => return Err(invalid(&path, "expected an existing manifest")),
             }
             File::open(&path).map_err(error)?
         } else {
             fs::create_dir_all(&dir).map_err(error)?;
-            if fs::read_dir(&dir).map_err(error)?.next().is_some() {
+            let mut entries = fs::read_dir(&dir).map_err(error)?;
+            if entries.next().transpose().map_err(error)?.is_some() {
                 return Err(invalid(
                     &dir,
                     "use a new or empty directory, or explicitly --resume",
@@ -171,26 +174,15 @@ impl Store {
         let channels = plan.settings.layout.channels();
         let incomplete = || invalid(&path, "incomplete or incompatible point");
         let observation = outcome.observation.as_ref().ok_or_else(incomplete)?;
-        let parameters = observation["parameters"]
-            .as_array()
-            .ok_or_else(incomplete)?;
-        let readings = observation["channels"].as_array().ok_or_else(incomplete)?;
+        let capture = observation.capture.as_ref().ok_or_else(incomplete)?;
+        let readings = &capture.channels;
         let outputs = spectrum.ok_or_else(incomplete)?.outputs;
         if outcome.error.is_some()
             || outputs.len() != channels.len()
             || readings.len() != channels.len()
-            || !observation["estimator"].is_object()
-            || observation
-                .get("first_non_finite")
-                .is_none_or(|fault| !fault.is_null())
-            || spec.requests.iter().any(|request| {
-                !parameters.iter().any(|p| {
-                    p["setting"]["request"] == request.request
-                        && p["setting"]["mode"] == serde_json::json!(request.mode)
-                        && p["effective_normalized"].is_number()
-                        && p.get("first_mismatch").is_none()
-                })
-            })
+            || !capture.estimator.is_object()
+            || !capture.first_non_finite.is_null()
+            || !observation.verifies(&spec.requests)
         {
             return Err(incomplete());
         }

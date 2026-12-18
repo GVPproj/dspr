@@ -604,7 +604,7 @@ pub(crate) fn editable_controls(
     Ok(controls)
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, serde::Deserialize)]
 pub struct BoundaryReading {
     /// Raw frames completed at observation (zero before processing).
     /// This is not necessarily the instant a control changed.

@@ -56,8 +56,13 @@ dspr measure "$eq" noise --set-normalized Gain=0.5 --set 'Frequency=1000 Hz' \
   normalized positions for labels with commas. dspr first prepares an
   unedited instance, then verifies the same editable defaults before each
   point and checks that controls stay fixed at block boundaries.
+  Each edit uses the controls available after earlier edits. If a program
+  leaves a control read-only, only that combination fails.
   Check `observation.parameters` for resolved, quantized and effective edits.
-  Different requests can land at the same position.
+  Read bare numbers in `display` with the corresponding `setting.units`
+  (`null` if the plugin declares no unit). For each successful point,
+  match every request to a `setting` by `mode` and `request`; the schema
+  can't check this join. Different requests can land at the same position.
 - The last axis changes fastest. `--jobs` limits concurrent points to 1–4
   (default 1). Progress goes to stderr in completion order. The grid allows
   1–16 controls, 256 combinations, 28,800,000 input frames including settling

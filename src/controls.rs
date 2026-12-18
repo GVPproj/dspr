@@ -8,7 +8,7 @@ use serde::Serialize;
 #[derive(Debug, Default)]
 pub struct Overrides(pub Vec<(Mode, String)>);
 
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     Display,

@@ -63,7 +63,7 @@ fn gain_by_frequency_matches_four_independent_renders_and_the_filter_equation() 
     {
         let gain_request = format!("Gain={gain}");
         let frequency_request = format!("Frequency={frequency} Hz");
-        let single: Value = serde_json::from_str(&run(
+        let mut single: Value = serde_json::from_str(&run(
             Command::new(DSPR)
                 .args([
                     "measure",
@@ -99,6 +99,9 @@ fn gain_by_frequency_matches_four_independent_renders_and_the_filter_equation() 
             point["requests"],
             json!([{"mode":"normalized","request":gain_request},{"mode":"display","request":frequency_request}])
         );
+        // Grid also records the declared unit, even for normalized edits.
+        single["parameters"][0]["setting"]["units"] = Value::Null;
+        single["parameters"][1]["setting"]["units"] = json!("Hz");
         for field in [
             "parameters",
             "latency_frames",
@@ -221,6 +224,96 @@ fn interrupt_after_first_publication_resume_and_reject_incompatible_evidence() {
             .contains("checksum")
     );
     assert!(!first.exists());
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn later_axes_use_the_editability_and_units_after_earlier_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let command = || {
+        let mut cmd = Command::new(DSPR);
+        cmd.args([
+            "grid",
+            "target/fixtures/level-gated/plughost-test-delay.vst3",
+            "--axis",
+            "normalized:Output Trim=1,0.5,0.25",
+            "--axis",
+            "normalized:Level=0.25",
+            "--band-to-hz",
+            "20",
+            "--checkpoint",
+        ])
+        .arg(dir.path());
+        cmd
+    };
+    let (doc, _) = grid(&mut command(), 2);
+    let points = &doc["points"];
+    assert_eq!(points[0]["error"]["kind"], "invalid_parameter");
+    assert!(
+        points[0]["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("read-only")
+    );
+    for (i, units) in [(1, "dB"), (2, "units")] {
+        assert_eq!(points[i]["exit_code"], 0);
+        let level = parameter(&points[i]["observation"]["parameters"], 1);
+        assert_eq!(level["display"], "25.000");
+        assert_eq!(level["setting"]["units"], units);
+    }
+    assert_eq!(doc["rows"].as_array().unwrap().len(), 12);
+    assert_eq!(doc["rows"][0][0], 2);
+    assert_eq!(doc["rows"][6][0], 3);
+    let (resumed, log) = grid(command().arg("--resume"), 2);
+    assert_eq!(resumed, doc);
+    assert_eq!(log.matches("reused").count(), 2);
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn human_output_reports_invalid_audio_even_when_control_drift_wins() {
+    let result = output(
+        Command::new(DSPR).args([
+            "grid",
+            "target/fixtures/drift/plughost-test-delay.vst3",
+            "--axis",
+            "Gain=25 units",
+            "--band-to-hz",
+            "20",
+        ]),
+        2,
+    );
+    let log = String::from_utf8(result.stderr).unwrap();
+    assert!(log.contains("readback_mismatch"), "{log}");
+    assert!(
+        log.contains("non-finite sample on right at raw frame 487"),
+        "{log}"
+    );
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn resume_distinguishes_missing_manifest_from_io_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    for (path, exit, kind) in [
+        (temp.path().join("absent"), 2, "invalid_checkpoint"),
+        (temp.path().join("x".repeat(300)), 3, "checkpoint_io"),
+    ] {
+        let (doc, _) = grid(
+            Command::new(DSPR)
+                .args([
+                    "grid",
+                    EQ,
+                    "--axis",
+                    "normalized:Gain=1",
+                    "--resume",
+                    "--checkpoint",
+                ])
+                .arg(path),
+            exit,
+        );
+        assert_eq!(doc["error"]["kind"], kind);
+    }
 }
 
 #[test]

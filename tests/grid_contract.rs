@@ -70,19 +70,11 @@ fn half_gain(layout: Layout) -> Value {
     let spectrum = analysis.spectrum.unwrap();
     let mut rows = Vec::new();
     for output in spectrum.outputs {
-        for bin in output.response.unwrap() {
-            rows.push((
-                1,
-                output.channel,
-                bin.bin,
-                bin.frequency_hz,
-                bin.real,
-                bin.imaginary,
-                bin.gain_db,
-                bin.coherence,
-                bin.unavailable,
-            ));
-        }
+        rows.extend(dspr::grid::rows(
+            1,
+            output.channel,
+            &output.response.unwrap(),
+        ));
     }
     json!({
         "version": 1, "experiment": {
@@ -99,7 +91,7 @@ fn half_gain(layout: Layout) -> Value {
             "requests": [{"mode": "normalized", "request": "Gain=0.5"}],
             "observation": {
                 "parameters": [{"id": 0, "title": "Gain", "effective_normalized": 0.5, "display": "50%",
-                    "setting": {"mode": "normalized", "request": "Gain=0.5", "resolved_normalized": 0.5, "quantized": false}}],
+                    "setting": {"mode": "normalized", "request": "Gain=0.5", "resolved_normalized": 0.5, "quantized": false, "units": "%"}}],
                 "latency_frames": 0, "diagnostics": [], "channels": analysis.channels,
                 "first_non_finite": analysis.first_non_finite, "estimator": spectrum.estimator
             }
@@ -120,6 +112,8 @@ fn half_gain_has_a_complex_transfer_per_channel_and_one_shared_experiment() {
             "/points/0",
             "/points/0/requests/0",
             "/points/0/observation",
+            "/points/0/observation/parameters/0",
+            "/points/0/observation/parameters/0/setting",
         ],
     );
     assert_eq!(report["experiment"]["fft"]["segments"], 4);
@@ -159,6 +153,12 @@ fn half_gain_has_a_complex_transfer_per_channel_and_one_shared_experiment() {
                 "/points/0/observation",
                 json!({"parameters": [], "latency_frames": 0, "diagnostics": []}),
             ),
+            ("/points/0/observation/parameters", json!([])),
+            (
+                "/points/0/observation/parameters/0/effective_normalized",
+                Value::Null,
+            ),
+            ("/points/0/observation/parameters/0/setting/units", json!(1)),
             ("/points/0/observation/channels/0/channel", json!("right")),
             ("/points/0/observation/estimator/min_segments", json!(1)),
             ("/exit_code", json!(1)),
@@ -324,9 +324,9 @@ fn failures_still_count_towards_the_point_and_request_limits() {
     assert!(!GRID.is_valid(&report));
 }
 
-// Draft 2020-12 cannot look up a row's point in a separate array. After schema
-// validation, check the one-based join and coverage even when failures are mixed in.
-fn rows_match_points(report: &Value) -> bool {
+// Draft 2020-12 cannot join separate arrays. After schema validation,
+// check each requested edit and the one-based row keys against the points.
+fn evidence_matches_points(report: &Value) -> bool {
     let points = report["points"].as_array().unwrap();
     let mut successful = HashSet::new();
     for (i, point) in points.iter().enumerate() {
@@ -334,6 +334,15 @@ fn rows_match_points(report: &Value) -> bool {
             return false;
         }
         if point["exit_code"] == 0 {
+            let parameters = point["observation"]["parameters"].as_array().unwrap();
+            for request in point["requests"].as_array().unwrap() {
+                if !parameters.iter().any(|p| {
+                    p["setting"]["request"] == request["request"]
+                        && p["setting"]["mode"] == request["mode"]
+                }) {
+                    return false;
+                }
+            }
             successful.insert(&point["index"]);
         }
     }
@@ -357,7 +366,14 @@ fn mixed_results_keep_the_highest_code_and_only_successful_points_have_rows() {
     ]);
     report["exit_code"] = json!(3);
     check_exact_fields(&report, &["/points/1", "/points/2"]);
-    assert!(rows_match_points(&report));
+    assert!(evidence_matches_points(&report));
+    let mut missing = report.clone();
+    missing["points"][0]["requests"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"mode":"display", "request":"Frequency=1000 Hz"}));
+    GRID.validate(&missing).unwrap();
+    assert!(!evidence_matches_points(&missing));
     reject_mutations(
         &report,
         &[
@@ -371,6 +387,9 @@ fn mixed_results_keep_the_highest_code_and_only_successful_points_have_rows() {
         let mut row = bad["rows"][0].clone();
         row[0] = json!(index);
         bad["rows"].as_array_mut().unwrap().push(row);
-        assert!(!rows_match_points(&bad), "accepted row for point {index}");
+        assert!(
+            !evidence_matches_points(&bad),
+            "accepted row for point {index}"
+        );
     }
 }
