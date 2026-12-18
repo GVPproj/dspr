@@ -1,4 +1,9 @@
 use super::*;
+
+#[path = "compare_distortion.rs"]
+mod distortion;
+#[path = "compare_response.rs"]
+mod response;
 use std::f64::consts::{PI, SQRT_2};
 use wav_fixture::{HASH, PULSES, pcm};
 
@@ -25,9 +30,22 @@ fn builds(reference: &str, candidate: &str) -> Command {
     cmd
 }
 
-fn read(cmd: &mut Command, exit: i32) -> Value {
+fn validated(cmd: &mut Command, exit: i32) -> Value {
     let doc: Value = serde_json::from_str(&run(cmd.arg("--json"), exit)).unwrap();
     COMPARE.validate(&doc).unwrap();
+    assert_eq!(doc["version"], 1);
+    doc
+}
+
+fn series(cmd: &mut Command, exit: i32) -> Value {
+    let doc = validated(cmd, exit);
+    let points = doc["points"].as_array().unwrap();
+    assert_eq!(points.iter().any(|p| p.get("error").is_some()), exit != 0);
+    doc
+}
+
+fn read(cmd: &mut Command, exit: i32) -> Value {
+    let doc = validated(cmd, exit);
     assert_eq!(doc.get("channels").is_some(), exit == 0);
     doc
 }
@@ -304,6 +322,65 @@ fn invalid_maps_keep_both_observations_and_never_subtract() {
     assert_eq!(level["first_mismatch"]["processed_frames"], 512);
     assert!(doc["reference"]["channels"].is_array());
     assert!(doc["candidate"]["channels"].is_array());
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn strict_comparison_rejects_transient_display_drift_even_at_a_stable_position() {
+    for edited in [true, false] {
+        let mut cmd = builds("level", "level-display-drift");
+        cmd.args(["response", "--frequencies-hz", "1000"]);
+        if edited {
+            cmd.args(["--set-normalized", "Level=0.25"]);
+        }
+        let doc = series(&mut cmd, 2);
+        let point = &doc["points"][0];
+        assert_eq!(point["error"]["kind"], "readback_mismatch");
+        let message = point["error"]["message"].as_str().unwrap();
+        assert!(message.contains("Level") && message.contains("512 processed frames"));
+        assert!(point.get("response").is_none());
+        assert_eq!(doc["summary"][0]["included"], 0);
+        let level = &point["candidate"]["parameters"][1];
+        if edited {
+            assert_eq!(level["display"], "25.000 units");
+            assert_eq!(level["first_mismatch"]["display"], "50.000 units");
+            assert_eq!(level["first_mismatch"]["effective_normalized"], 0.25);
+        } else {
+            assert_eq!(level["display"], "100.000 units");
+            assert!(message.contains("200.000 units"));
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn missing_primary_on_finite_audio_outranks_an_independent_non_finite_channel() {
+    for (args, kind) in [
+        (
+            &["distortion", "--levels-dbfs-peak=-130"][..],
+            "unavailable_fundamental",
+        ),
+        (
+            &[
+                "response",
+                "--frequencies-hz",
+                "1000",
+                "--level-dbfs-peak=-130",
+            ],
+            "unavailable_gain",
+        ),
+        (
+            &["noise", "--band-from-hz", "0", "--band-to-hz", "40"],
+            "unavailable_gain",
+        ),
+    ] {
+        let doc = series(pair("infinity").args(args), 2);
+        let point = &doc["points"][0];
+        assert_eq!(point["error"]["kind"], kind);
+        assert_eq!(point["candidate"]["first_non_finite"]["channel"], "right");
+        assert!(point.get("response").is_none());
+        assert!(point.get("distortion").is_none());
+    }
 }
 
 #[test]

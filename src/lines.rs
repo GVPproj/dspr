@@ -13,7 +13,7 @@ use std::ops::Range;
 pub(crate) const LINE_CONTRAST: f64 = 4.;
 pub(crate) const MAX_HARMONIC_ORDER: usize = 32;
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Source {
     pub components: Vec<Component>,
     pub floor_dbfs_peak: f64,
@@ -21,7 +21,7 @@ pub struct Source {
     period: Vec<f32>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Component {
     pub frequency_hz: f64,
     pub peak: f64,

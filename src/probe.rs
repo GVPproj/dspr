@@ -261,29 +261,6 @@ pub enum Single {
 }
 
 impl Single {
-    /// Prepare one tone or WAV for two levels-only observations. Each helper
-    /// gets a private copy for its latency flush.
-    pub(crate) fn pair(self, options: Options) -> Result<([Plan; 2], String), Diagnostic> {
-        if !matches!(self, Self::Tone(_) | Self::Wav { .. }) {
-            return Err(Diagnostic::invalid("invalid_probe", "expected tone or WAV"));
-        }
-        let mut first = self.plan(options)?;
-        let digest = if let Some(source) = &first.source {
-            source.sample_sha256.clone()
-        } else {
-            let input = first.input(0)?;
-            let digest = sample_sha256(&input);
-            first.prepared = Some(input.into());
-            digest
-        };
-        let mut second = Plan::base(first.settings, first.probe, first.measurement.clone());
-        second.prepared = first.prepared.clone();
-        second.source = first.source.clone();
-        first.comparison = true;
-        second.comparison = true;
-        Ok(([first, second], digest))
-    }
-
     pub fn plan(self, options: impl Into<Options>) -> Result<Plan, Diagnostic> {
         let options = options.into();
         let settings = options.generated();
@@ -324,7 +301,7 @@ pub enum Analyzer {
     Response,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Plan {
     pub settings: Settings,
     pub probe: Probe,
@@ -374,6 +351,21 @@ fn budget_error() -> Diagnostic {
 }
 
 impl Plan {
+    /// Prepare the exact input once. Each helper has its own latency flush;
+    /// analyze_channels verifies its copy bit for bit before accepting readings.
+    pub(crate) fn pair(mut self) -> Result<([Self; 2], String), Diagnostic> {
+        let digest = if let Some(source) = &self.source {
+            source.sample_sha256.clone()
+        } else {
+            let input = self.input(0)?;
+            let digest = sample_sha256(&input);
+            self.prepared = Some(input.into());
+            digest
+        };
+        self.comparison = true;
+        Ok(([self.clone(), self], digest))
+    }
+
     fn base(settings: Settings, probe: Probe, measurement: Range<usize>) -> Self {
         Self {
             settings,
@@ -968,7 +960,7 @@ pub fn run_plan(
 pub(crate) fn render(
     path: &Path,
     class_id: Option<&str>,
-    plan: Plan,
+    mut plan: Plan,
     requests: &[crate::controls::Request],
 ) -> Result<(Report, Option<Audio>), Diagnostic> {
     let render = host::render(path, class_id, &plan, requests)?;
@@ -985,6 +977,10 @@ pub(crate) fn render(
             )
         })
         .transpose()?;
+    // Reports can span hundreds of independent pairs; retain no input buffers.
+    if plan.comparison && plan.source.is_none() {
+        plan.prepared = None;
+    }
     let report = Report {
         tool_version: env!("CARGO_PKG_VERSION"),
         host_version: render.host_version,

@@ -49,7 +49,7 @@ pub enum Command {
     },
     /// Compare two trusted builds on the same input, candidate minus reference.
     ///
-    /// Render once per build in fresh helpers. By default both sides must
+    /// Render each point once per build in fresh helpers. By default both sides must
     /// match editable IDs, titles, positions and displays, including shared
     /// edits. Alternatively, use --map for every editable control. Check
     /// readbacks at block boundaries. Remove only declared latency; do not align,

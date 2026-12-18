@@ -167,7 +167,7 @@ fn process_blocks(
         if let Some(initial) = &initial
             && edits.rejection.is_none()
         {
-            edits.rejection = check_controls(chain, initial, end)?;
+            edits.rejection = check_controls(chain, initial, edits)?;
         }
         if chain.latency() != latency {
             return Err(Diagnostic::invalid(
@@ -182,14 +182,18 @@ fn process_blocks(
     Ok(Audio { input, output })
 }
 
-// Compare the editable set and untouched positions with the post-configuration
-// snapshot. Use one bulk read per block. Explicit edits are verified separately
-// against the request, including display and quantization rules.
+fn checks_display(setting: &Setting) -> bool {
+    setting.original.mode == Mode::Display || setting.original.map_row.is_some()
+}
+
+// Verify the editable set and any readbacks not covered by the requests
+// against the post-configuration snapshot, not just the final block.
 fn check_controls(
     chain: &mut Chain,
     initial: &BTreeMap<u64, &EffectiveParameter>,
-    frames: usize,
+    edits: &mut Edits,
 ) -> Result<Option<Diagnostic>, Diagnostic> {
+    let frames = edits.processed_frames;
     let mismatch = |reason: String| {
         Some(Diagnostic::invalid(
             "readback_mismatch",
@@ -227,6 +231,31 @@ fn check_controls(
                 position(p.effective_normalized),
                 position(value)
             )));
+        }
+        // Display requests and map rows already check the label in check_boundary.
+        if p.setting.as_ref().is_some_and(checks_display) {
+            continue;
+        }
+        let display = match value {
+            Some(v) => inspection::display(chain, p.id, v)?.0,
+            None => None,
+        };
+        if !crate::controls::same_display(p.display.as_deref(), display.as_deref()) {
+            let reason = format!(
+                "#{} {} display changed from {:?} to {:?}",
+                p.id,
+                p.title,
+                p.display.as_deref().unwrap_or("unavailable"),
+                display.as_deref().unwrap_or("unavailable")
+            );
+            if let Some(edit) = edits.by_id.get_mut(&p.id) {
+                edit.first_mismatch = Some(ReadbackMismatch {
+                    processed_frames: frames,
+                    effective_normalized: value,
+                    display,
+                });
+            }
+            return Ok(mismatch(reason));
         }
     }
     if let Some(p) = remaining.values().next() {
@@ -326,11 +355,10 @@ impl Edits {
                 Err(error) if error.exit == 2 => None,
                 Err(error) => return Err(error),
             };
-            // Unmapped normalized requests only need formatting on mismatch.
+            // Strict comparisons check the remaining displays in check_controls.
             let label = match value {
                 Some(v)
-                    if edit.setting.original.mode == Mode::Display
-                        || edit.setting.original.map_row.is_some()
+                    if checks_display(&edit.setting)
                         || !edit.setting.matches_position(&edit.parameter, v) =>
                 {
                     inspection::display(chain, id, v)?.0

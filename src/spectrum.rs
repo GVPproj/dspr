@@ -38,7 +38,7 @@ pub struct Options {
     pub band_to_hz: Option<f64>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Grid {
     pub sample_rate_hz: u32,
     /// Union of complete segments in the latency-compensated input timebase.

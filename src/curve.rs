@@ -15,6 +15,48 @@ use std::path::Path;
 const MAX_POINTS: usize = 256;
 const STIMULUS_BUDGET: usize = 28_800_000;
 
+#[derive(clap::Args, Debug)]
+pub struct Response {
+    /// Comma-separated frequencies in Hz, in measurement order.
+    #[arg(long, value_delimiter = ',', conflicts_with_all = ["from_hz", "to_hz", "points"])]
+    pub frequencies_hz: Vec<f64>,
+    /// First frequency in Hz (positive, inclusive).
+    #[arg(long, required_unless_present = "frequencies_hz")]
+    pub from_hz: Option<f64>,
+    /// Last frequency in Hz (inclusive, above --from-hz and below Nyquist).
+    #[arg(long, required_unless_present = "frequencies_hz")]
+    pub to_hz: Option<f64>,
+    /// Number of logarithmically spaced frequencies including both endpoints.
+    #[arg(long, required_unless_present = "frequencies_hz")]
+    pub points: Option<usize>,
+    /// Fixed sine peak relative to full scale, at most 0 dBFS.
+    #[arg(long, allow_hyphen_values = true, default_value_t = probe::DEFAULT_LEVEL_DBFS_PEAK)]
+    pub level_dbfs_peak: f64,
+}
+
+#[derive(clap::Args, Debug)]
+pub struct Distortion {
+    /// Comma-separated sine peaks in dBFS (at most 0), in measurement order.
+    #[arg(
+        long,
+        required = true,
+        value_delimiter = ',',
+        allow_hyphen_values = true
+    )]
+    pub levels_dbfs_peak: Vec<f64>,
+    /// Fixed sine frequency at an exact in-band bin center.
+    #[arg(long, default_value_t = probe::DEFAULT_FREQUENCY_HZ)]
+    pub frequency_hz: f64,
+    /// Include bin centers from this frequency in Hz (DC always excluded).
+    #[arg(long, default_value_t = 20.0)]
+    pub band_from_hz: f64,
+    /// Include bin centers through this frequency in Hz (default: Nyquist).
+    #[arg(long)]
+    pub band_to_hz: Option<f64>,
+    #[arg(long, default_value_t = 5, help = format!("Highest candidate order (2–{}). Exclude lines outside the band or at/above Nyquist.", crate::lines::MAX_HARMONIC_ORDER))]
+    pub max_order: usize,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum Measurement {
     #[command(flatten)]
@@ -27,23 +69,7 @@ pub enum Measurement {
     #[command(
         after_help = "Example: dspr measure ./Filter.vst3 response --from-hz 20 --to-hz 20000 --points 61 --json"
     )]
-    Response {
-        /// Comma-separated frequencies in Hz, in measurement order.
-        #[arg(long, value_delimiter = ',', conflicts_with_all = ["from_hz", "to_hz", "points"])]
-        frequencies_hz: Vec<f64>,
-        /// First frequency in Hz (positive, inclusive).
-        #[arg(long, required_unless_present = "frequencies_hz")]
-        from_hz: Option<f64>,
-        /// Last frequency in Hz (inclusive, above --from-hz and below Nyquist).
-        #[arg(long, required_unless_present = "frequencies_hz")]
-        to_hz: Option<f64>,
-        /// Number of logarithmically spaced frequencies including both endpoints.
-        #[arg(long, required_unless_present = "frequencies_hz")]
-        points: Option<usize>,
-        /// Fixed sine peak relative to full scale, at most 0 dBFS.
-        #[arg(long, allow_hyphen_values = true, default_value_t = probe::DEFAULT_LEVEL_DBFS_PEAK)]
-        level_dbfs_peak: f64,
-    },
+    Response(Response),
     /// Measure harmonics, THD and THD+N at each drive relative to the output fundamental.
     ///
     /// Use a coherent carrier: one even rectangular FFT of the complete
@@ -53,27 +79,7 @@ pub enum Measurement {
         after_help = format!("{} Reject foldback onto measured lines through H{}.\n\nExample: dspr measure ./Shaper.vst3 distortion --levels-dbfs-peak=-24,-12,-6 --band-to-hz 20000 --json",
             crate::lines::resolution_help(), crate::lines::MAX_HARMONIC_ORDER)
     )]
-    Distortion {
-        /// Comma-separated sine peaks in dBFS (at most 0), in measurement order.
-        #[arg(
-            long,
-            required = true,
-            value_delimiter = ',',
-            allow_hyphen_values = true
-        )]
-        levels_dbfs_peak: Vec<f64>,
-        /// Fixed sine frequency at an exact in-band bin center.
-        #[arg(long, default_value_t = probe::DEFAULT_FREQUENCY_HZ)]
-        frequency_hz: f64,
-        /// Include bin centers from this frequency in Hz (DC always excluded).
-        #[arg(long, default_value_t = 20.0)]
-        band_from_hz: f64,
-        /// Include bin centers through this frequency in Hz (default: Nyquist).
-        #[arg(long)]
-        band_to_hz: Option<f64>,
-        #[arg(long, default_value_t = 5, help = format!("Highest candidate order (2–{}). Exclude lines outside the band or at/above Nyquist.", crate::lines::MAX_HARMONIC_ORDER))]
-        max_order: usize,
-    },
+    Distortion(Distortion),
     /// Measure settled RMS gain at a fixed frequency, one fresh tone per level.
     ///
     /// Increase --settle-ms for slow controls. At most 256 points and
@@ -121,13 +127,13 @@ impl Measurement {
         };
         let plans = match self {
             Self::Single(single) => vec![single.clone().plan(options)?],
-            Self::Response {
+            Self::Response(Response {
                 frequencies_hz,
                 from_hz,
                 to_hz,
                 points,
                 level_dbfs_peak,
-            } => {
+            }) => {
                 let at = |hz| tone(hz, *level_dbfs_peak);
                 match (*from_hz, *to_hz, *points) {
                     (None, None, None) if (1..=MAX_POINTS).contains(&frequencies_hz.len()) => {
@@ -165,11 +171,11 @@ impl Measurement {
                 levels_dbfs_peak,
                 frequency_hz,
             }
-            | Self::Distortion {
+            | Self::Distortion(Distortion {
                 levels_dbfs_peak,
                 frequency_hz,
                 ..
-            } => {
+            }) => {
                 if !(1..=MAX_POINTS).contains(&levels_dbfs_peak.len()) {
                     return Err(invalid());
                 }
@@ -177,12 +183,12 @@ impl Measurement {
                     .iter()
                     .map(|&level| {
                         let mut plan = tone(*frequency_hz, level)?;
-                        if let Self::Distortion {
+                        if let Self::Distortion(Distortion {
                             band_from_hz,
                             band_to_hz,
                             max_order,
                             ..
-                        } = self
+                        }) = self
                         {
                             plan.distortion = Some(Box::new(crate::distortion::AnalysisPlan::new(
                                 &plan,
@@ -210,7 +216,7 @@ impl Measurement {
 pub(crate) struct Fundamental {
     pub channel: &'static str,
     pub fundamental_gain_db: Option<f64>,
-    unavailable: Option<Unavailable>,
+    pub unavailable: Option<Unavailable>,
 }
 
 #[derive(Serialize)]
@@ -390,9 +396,9 @@ pub fn run_with_artifacts(
     let plans = measurement.plans(settings)?;
     let requests = controls.requests()?;
     let (curve, floor_dbfs_peak) = match measurement {
-        Measurement::Response { .. } => (Curve::Response, Some(FLOOR_DBFS_PEAK)),
+        Measurement::Response(_) => (Curve::Response, Some(FLOOR_DBFS_PEAK)),
         Measurement::Transfer { .. } => (Curve::Transfer, None),
-        Measurement::Distortion { .. } => (Curve::Distortion, None),
+        Measurement::Distortion(_) => (Curve::Distortion, None),
         Measurement::Single(_) => return Err(Diagnostic::invalid("usage", "expected a curve")),
     };
     let mut report = Report {
@@ -421,7 +427,7 @@ pub fn run_with_artifacts(
         }
         artifacts.invalid_audio(index + 1, &tone, audio.as_ref());
         let fundamental = match (&measurement, audio) {
-            (Measurement::Response { .. }, Some(audio)) => Some(fit_channels(&tone, &audio)),
+            (Measurement::Response(_), Some(audio)) => Some(fit_channels(&tone, &audio)),
             _ => None,
         };
         report.error = tone.rejection.as_ref().map(|error| Diagnostic {

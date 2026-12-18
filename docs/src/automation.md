@@ -53,7 +53,9 @@ WAV numbers start at one in report order, not failure order.
 
 For [`dspr compare`](compare.md), exit 0 means the comparison completed,
 **not** that the outputs matched. Start with `version: 1` and check `error`.
-An early failure can return just those two fields. Otherwise:
+An early failure can return just those two fields. For a tone or WAV
+read the pair at the top level. For `comparison: response`, `noise` or
+`distortion`, read **each** pair in `points` in request order:
 
 1. `reference` and `candidate` each contain a `measure` observation directly,
    without `version` or `artifacts`, plus `frames`, `sample_sha256` and
@@ -61,7 +63,8 @@ An early failure can return just those two fields. Otherwise:
    on that side. If processing or shutdown fails, the side retains the
    pre-render identity and settings, with no audio readings. A rejected
    render can include diagnostic readings alongside `error`. A failed
-   comparison has a top-level `error` instead of top-level `channels`.
+   tone or WAV comparison has a top-level `error` instead of `channels`.
+   For curves check every point’s `error`, even if other points succeeded.
 2. Verify each `plugin` (including `binary_sha256`), `parameters` and
    `latency_frames`. Without `control_map`, match the `editable_ids` sets,
    then look up each ID in `parameters` to compare titles, requested settings,
@@ -78,16 +81,39 @@ An early failure can return just those two fields. Otherwise:
    after the window, excluding latency flush. `source.file_sha256` identifies
    the WAV bytes instead.
 3. Read each side’s own `channels` for input, output and gain. Top-level
-   `channels` describe **candidate minus reference**. `residual` measures
+   `channels` on a tone or WAV describe **candidate minus reference**. `residual` measures
    the subtracted samples. Exact silence has `silent: true`, zero linear
    peak and RMS, and `null` dBFS levels. `deltas` subtracts like readings:
    select by `metric` and `unit`. `peak`, `rms` and `dc_offset` are linear;
    their values are always numbers. The `peak_dbfs`, `rms_dbfs` and
    `gain_db` differences are in dB and can be `null` (unavailable, not zero).
 
-As with `measure`, `--artifacts` saves the report and settings. Point 1 is
-reference, point 2 candidate. A processing crash leaves the prepared point
-in settings with `rendered: false`. Only non-finite audio triggers failure WAVs,
+For [curve comparisons](compare.md#compare-frequency-responses), each
+metric has `reference`, `candidate` and `delta` (candidate minus reference).
+A missing side gives a null delta and a reason in `reference_unavailable`
+or `candidate_unavailable`. A failed pair can omit the rows entirely.
+Exit status is the highest across all points and artifact writes. For
+example, a missing fundamental on a finite channel (2) takes precedence
+over non-finite audio on another channel (1). Check both sides for
+`first_non_finite` regardless of the exit status.
+
+- `points[].response[]` gives `gain_db` by channel and frequency.
+  Noise uses one point; join `bin` by channel to each side’s
+  `spectrum.outputs[].response[]` for coherence and timing limitations.
+  A missing gain difference rules out both `phase_delta_rad` and
+  `group_delay_delta_seconds`. Gain alone doesn’t guarantee phase, and
+  phase alone doesn’t guarantee delay. `summary[]` reports coverage,
+  weighting and gain errors by channel.
+  The first maximum in measurement order wins ties.
+- `points[].distortion[]` gives `fundamental_gain_db`, `thd_percent`,
+  `thdn_percent` and `harmonics[]` by order. Percent deltas are percentage
+  points. Both `dbfs_peak` and `dbc` deltas are dB, with different references.
+  Check both `distortion_plan` fields and the input `level_dbfs_peak`.
+
+As with `measure`, `--artifacts` saves the report and settings, plus a
+comparison SVG for curves. Settings and audio use point indices 1 and 2
+for the first reference and candidate, 3 and 4 for the next pair, and so on.
+A processing crash leaves the prepared point in settings with `rendered: false`. Only non-finite audio triggers failure WAVs,
 not a nonzero residual. The input copy can contain the entire source file’s
 audio. Keep it private and never play invalid output.
 
@@ -95,7 +121,7 @@ audio. Keep it private and never play invalid output.
 
 - [Scan and inspect](catalog-v1.schema.json)
 - [Tone, WAV, silence, spectrum, noise, sweep, impulse, step, envelope, IMD and foldback](measure-v1.schema.json)
-- [Tone and WAV comparisons](compare-v1.schema.json)
+- [Sample, response and distortion comparisons](compare-v1.schema.json)
 - [Response, transfer and distortion](curve-v1.schema.json)
 - [Suite input](suite-v1.schema.json) and [test report](test-v1.schema.json)
 - [Resolved settings](settings-v1.schema.json)

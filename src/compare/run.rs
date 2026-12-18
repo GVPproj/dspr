@@ -2,9 +2,13 @@
 //! visible, but only a complete, compatible pair can produce differences.
 
 use super::mapping::{self, Mapping, Role, Row};
-use super::{Channel, ChannelComparison, Observation, compare};
+use super::{
+    Channel, ChannelComparison, Observation, Response, compare, distortion, plot, response,
+    validate_pair,
+};
 use crate::artifacts::{Artifacts, Resolved};
 use crate::controls::Overrides;
+use crate::curve::{self, Measurement};
 use crate::host::Diagnostic;
 use crate::probe::{self, EffectiveParameter, Single};
 use clap::{Args, Subcommand};
@@ -23,7 +27,7 @@ pub struct Comparison {
     /// Effect to load from the candidate (required for multiple effects).
     #[arg(long, global = true)]
     candidate_class_id: Option<String>,
-    /// Save report, settings and any non-finite audio pairs in a new or empty directory.
+    /// Save report, settings, comparison SVGs and any non-finite audio pairs in a new or empty directory.
     #[arg(long, global = true, value_name = "DIR")]
     pub artifacts: Option<PathBuf>,
     #[command(flatten)]
@@ -56,23 +60,89 @@ enum Input {
         #[command(flatten)]
         mapping: Mapping,
     },
+    /// Compare fundamental gain on a list or logarithmic grid of fresh tones.
+    ///
+    /// Equal weight per requested frequency. Missing fits (floor −120 dBFS
+    /// peak) leave gaps and exit 2. Up to 256 points, 28,800,000 frames per build.
+    #[group(id = "ComparisonResponse")]
+    Response {
+        #[command(flatten)]
+        args: curve::Response,
+        #[command(flatten)]
+        mapping: Mapping,
+    },
+    /// Compare H1 gain on matched FFT bins of one seeded noise render per build.
+    ///
+    /// Equal weight per bin. Set --band-from-hz and --band-to-hz inside the
+    /// source band. Missing gains leave gaps and exit 2. Phase and delay
+    /// differences require reliable estimates on both sides.
+    #[command(
+        mut_arg("band_from_hz", |a| a.default_value("20")),
+        mut_arg("band_to_hz", |a| a.default_value("20000").help("Include bin centers through this frequency in Hz."))
+    )]
+    Noise {
+        #[command(flatten)]
+        noise: crate::noise::Noise,
+        #[command(flatten)]
+        fft: crate::spectrum::Options,
+        #[command(flatten)]
+        mapping: Mapping,
+    },
+    /// Compare coherent fundamental gain, THD, THD+N and harmonics by drive.
+    ///
+    /// One rectangular FFT per point. Include H2 below Nyquist. Unresolved
+    /// lines are unavailable, not zero. Up to 256 levels, 28,800,000 frames
+    /// per build. Percentages differ in percentage points, levels in dB.
+    #[group(id = "ComparisonDistortion")]
+    Distortion {
+        #[command(flatten)]
+        args: curve::Distortion,
+        #[command(flatten)]
+        mapping: Mapping,
+    },
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Kind {
+    Response,
+    Noise,
+    Distortion,
 }
 
 #[derive(Serialize)]
-pub struct Report {
+pub struct Report(Results);
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Results {
+    Samples(Box<Point>),
+    Series {
+        comparison: Kind,
+        points: Vec<Point>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        summary: Vec<response::Summary>,
+    },
+}
+
+#[derive(Serialize)]
+pub(super) struct Point {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frequency_hz: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level_dbfs_peak: Option<f64>,
     reference: Side,
     candidate: Side,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     control_map: Vec<Row>,
-    #[serde(flatten)]
-    outcome: Outcome,
-}
-
-#[derive(Serialize)]
-#[serde(untagged)]
-enum Outcome {
-    Compared { channels: Vec<ChannelComparison> },
-    Failed { error: Diagnostic },
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    channels: Vec<ChannelComparison>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub response: Vec<Response>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub distortion: Vec<distortion::Channel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<Diagnostic>,
 }
 
 #[derive(Serialize)]
@@ -94,7 +164,7 @@ enum Side {
 // report, never the audio buffers, survives the comparison.
 struct Attempt {
     side: Side,
-    output: Option<Vec<Vec<f32>>>,
+    audio: Option<probe::Audio>,
 }
 
 // Keep both diagnostics when independent checks fail; highest exit wins.
@@ -112,79 +182,181 @@ fn both<A, B>(a: Result<A, Diagnostic>, b: Result<B, Diagnostic>) -> Result<(A, 
 
 impl Comparison {
     pub fn run(self, artifacts: &mut Artifacts) -> Result<Report, Diagnostic> {
-        let (input, mapping) = match self.input {
-            Input::Tone { tone, mapping } => (Single::Tone(tone), mapping),
-            Input::Wav { path, mapping } => (Single::Wav { path }, mapping),
+        let (kind, measurement, mapping) = match self.input {
+            Input::Tone { tone, mapping } => {
+                (None, Measurement::Single(Single::Tone(tone)), mapping)
+            }
+            Input::Wav { path, mapping } => {
+                (None, Measurement::Single(Single::Wav { path }), mapping)
+            }
+            Input::Noise {
+                noise,
+                fft,
+                mapping,
+            } => (
+                Some(Kind::Noise),
+                Measurement::Single(Single::Noise { noise, fft }),
+                mapping,
+            ),
+            Input::Response { args, mapping } => {
+                (Some(Kind::Response), Measurement::Response(args), mapping)
+            }
+            Input::Distortion { args, mapping } => (
+                Some(Kind::Distortion),
+                Measurement::Distortion(args),
+                mapping,
+            ),
         };
-        let (([a, b], digest), (requests, mut control_map)) = both(
-            input.pair(self.settings),
+        let (plans, (requests, rows)) = both(
+            measurement.plans(self.settings),
             self.mapping.prepare(mapping, self.controls),
         )?;
-        let mut render = |role: Role, path: &Path, class: Option<&str>, plan: probe::Plan| {
-            let frames = plan
-                .source
-                .as_ref()
-                .map_or(plan.measurement.end, |s| s.frames);
-            match probe::render(path, class, plan, &requests[role as usize]) {
-                Err(error) => Attempt {
-                    side: Side::Failed { error },
-                    output: None,
-                },
-                Ok((report, audio)) => {
-                    artifacts.invalid_audio(role.point(), &report, audio.as_ref());
-                    mapping::record(&mut control_map, role, &report.parameters);
-                    let side = Side::Observed {
-                        sample_sha256: digest.clone(),
-                        frames,
-                        editable_ids: report
-                            .parameters
-                            .iter()
-                            .filter(|p| p.editable)
-                            .map(|p| p.id)
-                            .collect(),
-                        report: Box::new(report),
-                    };
-                    Attempt {
-                        side,
-                        output: audio.map(|a| a.output),
+        let mut summary = match kind {
+            Some(Kind::Response | Kind::Noise) => response::grid(&plans),
+            _ => vec![],
+        };
+        let mut points = Vec::with_capacity(plans.len());
+        for (i, plan) in plans.into_iter().enumerate() {
+            let stimulus = plan.probe;
+            let ([a, b], digest) = plan.pair()?;
+            let mut control_map = rows.clone();
+            let mut render = |role: Role, path: &Path, class: Option<&str>, plan: probe::Plan| {
+                let frames = plan
+                    .source
+                    .as_ref()
+                    .map_or(plan.measurement.end, |s| s.frames);
+                match probe::render(path, class, plan, &requests[role as usize]) {
+                    Err(error) => Attempt {
+                        side: Side::Failed { error },
+                        audio: None,
+                    },
+                    Ok((report, audio)) => {
+                        artifacts.invalid_audio(2 * i + role.point(), &report, audio.as_ref());
+                        mapping::record(&mut control_map, role, &report.parameters);
+                        let side = Side::Observed {
+                            sample_sha256: digest.clone(),
+                            frames,
+                            editable_ids: report
+                                .parameters
+                                .iter()
+                                .filter(|p| p.editable)
+                                .map(|p| p.id)
+                                .collect(),
+                            report: Box::new(report),
+                        };
+                        Attempt { side, audio }
                     }
                 }
+            };
+            let reference = render(
+                Role::Reference,
+                &self.reference,
+                self.reference_class_id.as_deref(),
+                a,
+            );
+            let candidate = render(
+                Role::Candidate,
+                &self.candidate,
+                self.candidate_class_id.as_deref(),
+                b,
+            );
+            let mut point = Point {
+                frequency_hz: None,
+                level_dbfs_peak: None,
+                reference: reference.side,
+                candidate: candidate.side,
+                control_map,
+                channels: vec![],
+                response: vec![],
+                distortion: vec![],
+                error: None,
+            };
+            if kind.is_some()
+                && let probe::Probe::Tone {
+                    frequency_hz,
+                    level_dbfs_peak,
+                } = stimulus
+            {
+                point.frequency_hz = Some(frequency_hz);
+                point.level_dbfs_peak = Some(level_dbfs_peak);
             }
+            point.error = point
+                .analyze(
+                    kind,
+                    &points,
+                    reference.audio.as_ref(),
+                    candidate.audio.as_ref(),
+                )
+                .err();
+            if kind.is_none() {
+                return Ok(Report(Results::Samples(Box::new(point))));
+            }
+            points.push(point);
+        }
+        let comparison = kind.expect("non-empty sample plans return after one pair");
+        for channel in &mut summary {
+            channel.score(points.iter().flat_map(|p| &p.response));
+        }
+        plot::save(artifacts, comparison, &points);
+        Ok(Report(Results::Series {
+            comparison,
+            points,
+            summary,
+        }))
+    }
+}
+
+impl Point {
+    fn analyze(
+        &mut self,
+        kind: Option<Kind>,
+        previous: &[Point],
+        first: Option<&probe::Audio>,
+        second: Option<&probe::Audio>,
+    ) -> Result<(), Diagnostic> {
+        // Each side is anchored independently to its first rendered observation.
+        // A failed point must never reset the identity or control baseline.
+        let baseline = |side: fn(&Point) -> &Side| previous.iter().find_map(|p| side(p).rendered());
+        let (reference, candidate) = both(
+            self.reference
+                .check("reference", first, baseline(|p| &p.reference), kind),
+            self.candidate
+                .check("candidate", second, baseline(|p| &p.candidate), kind),
+        )?;
+        let (a, b) = (reference.report, candidate.report);
+        if self.control_map.is_empty() {
+            verify_controls(&a.parameters, &b.parameters)?;
+        } else {
+            mapping::verify(&self.control_map, &a.parameters, &b.parameters)?;
+        }
+        let (left, right) = (&reference.observation, &candidate.observation);
+        let Some(kind) = kind else {
+            self.channels = compare(left, right)?;
+            return Ok(());
         };
-        let reference = render(
-            Role::Reference,
-            &self.reference,
-            self.reference_class_id.as_deref(),
-            a,
+
+        // A finite channel can lack a primary reading even when another channel
+        // has invalid audio. Check each side independently, but never subtract
+        // an invalid pair. Missing readings alone still allow partial rows.
+        let readings = both(
+            reference.check_primary(kind, "reference"),
+            candidate.check_primary(kind, "candidate"),
         );
-        let candidate = render(
-            Role::Candidate,
-            &self.candidate,
-            self.candidate_class_id.as_deref(),
-            b,
-        );
-        let result = both(
-            reference.observation("reference"),
-            candidate.observation("candidate"),
-        )
-        .and_then(|((a, first), (b, second))| {
-            if control_map.is_empty() {
-                verify_controls(first, second)?;
-            } else {
-                mapping::verify(&control_map, first, second)?;
+        let comparison = validate_pair(left, right).and_then(|()| {
+            match kind {
+                Kind::Response => {
+                    self.response = response::stepped(
+                        self.frequency_hz.unwrap(),
+                        reference.fits,
+                        candidate.fits,
+                    )
+                }
+                Kind::Noise => self.response = response::noise(a, b)?,
+                Kind::Distortion => self.distortion = distortion::compare(a, b)?,
             }
-            compare(&a, &b)
+            Ok(())
         });
-        let outcome = match result {
-            Ok(channels) => Outcome::Compared { channels },
-            Err(error) => Outcome::Failed { error },
-        };
-        Ok(Report {
-            reference: reference.side,
-            candidate: candidate.side,
-            control_map,
-            outcome,
-        })
+        both(comparison, readings).map(|_| ())
     }
 }
 
@@ -225,64 +397,146 @@ fn verify_controls(
     Ok(())
 }
 
-impl Attempt {
-    fn observation(
-        &self,
+struct Render<'a> {
+    report: &'a probe::Report,
+    observation: Observation<'a>,
+    // Only stepped tones need an additional fit beyond the probe analysis.
+    fits: Vec<curve::Fundamental>,
+}
+
+impl Render<'_> {
+    fn check_primary(&self, kind: Kind, side: &str) -> Result<(), Diagnostic> {
+        let missing_gain = |channel: &str, hz: f64| {
+            Diagnostic::invalid(
+                "unavailable_gain",
+                format!("{side} {channel}: incomplete coverage; gain unavailable at {hz} Hz"),
+            )
+        };
+        match kind {
+            Kind::Response => {
+                if let Some(channel) = curve::unavailable_channel(self.report, Some(&self.fits))
+                    && let probe::Probe::Tone { frequency_hz, .. } = self.report.plan.probe
+                {
+                    return Err(missing_gain(channel, frequency_hz));
+                }
+            }
+            Kind::Noise => {
+                // Invalid channels have no response; only actual bins can be unavailable.
+                let analysis = self.report.analysis.as_ref().expect("checked render");
+                let Some(spectrum) = &analysis.spectrum else {
+                    return Err(Diagnostic::invalid(
+                        "unavailable_window",
+                        "missing H1 analysis",
+                    ));
+                };
+                for output in &spectrum.outputs {
+                    if let Some(bins) = &output.response
+                        && let Some(bin) = bins.iter().find(|b| b.gain_db.is_none())
+                    {
+                        return Err(missing_gain(output.channel, bin.frequency_hz));
+                    }
+                }
+            }
+            Kind::Distortion => {
+                if let Some(channel) = curve::unavailable_channel(self.report, None) {
+                    return Err(Diagnostic::invalid(
+                        "unavailable_fundamental",
+                        format!("{side} {channel}: output fundamental unresolved or below floor"),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Side {
+    fn rendered(&self) -> Option<&probe::Report> {
+        match self {
+            Self::Observed { report, .. }
+                if report.analysis.is_some() && report.rejection.is_none() =>
+            {
+                Some(report)
+            }
+            _ => None,
+        }
+    }
+
+    fn check<'a>(
+        &'a self,
         name: &str,
-    ) -> Result<(Observation<'_>, &[EffectiveParameter]), Diagnostic> {
+        audio: Option<&'a probe::Audio>,
+        baseline: Option<&probe::Report>,
+        kind: Option<Kind>,
+    ) -> Result<Render<'a>, Diagnostic> {
         let failure = |error: &Diagnostic| Diagnostic {
             kind: error.kind,
             message: format!("{name}: {}", error.message),
             exit: error.exit,
         };
-        let (sample_sha256, frames, report) = match &self.side {
+        let report = match self {
             Side::Failed { error } => return Err(failure(error)),
-            Side::Observed {
-                sample_sha256,
-                frames,
-                report,
-                ..
-            } => (sample_sha256, *frames, report),
+            Side::Observed { report, .. } => report.as_ref(),
         };
         if let Some(error) = &report.rejection {
             return Err(failure(error));
         }
-        let missing =
-            || Diagnostic::invalid("unavailable_window", format!("{name}: missing output"));
-        let (analysis, output) = report
+        let audio = audio.filter(|_| report.analysis.is_some()).ok_or_else(|| {
+            Diagnostic::invalid("unavailable_window", format!("{name}: missing output"))
+        })?;
+        if let Some(first) = baseline {
+            curve::verify_point(report, Some(first)).map_err(|e| failure(&e))?;
+            verify_controls(&first.parameters, &report.parameters).map_err(|e| failure(&e))?;
+        }
+        Ok(Render {
+            report,
+            observation: self.observation(report, audio),
+            fits: if matches!(kind, Some(Kind::Response)) {
+                curve::fit_channels(report, audio)
+            } else {
+                vec![]
+            },
+        })
+    }
+
+    fn observation<'a>(
+        &'a self,
+        report: &'a probe::Report,
+        audio: &'a probe::Audio,
+    ) -> Observation<'a> {
+        let Self::Observed {
+            sample_sha256,
+            frames,
+            ..
+        } = self
+        else {
+            unreachable!()
+        };
+        let plan = &report.plan;
+        let channels = report
             .analysis
             .as_ref()
-            .zip(self.output.as_deref())
-            .ok_or_else(missing)?;
-        // Keep raw fault counts, even for the discarded prefix. compare checks
-        // them after compatibility, so an invalid setup still takes precedence.
-        let plan = &report.plan;
-        let channels = analysis
+            .unwrap()
             .channels
             .iter()
-            .zip(output)
+            .zip(&audio.output)
             .map(|(metrics, samples)| Channel {
                 metrics,
-                // probe analysis has already validated the full raw buffer.
+                // Raw lengths and every input sample were checked by analyze_channels.
                 output: &samples[report.latency_frames as usize..],
             })
             .collect();
-        Ok((
-            Observation {
-                sample_sha256,
-                frames,
-                sample_rate_hz: plan.settings.sample_rate_hz,
-                layout: plan.settings.layout,
-                settling: plan.settling.clone(),
-                measurement: plan.measurement.clone(),
-                channels,
-            },
-            &report.parameters,
-        ))
+        Observation {
+            sample_sha256,
+            frames: *frames,
+            sample_rate_hz: plan.settings.sample_rate_hz,
+            layout: plan.settings.layout,
+            settling: plan.settling.clone(),
+            measurement: plan.measurement.clone(),
+            channels,
+        }
     }
-}
 
-impl Side {
     fn print(&self, name: &str) {
         let Self::Observed {
             sample_sha256,
@@ -309,6 +563,11 @@ impl Side {
         } = report.plan.probe
         {
             println!("  tone {frequency_hz} Hz at {level_dbfs_peak} dBFS peak");
+        } else if let probe::Probe::Noise(n) = report.plan.probe {
+            println!(
+                "  {:?} noise {}–{} Hz  seed {}  {} dBFS RMS",
+                n.color, n.from_hz, n.to_hz, n.seed, n.level_dbfs_rms
+            );
         } else if let Some(source) = &report.plan.source {
             println!(
                 "  WAV {}  file sha256 {}",
@@ -347,9 +606,17 @@ impl Side {
 }
 
 impl Report {
+    fn points(&self) -> &[Point] {
+        match &self.0 {
+            Results::Samples(point) => std::slice::from_ref(point),
+            Results::Series { points, .. } => points,
+        }
+    }
+
     pub fn resolved(&self) -> Vec<Resolved<'_>> {
-        [&self.reference, &self.candidate]
-            .into_iter()
+        self.points()
+            .iter()
+            .flat_map(|p| [&p.reference, &p.candidate])
             .enumerate()
             .filter_map(|(i, side)| match side {
                 Side::Observed { report, .. } => Some(Resolved::new(1, i + 1, report)),
@@ -359,40 +626,74 @@ impl Report {
     }
 
     pub fn exit_code(&self) -> u8 {
-        match &self.outcome {
-            Outcome::Compared { .. } => 0,
-            Outcome::Failed { error } => error.exit,
-        }
+        self.points()
+            .iter()
+            .filter_map(|p| p.error.as_ref().map(|e| e.exit))
+            .max()
+            .unwrap_or(0)
     }
 
     pub fn print(&self) {
+        match &self.0 {
+            Results::Samples(point) => point.print(),
+            Results::Series {
+                comparison,
+                points,
+                summary,
+            } => {
+                let title = match comparison {
+                    Kind::Response => "Stepped fundamental gain",
+                    Kind::Noise => "Noise H1 gain",
+                    Kind::Distortion => "Coherent distortion",
+                };
+                println!("{title}: candidate minus reference");
+                for (i, point) in points.iter().enumerate() {
+                    println!("Point {}/{}", i + 1, points.len());
+                    point.print();
+                }
+                for channel in summary {
+                    channel.print();
+                }
+            }
+        }
+    }
+}
+
+impl Point {
+    fn print(&self) {
         self.reference.print("reference");
         self.candidate.print("candidate");
         for (i, row) in self.control_map.iter().enumerate() {
             println!("map row {}: {}", i + 1, row.describe());
         }
-        match &self.outcome {
-            Outcome::Failed { error } => eprintln!("{}: {}", error.kind, error.message),
-            Outcome::Compared { channels } => {
-                if self.control_map.is_empty() {
-                    println!("Matched controls. Candidate minus reference:");
-                } else {
-                    println!("Verified control map. Candidate minus reference:");
-                }
-                for row in channels {
-                    let r = row.residual;
-                    println!(
-                        "{}: residual peak {:.6e} ({:.3} dBFS)  RMS {:.6e} ({:.3} dBFS)",
-                        row.channel, r.peak, r.peak_dbfs, r.rms, r.rms_dbfs
-                    );
-                    for d in &row.deltas {
-                        match d.value {
-                            Some(value) if d.unit == "dB" => {
-                                println!("  Δ{} {value:+.4} dB", d.metric)
-                            }
-                            Some(value) => println!("  Δ{} {value:+.6e} {}", d.metric, d.unit),
-                            None => println!("  Δ{} unavailable", d.metric),
+        if let Some(error) = &self.error {
+            eprintln!("{}: {}", error.kind, error.message);
+        }
+        for row in &self.response {
+            row.print();
+        }
+        for row in &self.distortion {
+            row.print();
+        }
+        if !self.channels.is_empty() {
+            if self.control_map.is_empty() {
+                println!("Matched controls. Candidate minus reference:");
+            } else {
+                println!("Verified control map. Candidate minus reference:");
+            }
+            for row in &self.channels {
+                let r = row.residual;
+                println!(
+                    "{}: residual peak {:.6e} ({:.3} dBFS)  RMS {:.6e} ({:.3} dBFS)",
+                    row.channel, r.peak, r.peak_dbfs, r.rms, r.rms_dbfs
+                );
+                for d in &row.deltas {
+                    match d.value {
+                        Some(value) if d.unit == "dB" => {
+                            println!("  Δ{} {value:+.4} dB", d.metric)
                         }
+                        Some(value) => println!("  Δ{} {value:+.6e} {}", d.metric, d.unit),
+                        None => println!("  Δ{} unavailable", d.metric),
                     }
                 }
             }

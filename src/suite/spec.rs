@@ -204,13 +204,13 @@ impl Test {
                 level_dbfs_peak,
                 expect_points,
             } => {
-                let measurement = Measurement::Response {
+                let measurement = Measurement::Response(crate::curve::Response {
                     frequencies_hz,
                     from_hz: None,
                     to_hz: None,
                     points: None,
                     level_dbfs_peak: level_dbfs_peak.unwrap_or(DEFAULT_LEVEL_DBFS_PEAK),
-                };
+                });
                 curve(id, settings, measurement, expect_points)
             }
             TestProbe::Distortion {
@@ -221,13 +221,13 @@ impl Test {
                 max_order,
                 expect_points,
             } => {
-                let measurement = Measurement::Distortion {
+                let measurement = Measurement::Distortion(crate::curve::Distortion {
                     frequency_hz,
                     levels_dbfs_peak,
                     band_from_hz,
                     band_to_hz: Some(band_to_hz),
                     max_order,
-                };
+                });
                 curve(id, settings, measurement, expect_points)
             }
             TestProbe::Transfer {
@@ -301,13 +301,11 @@ fn curve(
     // Select exact drives or frequencies; -0 and 0 are the same point.
     let plans = measurement.plans(settings)?;
     let (curve, grid) = match measurement {
-        Measurement::Response { frequencies_hz, .. } => (Curve::Response, frequencies_hz),
+        Measurement::Response(args) => (Curve::Response, args.frequencies_hz),
         Measurement::Transfer {
             levels_dbfs_peak, ..
         } => (Curve::Transfer, levels_dbfs_peak),
-        Measurement::Distortion {
-            levels_dbfs_peak, ..
-        } => (Curve::Distortion, levels_dbfs_peak),
+        Measurement::Distortion(args) => (Curve::Distortion, args.levels_dbfs_peak),
         Measurement::Single(_) => unreachable!(),
     };
     for (i, value) in grid.iter().enumerate() {

@@ -9,7 +9,7 @@ use crate::probe::{Plan, Probe};
 use crate::spectrum::{Grid, Options, Transform, Window};
 use serde::Serialize;
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct AnalysisPlan {
     pub grid: Grid,
     pub carrier_bin: usize,

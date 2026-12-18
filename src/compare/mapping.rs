@@ -39,13 +39,13 @@ pub(super) struct Mapping {
     entries: Vec<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub(super) struct Row {
     reference: Option<Endpoint>,
     candidate: Option<Endpoint>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Endpoint {
     #[serde(flatten)]
     request: Request,

@@ -261,6 +261,16 @@ impl Artifacts {
         }
     }
 
+    pub(crate) fn comparison_plot(
+        &mut self,
+        kind: &str,
+        write: impl FnOnce(&mut BufWriter<File>) -> io::Result<()>,
+    ) {
+        if self.reserved.is_some() && self.error.is_none() {
+            self.save_plot(1, kind, write);
+        }
+    }
+
     fn save_plot(
         &mut self,
         case_index: usize,
