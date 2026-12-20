@@ -119,10 +119,13 @@ dspr measure "$plugin" tone --class-id "$class_id" --json
   different detector is a separate experiment, not a reason to relax limits.
 - **Tremolo, autopan and vibrato:** run
   `dspr measure "$plugin" modulation --measure-ms 8000 --json` with the
-  approved settings. Allow more than three cycles. Inspect
+  approved settings. Allow more than three cycles at up to 20 Hz. Treat
+  drift of any editable control as a rejection. Inspect
   `modulation.outputs[].points` in input time. Keep amplitude through phase
-  gaps; don’t join runs or infer delay. Compare separate amplitude, frequency
-  and phase fits by rate, depth **and unit**, cycles observed and periodicity.
+  gaps; don’t join runs or infer delay. Large pitch excursions can move the
+  carrier out of band; don’t interpret the resulting dips as tremolo. Compare
+  amplitude, frequency and phase fits by rate, depth **and unit**, cycles
+  observed and periodicity.
   `modulation.stereo` is right minus left modulation phase, not carrier phase.
   Never substitute zero for a missing fit or infer a waveform from a short trace.
 - **Distortion:** match `distortion_plan`, exact drive, channel and order.

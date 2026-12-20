@@ -768,6 +768,29 @@ fn normalized_override_rejects_a_transient_display_change() {
 
 #[test]
 #[ignore = "requires native fixtures"]
+fn modulation_rejects_transient_drift_without_edits_and_keeps_audio_evidence() {
+    for (fixture, id, title) in [("level-drift", 1, "Level"), ("drift", 0, "Gain")] {
+        let path = format!("target/fixtures/{fixture}/plughost-test-delay.vst3");
+        let doc = json_report(&mut measure(&path, "modulation"), 2);
+        assert_eq!(doc["error"]["kind"], "readback_mismatch");
+        let message = doc["error"]["message"].as_str().unwrap();
+        assert!(message.contains(title) && message.contains("512 processed frames"));
+        let control = parameter(&doc["parameters"], id);
+        assert!(control.get("setting").is_none());
+        assert_eq!(control["effective_normalized"], 1.0); // restored during settling
+        let outputs = &doc["modulation"]["outputs"];
+        assert!(outputs[0]["points"][0]["amplitude_peak"].is_number());
+        if fixture == "drift" {
+            assert_eq!(doc["first_non_finite"]["raw_frame"], 487);
+            assert_eq!(outputs[1]["points"], json!([]));
+        } else {
+            assert!(doc["first_non_finite"].is_null());
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
 fn transient_drift_rejects_both_probes_without_losing_audio_evidence() {
     for (probe, flag, request) in [
         ("tone", "--set", "Gain=25 units"),

@@ -7,16 +7,26 @@ const CARRIER: f64 = 997.3;
 
 // Independent synthesis: linear peak and phase added to the input oscillator.
 fn capture(rate: u32, ms: f64, motion: impl Fn(usize, f64) -> (f64, f64)) -> Capture {
+    capture_at(rate, ms, 7.25, CARRIER, motion)
+}
+
+fn capture_at(
+    rate: u32,
+    ms: f64,
+    settle_ms: f64,
+    carrier: f64,
+    motion: impl Fn(usize, f64) -> (f64, f64),
+) -> Capture {
     let plan = Plan::new(
         Settings {
             sample_rate_hz: rate,
             block_frames: 127,
             layout: Layout::Stereo,
-            settle_ms: 7.25,
+            settle_ms,
             measure_ms: ms,
         },
         Probe::Modulation(Modulation {
-            frequency_hz: CARRIER,
+            frequency_hz: carrier,
             level_dbfs_peak: -18.0,
         }),
     )
@@ -28,7 +38,7 @@ fn capture(rate: u32, ms: f64, motion: impl Fn(usize, f64) -> (f64, f64)) -> Cap
             raw.extend((0..input.len()).map(|i| {
                 let t = i as f64 / f64::from(rate);
                 let (peak, phase) = motion(channel, t);
-                (peak * (TAU * CARRIER * t + phase).sin()) as f32
+                (peak * (TAU * carrier * t + phase).sin()) as f32
             }));
             raw
         })
@@ -159,6 +169,71 @@ fn fades_to_silence_break_phase_not_amplitude_and_do_not_join_derivatives() {
             }
         }
     }
+}
+
+#[test]
+fn a_silent_hop_breaks_phase_even_between_window_centers() {
+    let c = capture_at(48000, 30., 0., 1000., |ch, t| {
+        // Shift the gap by a quarter hop on the right.
+        let frame = (t * 48000.).round() as usize;
+        let start = 432 + ch * 24;
+        if frame < start {
+            (0.4, 0.)
+        } else if frame < start + 96 {
+            (0., 0.)
+        } else {
+            (0.4, 0.6)
+        }
+    });
+    for output in c.outputs {
+        let points = output.points;
+        assert_eq!((points[2].frame, points[3].frame), (432, 528));
+        assert!(points[2..=3].iter().any(|p| p.phase_rad.is_none()));
+        assert!(points[2..=3].iter().all(|p| p.deviation_hz.is_none()));
+        assert!(points[2..=3].iter().all(|p| p.amplitude_peak > 0.));
+        near(points[0].phase_rad.unwrap(), 0., 0.001);
+        near(points.last().unwrap().phase_rad.unwrap(), 0.6, 0.001);
+    }
+}
+
+#[test]
+fn fast_motion_does_not_alias_into_a_slow_cycle() {
+    // Sampling at 500 Hz alone makes both sidebands look like 5 Hz motion.
+    let c = capture_at(48000, 1000., 500., 1000., |ch, t| {
+        if ch == 0 {
+            (0.4 + 0.32 * (TAU * 495. * t).sin(), 0.)
+        } else {
+            (0.4, 0.5 * (TAU * 505. * t).sin())
+        }
+    });
+    for o in c.outputs {
+        assert!(o.amplitude.is_none() && o.phase.is_none() && o.frequency.is_none());
+    }
+}
+
+#[test]
+fn out_of_band_vibrato_is_not_tremolo() {
+    // A constant peak with ±160 Hz deviation leaves the trackable band
+    // twice per cycle. The resulting filter droop isn't a gain change.
+    let c = capture_at(48000, 1000., 0., 1000., |_, t| {
+        (0.4, 32. * (TAU * 5. * t).sin())
+    });
+    let o = &c.outputs[0];
+    assert!(o.points.iter().any(|p| p.phase_rad.is_some()));
+    assert!(o.points.iter().any(|p| p.phase_rad.is_none()));
+    assert!(o.amplitude.is_none() && o.frequency.is_none() && o.phase.is_none());
+}
+
+#[test]
+fn upper_rate_includes_twenty_hz_but_not_faster_motion() {
+    let c = capture_at(44100, 250., 500., 1000., |ch, t| {
+        let hz = [20., 20.01][ch];
+        (0.4 + 0.2 * (TAU * hz * t).sin(), 0.)
+    });
+    let fit = c.outputs[0].amplitude.as_ref().unwrap();
+    assert!(fit.rate_hz <= 20.);
+    near(fit.rate_hz, 20., 0.001);
+    assert!(c.outputs[1].amplitude.is_none());
 }
 
 #[test]

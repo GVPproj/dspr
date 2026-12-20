@@ -20,7 +20,10 @@ open "$out"/*/case-1-modulation.svg
 ```
 
 Each plot and its readings use the same capture. Without `--artifacts`
-there’s no SVG or settings file. Compare the two channels:
+there’s no SVG or settings file. Check `error` before trusting a trace:
+modulation checks every editable control at block boundaries, even ones you
+didn’t set. A change that reverts still rejects the capture (exit 2).
+Compare the two channels:
 
 | Example | What moves? | Right minus left |
 | --- | --- | --- |
@@ -47,14 +50,17 @@ for seconds, or subtract `measurement.start` first to match the plot.
 
 - `amplitude_peak` is the linear peak of the output carrier, not the raw
   sample peak or the gain. The detector projects input and output onto
-  the carrier with a Gaussian weight (1 ms standard deviation, ±5 ms).
-  It corrects for small local frequency offsets. Fast changes are smoothed.
+  the carrier over ±5 ms. It averages three Gaussian weights (0.85 ms
+  standard deviation) half a hop apart in a 1:2:1 ratio. This suppresses
+  fast motion near the point rate that could otherwise look like a slow
+  cycle. Small frequency offsets are corrected; fast changes are smoothed.
 - `phase_rad` is output phase relative to input. Each valid run starts
   wrapped to ±π, then follows the nearest turn. The carrier must dominate
-  the local power and remain above −100 dBFS peak. Silence, estimated
-  offsets of 125 Hz or more and visible jumps of at least π/2 per hop
-  break the track. Faster motion can hide whole turns. **Never infer
-  absolute delay from one carrier** or join runs across a gap.
+  the local power and remain above −100 dBFS peak. Each half-hop on either
+  side of the center needs an audible sample. Silence, estimated offsets of
+  125 Hz or more and visible jumps of at least π/2 per hop break the track.
+  Faster motion can hide whole turns. **Never infer absolute delay from one
+  carrier** or join runs across a gap.
 - `deviation_hz` is the centered change in unwrapped phase over two hops,
   divided by elapsed seconds and 2π. It’s null at both ends of a run.
   Missing phase doesn’t erase amplitude. Non-finite audio invalidates the
@@ -70,10 +76,14 @@ points and a null fit. That’s a completed observation, not a rate of zero.
 
 The fit targets slow, repeating motion up to 20 Hz with one clear rising
 midpoint crossing per cycle. It fits a line to interpolated crossing times.
+At the 20 Hz boundary the fit allows up to 0.003 hop of accumulated
+crossing-time error from interpolation and reports at most 20 Hz.
 Intervals must agree within 5% of the fitted period and the trace must span
 at least three periods. The minimum peak-to-peak spans are 0.002 rad,
 0.02 Hz or, for amplitude, 0.00002 linear and 0.1% depth. Phase and
-frequency fits require an uninterrupted track.
+frequency fits require an uninterrupted track. Fades through silence can
+still support an amplitude fit. An estimated offset of 125 Hz or more rules
+it out: the detector losing the carrier can look like a drop in gain.
 
 `shape` averages complete cycles at 32 equally spaced phases from the first
 valid point, in the **point’s units**. Depth uses the mean highs and lows of

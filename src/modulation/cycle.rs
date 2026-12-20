@@ -18,6 +18,33 @@ pub enum Unit {
     Rad,
 }
 
+impl std::fmt::Display for Unit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Percent => "%",
+            Self::Hz => "Hz",
+            Self::Rad => "rad",
+        })
+    }
+}
+
+impl Unit {
+    fn minimum_span(self, lo: f64, hi: f64) -> f64 {
+        match self {
+            Self::Percent => (0.001 * (hi + lo)).max(2e-5),
+            Self::Hz => 0.02,
+            Self::Rad => 0.002,
+        }
+    }
+
+    fn depth(self, mean_low: f64, mean_high: f64) -> f64 {
+        match self {
+            Self::Percent => (mean_high - mean_low) / (mean_high + mean_low) * 100.0,
+            Self::Hz | Self::Rad => (mean_high - mean_low) * 0.5,
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct Cycle {
     pub rate_hz: f64,
@@ -40,7 +67,7 @@ fn extrema(values: &[f64]) -> (f64, f64) {
 
 /// Interpolate rising crossings, rearming only after a real excursion below
 /// the midpoint. Fit crossing time against cycle number to use the full span.
-fn period(values: &[f64], lo: f64, hi: f64) -> Option<f64> {
+fn period(values: &[f64], lo: f64, hi: f64, minimum: f64) -> Option<f64> {
     let mid = (lo + hi) * 0.5;
     let mut crossings = Vec::new();
     let mut armed = values[0] < mid;
@@ -65,7 +92,14 @@ fn period(values: &[f64], lo: f64, hi: f64) -> Option<f64> {
         xy += x * t;
         xx += x * x;
     }
-    let period = xy / xx;
+    // Near 25 points per sine cycle, linear zero-crossing interpolation
+    // can err by ~0.0011 point per crossing. Bound the *total* drift from
+    // the shortest supported period, not the rate error on every cycle.
+    let fitted = xy / xx;
+    if (minimum - fitted) * (crossings.len() - 1) as f64 > 0.003 {
+        return None;
+    }
+    let period = fitted.max(minimum);
     crossings
         .windows(2)
         .all(|p| (p[1] - p[0] - period).abs() <= 0.05 * period)
@@ -84,18 +118,13 @@ impl Cycle {
             return None;
         }
         let (lo, hi) = extrema(values);
-        let minimum_span = match depth_unit {
-            Unit::Percent => (0.001 * (hi + lo)).max(2e-5),
-            Unit::Hz => 0.02,
-            Unit::Rad => 0.002,
-        };
-        if hi - lo < minimum_span {
+        if hi - lo < depth_unit.minimum_span(lo, hi) {
             return None;
         }
-        let period = period(values, lo, hi)?;
-        let rate_hz = point_rate / period;
+        let period = period(values, lo, hi, point_rate / MAX_RATE_HZ)?;
+        let rate_hz = (point_rate / period).min(MAX_RATE_HZ);
         let cycles_observed = (values.len() - 1) as f64 / period;
-        if rate_hz > MAX_RATE_HZ || cycles_observed < 3.0 {
+        if cycles_observed < 3.0 {
             return None;
         }
         let count = cycles_observed.floor() as usize;
@@ -124,10 +153,7 @@ impl Cycle {
         if periodicity < 0.95 {
             return None;
         }
-        let depth = match depth_unit {
-            Unit::Percent => (highs - lows) / (highs + lows) * 100.0,
-            _ => (highs - lows) / (2.0 * count as f64),
-        };
+        let depth = depth_unit.depth(lows / count as f64, highs / count as f64);
         Some(Self {
             rate_hz,
             cycles_observed,

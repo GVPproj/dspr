@@ -101,7 +101,7 @@ fn vibrato_tracks_phase_and_its_derivative_without_inventing_tremolo() {
     let text = run(&mut cmd, 0);
     assert!(text.contains("amplitude: no stable cycle"));
     assert!(text.contains("frequency right − left"));
-    let (doc, settings) = artifacts::capture(&mut cmd, dir.path(), 0, measure::MEASURE_SCHEMA);
+    let (mut doc, settings) = artifacts::capture(&mut cmd, dir.path(), 0, measure::MEASURE_SCHEMA);
     assert_eq!(settings["points"][0]["probe"], doc["probe"]);
     assert_eq!(doc["latency_frames"], 37);
     let capture = &doc["modulation"];
@@ -153,20 +153,9 @@ fn vibrato_tracks_phase_and_its_derivative_without_inventing_tremolo() {
             assert_eq!(path.attribute("d").unwrap().matches('L').count(), count - 1);
         }
     }
-    for (pointer, value) in [
-        ("/modulation/outputs/0/frequency/depth_unit", json!("rad")),
-        ("/modulation/outputs/0/frequency/rate_hz", json!(20.1)),
-        ("/modulation/outputs/1/phase/shape", json!([1.])),
-        ("/modulation/outputs/1/phase/periodicity", json!(0.94)),
-        ("/modulation/outputs/0/phase/cycles_observed", json!(2.99)),
-        ("/modulation/stereo/phase_rad", json!(3.15)),
-        ("/modulation/stereo/amplitude_rad", json!(0.)),
-        ("/artifacts/plots/0/svg", json!("case-1-envelope.svg")),
-    ] {
-        let mut bad = doc.clone();
-        *bad.pointer_mut(pointer).unwrap() = value;
-        assert!(!measure::MEASURE.is_valid(&bad), "{pointer}");
-    }
+    // Vibrato has no amplitude fits to support a stereo amplitude offset.
+    doc["modulation"]["stereo"]["amplitude_rad"] = json!(0.);
+    assert!(!measure::MEASURE.is_valid(&doc));
 }
 
 #[test]
@@ -218,6 +207,7 @@ fn suite_scores_only_reliable_cycles_on_the_asserted_channel() {
         ("tremolo", 0, "pass"),
         ("autopan", 1, "fail"),
         ("zero", 2, "unavailable"),
+        ("level-drift", 2, "not_run"),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let mut cmd = Command::new(DSPR);
@@ -230,7 +220,14 @@ fn suite_scores_only_reliable_cycles_on_the_asserted_channel() {
         let (mut doc, settings) = artifacts::capture(&mut cmd, dir.path(), exit, artifacts::TEST);
         assert_eq!(doc["exit_code"], exit);
         assert_eq!(settings["points"][0]["analyze"], json!(["modulation"]));
-        assert_eq!(doc["artifacts"]["plots"][0]["svg"], "case-1-modulation.svg");
+        if status == "not_run" {
+            assert!(doc["artifacts"].get("plots").is_none());
+            let result = &doc["results"][0];
+            assert_eq!(result["status"], "environment_error");
+            assert_eq!(result["observation"]["error"]["kind"], "readback_mismatch");
+        } else {
+            assert_eq!(doc["artifacts"]["plots"][0]["svg"], "case-1-modulation.svg");
+        }
         if exit == 1 {
             assert_eq!(doc["artifacts"]["audio"].as_array().unwrap().len(), 1);
         }

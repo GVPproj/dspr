@@ -397,7 +397,7 @@ impl Plan {
             probe,
             source: None,
             prepared: None,
-            strict_controls: false,
+            strict_controls: matches!(probe, Probe::Delay { .. } | Probe::Modulation(_)),
             settling: 0..measurement.start,
             measurement,
             fft: None,
@@ -470,7 +470,6 @@ impl Plan {
                     ));
                 }
                 pulse.impulse().validate(plan.measurement.len())?;
-                plan.strict_controls = true;
             }
             Probe::Modulation(p) => p.validate(plan.measurement.len(), settings.sample_rate_hz)?,
             Probe::Step(step) => step.validate((end - start) as usize)?,
@@ -1091,7 +1090,7 @@ pub fn run_plan(
     artifacts: &mut crate::artifacts::Artifacts,
 ) -> Result<Report, Diagnostic> {
     let (mut report, audio) = render(path, class_id, plan, &controls.requests()?)?;
-    if matches!(report.plan.probe, Probe::Delay { .. }) {
+    if report.plan.strict_controls {
         report.verify_point(None);
     }
     artifacts.invalid_audio(1, &report, audio.as_ref());

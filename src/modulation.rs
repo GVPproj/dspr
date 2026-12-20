@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 const FLOOR: f64 = 1e-5;
+const SIGMA_SECONDS: f64 = 0.00085;
 
 #[derive(Args, Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -23,6 +24,16 @@ pub struct Modulation {
     /// Carrier peak above −100 and at most 0 dBFS.
     #[arg(long, allow_hyphen_values = true, default_value_t = crate::probe::DEFAULT_LEVEL_DBFS_PEAK)]
     pub level_dbfs_peak: f64,
+}
+
+impl std::fmt::Display for Modulation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "modulation {} Hz at {} dBFS peak",
+            self.frequency_hz, self.level_dbfs_peak
+        )
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -57,6 +68,9 @@ pub struct Point {
     pub amplitude_peak: f64,
     pub phase_rad: Option<f64>,
     pub deviation_hz: Option<f64>,
+    // Retain the observed projection, but never score filter droop as tremolo.
+    #[serde(skip)]
+    out_of_band: bool,
 }
 
 fn radius(rate: u32) -> usize {
@@ -96,7 +110,7 @@ impl Modulation {
     ) -> Capture {
         let hop_frames = (f64::from(rate) * 0.002).round() as usize;
         let point_rate = f64::from(rate) / hop_frames as f64;
-        let kernel = Kernel::new(self.frequency_hz, rate);
+        let kernel = Kernel::new(self.frequency_hz, rate, hop_frames);
         let window_frames = kernel.weights.len();
         let reference: Vec<_> = input
             .windows(window_frames)
@@ -116,7 +130,7 @@ impl Modulation {
                         kernel.point(frame, window, carrier, hop_frames)
                     })
                     .collect();
-                unwrap(&mut points, point_rate);
+                unwrap_phase_and_differentiate(&mut points, point_rate);
                 Output::new(channel, points, point_rate)
             })
             .collect();
@@ -138,26 +152,42 @@ impl Modulation {
     }
 }
 
-/// Complex demodulator with a 1 ms standard deviation Gaussian truncated at
-/// ±5σ. Both projections use the same oscillator, including at non-bin carriers.
+/// Average three Gaussian projections a half-hop apart with weights 1:2:1.
+/// This puts a double zero at the actual point rate before decimation: motion
+/// near that rate would otherwise fold into the slow band. The Gaussian
+/// suppresses the higher images and fits inside the same ±5 ms window.
 struct Kernel {
     weights: Vec<(Complex64, f64, f64)>,
+    half_hop_sigma: f64,
 }
 
 impl Kernel {
-    fn new(hz: f64, rate: u32) -> Self {
+    fn new(hz: f64, rate: u32, hop: usize) -> Self {
         let half = radius(rate);
+        let half_hop_sigma = hop as f64 / (2.0 * f64::from(rate) * SIGMA_SECONDS);
         let gaussian = |u: f64| (-0.5 * u * u).exp();
-        let times = (0..=2 * half).map(|i| (i as f64 - half as f64) / f64::from(rate));
-        let sum: f64 = times.clone().map(|t| gaussian(t * 1000.0)).sum();
-        let weights = times
-            .map(|t| {
-                let u = t * 1000.0;
-                let w = gaussian(u) / sum;
-                (Complex64::from_polar(2.0 * w, -TAU * hz * t), u, w)
+        let mut sum = 0.0;
+        let mut weights: Vec<_> = (0..=2 * half)
+            .map(|i| {
+                let t = (i as f64 - half as f64) / f64::from(rate);
+                let u = t / SIGMA_SECONDS;
+                let left = gaussian(u + half_hop_sigma);
+                let right = gaussian(u - half_hop_sigma);
+                let w = left + 2.0 * gaussian(u) + right;
+                sum += w;
+                // Each Gaussian's first moment is relative to its own center.
+                let moment = u + half_hop_sigma * (left - right) / w;
+                (Complex64::from_polar(2.0 * w, -TAU * hz * t), moment, w)
             })
             .collect();
-        Self { weights }
+        for (osc, _, w) in &mut weights {
+            *osc /= sum;
+            *w /= sum;
+        }
+        Self {
+            weights,
+            half_hop_sigma,
+        }
     }
 
     fn project(&self, samples: &[f32]) -> (Complex64, Complex64, f64) {
@@ -178,19 +208,24 @@ impl Kernel {
         let (z, moment, power) = self.project(samples);
         let mut amplitude_peak = z.norm();
         let mut phase_rad = None;
+        let mut out_of_band = false;
         let center = samples.len() / 2;
-        let audible = samples[center - hop / 2..=center + hop / 2]
-            .iter()
-            .any(|x| f64::from(x.abs()) > FLOOR);
-        // Require at least half the local power in the carrier projection
-        // (a sine of peak |z| has power |z|²/2), not just some nearby noise.
-        if z.norm_sqr() >= power && amplitude_peak > FLOOR && audible && carrier.norm() > FLOOR {
-            // For a local offset ω rad/σ the Gaussian response is exp(-ω²/2)
-            // and its first moment is iω times that response. Undo the droop
-            // so vibrato alone doesn't appear as twice-rate tremolo.
+        // A silent hop can straddle two points. Evidence on just one side
+        // of either center must not join the phase runs across that gap.
+        let audible = |slice: &[f32]| slice.iter().any(|x| f64::from(x.abs()) > FLOOR);
+        let continuous = audible(&samples[center - hop / 2..center])
+            && audible(&samples[center..center + hop / 2]);
+        if amplitude_peak > FLOOR && continuous && carrier.norm() > FLOOR {
+            // At a local offset ω radians per σ each moment is iω times
+            // its projection. Undo both Gaussian and 1:2:1 filter droop so
+            // vibrato alone doesn't appear as twice-rate tremolo.
             let omega = (moment / z).im;
-            if omega.abs() < TAU * 0.125 {
-                amplitude_peak *= (0.5 * omega * omega).exp();
+            out_of_band = omega.abs() >= TAU * 125.0 * SIGMA_SECONDS;
+            // Require at least half the local power in the projection
+            // (a sine of peak |z| has power |z|²/2) before tracking phase.
+            if !out_of_band && z.norm_sqr() >= power {
+                let cosine = (0.5 * omega * self.half_hop_sigma).cos();
+                amplitude_peak *= (0.5 * omega * omega).exp() / cosine.powi(2);
                 phase_rad = Some((z * carrier.conj()).arg());
             }
         }
@@ -199,11 +234,12 @@ impl Kernel {
             amplitude_peak,
             phase_rad,
             deviation_hz: None,
+            out_of_band,
         }
     }
 }
 
-fn unwrap(points: &mut [Point], point_rate: f64) {
+fn unwrap_phase_and_differentiate(points: &mut [Point], point_rate: f64) {
     let mut last = None;
     for point in points.iter_mut() {
         if let (Some(prev), Some(current)) = (last, point.phase_rad) {
@@ -228,7 +264,11 @@ impl Output {
             let values = slice.iter().map(read).collect::<Option<Vec<_>>>()?;
             Cycle::estimate(&values, rate, unit)
         };
-        let amplitude = fit(&points, |p| Some(p.amplitude_peak), Unit::Percent);
+        let amplitude = fit(
+            &points,
+            |p| (!p.out_of_band).then_some(p.amplitude_peak),
+            Unit::Percent,
+        );
         let phase = fit(&points, |p| p.phase_rad, Unit::Rad);
         let frequency = points
             .get(1..points.len().saturating_sub(1))
@@ -260,15 +300,15 @@ impl Capture {
                 o.points.len(),
                 o.points.iter().filter(|p| p.phase_rad.is_some()).count()
             );
-            for (name, fit, unit) in [
-                ("amplitude", &o.amplitude, "%"),
-                ("frequency", &o.frequency, "Hz"),
-                ("phase", &o.phase, "rad"),
+            for (name, fit) in [
+                ("amplitude", &o.amplitude),
+                ("frequency", &o.frequency),
+                ("phase", &o.phase),
             ] {
                 if let Some(c) = fit {
                     println!(
-                        "    {name}: {:.5} Hz, depth {:.5} {unit}, {:.2} cycles, periodicity {:.4}",
-                        c.rate_hz, c.depth, c.cycles_observed, c.periodicity
+                        "    {name}: {:.5} Hz, depth {:.5} {}, {:.2} cycles, periodicity {:.4}",
+                        c.rate_hz, c.depth, c.depth_unit, c.cycles_observed, c.periodicity
                     );
                 } else {
                     println!("    {name}: no stable cycle");

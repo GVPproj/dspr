@@ -108,13 +108,14 @@ fn capture_requires_explicit_points_cycles_and_stereo_offsets() {
         ("/modulation/hop_frames", json!(0)),
         ("/modulation/removed_frames", json!(-1)),
         ("/modulation/stereo/phase_rad", json!(-3.15)),
+        ("/modulation/stereo/phase_rad", json!(3.15)),
         ("/modulation/stereo/frequency_rad", json!(3.15)),
         ("/modulation/outputs/1/channel", json!("left")),
         ("/modulation/outputs/0/points/0/frame", json!(1.5)),
         ("/modulation/outputs/0/points/0/amplitude_peak", json!(-0.1)),
         ("/modulation/outputs/0/points/0/phase_rad", json!("0")),
         ("/modulation/outputs/0/points/0/phase_rad", Value::Null),
-        ("/modulation/outputs/0/points/1/deviation_hz", Value::Null),
+        ("/modulation/outputs/0/points/2/deviation_hz", Value::Null),
         ("/modulation/outputs/0/points/0/deviation_hz", json!(false)),
         ("/modulation/outputs/0/amplitude/rate_hz", json!(0)),
         ("/modulation/outputs/0/amplitude/rate_hz", json!(20.01)),
@@ -130,6 +131,10 @@ fn capture_requires_explicit_points_cycles_and_stereo_offsets() {
         ("/modulation/outputs/0/amplitude/depth", json!(101)),
         ("/modulation/outputs/0/amplitude/depth_unit", json!("hz")),
         ("/modulation/outputs/0/frequency/depth_unit", json!("rad")),
+        ("/modulation/outputs/0/frequency/rate_hz", json!(20.1)),
+        ("/modulation/outputs/1/phase/shape", json!([1.])),
+        ("/modulation/outputs/1/phase/periodicity", json!(0.94)),
+        ("/modulation/outputs/0/phase/cycles_observed", json!(2.99)),
         ("/modulation/outputs/0/phase/depth_unit", json!("percent")),
         ("/modulation/outputs/0/phase", Value::Null),
     ] {
@@ -144,6 +149,65 @@ fn capture_requires_explicit_points_cycles_and_stereo_offsets() {
     MEASURE.validate(&doc).unwrap();
     doc["modulation"] = capture;
     assert!(!MEASURE.is_valid(&doc));
+}
+
+#[test]
+fn centered_deviations_start_with_null_even_without_a_frequency_fit() {
+    let mut doc = observation(Layout::Mono, false);
+    let points = doc["modulation"]["outputs"][0]["points"]
+        .as_array()
+        .unwrap();
+    let last = points.len() - 1;
+    assert!(points[0]["deviation_hz"].is_null() && points[last]["deviation_hz"].is_null());
+    assert!(
+        points[1..last]
+            .iter()
+            .all(|p| p["deviation_hz"].is_number())
+    );
+    for (endpoint, interior) in [(0, 2), (last, 1)] {
+        // Move an endpoint null without changing the null count or frame order.
+        let mut bad = doc.clone();
+        let points = &mut bad["modulation"]["outputs"][0]["points"];
+        points[endpoint]["deviation_hz"] = points[interior]["deviation_hz"].take();
+        assert!(
+            !MEASURE.is_valid(&bad),
+            "accepted displaced null from {endpoint}"
+        );
+    }
+    let mut missing = doc.clone();
+    missing["modulation"]["outputs"][0]["points"][last]["deviation_hz"] = json!(0);
+    assert!(!MEASURE.is_valid(&missing), "accepted just one null");
+
+    doc["modulation"]["outputs"][0]["frequency"] = Value::Null;
+    MEASURE.validate(&doc).unwrap();
+    doc["modulation"]["outputs"][0]["points"][0]["deviation_hz"] = json!(0);
+    assert!(!MEASURE.is_valid(&doc));
+}
+
+#[test]
+fn each_fit_requires_enough_readings_for_three_cycles() {
+    let mut trace = observation(Layout::Mono, false);
+    let output = &mut trace["modulation"]["outputs"][0];
+    let fits = ["amplitude", "phase", "frequency"].map(|key| (key, output[key].take()));
+    for (kind, fit) in fits {
+        let mut fitted = trace.clone();
+        fitted["modulation"]["outputs"][0][kind] = fit;
+        MEASURE.validate(&fitted).unwrap();
+        // Keep both null endpoints, even when deleting every numeric deviation.
+        let minimum = if kind == "frequency" { 76 } else { 74 };
+        for len in [2, 3, minimum - 1] {
+            let mut short = fitted.clone();
+            let output = &mut short["modulation"]["outputs"][0];
+            let points = output["points"].as_array_mut().unwrap();
+            points.drain(len - 1..points.len() - 1);
+            assert!(
+                !MEASURE.is_valid(&short),
+                "accepted {kind} fit on {len} points"
+            );
+            short["modulation"]["outputs"][0][kind] = Value::Null;
+            MEASURE.validate(&short).unwrap();
+        }
+    }
 }
 
 #[test]

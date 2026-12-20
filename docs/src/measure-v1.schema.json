@@ -976,7 +976,14 @@
       "required": ["channel", "points", "amplitude", "frequency", "phase"],
       "properties": {
         "channel": { "enum": ["mono", "left", "right"] },
-        "points": { "type": "array", "items": { "$ref": "#/$defs/modulation_point" } },
+        "points": {
+          "type": "array",
+          "prefixItems": [{
+            "$ref": "#/$defs/modulation_point",
+            "properties": { "deviation_hz": { "type": "null" } }
+          }],
+          "items": { "$ref": "#/$defs/modulation_point" }
+        },
         "amplitude": {
           "$ref": "#/$defs/modulation_cycle",
           "properties": { "depth_unit": { "const": "percent" }, "depth": { "maximum": 100 }, "shape": { "items": { "minimum": 0 } } }
@@ -990,11 +997,15 @@
       }, {
         "if": { "properties": { "frequency": { "type": "object" } } },
         "then": { "properties": { "points": {
+          "$comment": "Centered differences lose both endpoints. The second null must be last; consumers must check its position.",
+          "minItems": 76,
+          "prefixItems": [true, { "properties": { "deviation_hz": { "type": "number" } } }],
           "contains": { "properties": { "deviation_hz": { "type": "null" } } },
           "minContains": 2, "maxContains": 2
         } } }
       }],
-      "if": { "$ref": "#/$defs/modulation_trace" },
+      "$comment": "Even at the slowest point rate (8250 Hz / 17 frames), three cycles at 20 Hz span at least 73 hops.",
+      "if": { "properties": { "points": { "minItems": 74 } } },
       "else": { "properties": { "amplitude": { "type": "null" }, "frequency": { "type": "null" }, "phase": { "type": "null" } } }
     },
     "modulation_point": {

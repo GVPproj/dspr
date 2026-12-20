@@ -1,6 +1,6 @@
 --- a/test-plugins/delay/src/lib.rs
 +++ b/test-plugins/delay/src/lib.rs
-@@ -174,3 +174,93 @@
+@@ -174,3 +174,105 @@
  const RESTART_PROBE: ParamID = 8;
 -const PARAMETERS: [(&str, i32, ParamValue, i32); 11] = [
 +const SELECTOR: ParamID = 11;
@@ -17,7 +17,19 @@
 +const DISPLAY_ID: ParamID = if LEVEL { 1 } else { GAIN };
 +const COMPRESSOR: bool = matches!(env!("DSPR_DELAY").as_bytes(), b"compressor");
 +const TIMING: bool = matches!(env!("DSPR_DELAY").as_bytes(), b"timing" | b"slow");
-+const MODULATION: bool = matches!(env!("DSPR_DELAY").as_bytes(), b"tremolo" | b"autopan" | b"vibrato");
++enum ModulationKind { Gain([f64; 2]), Phase }
++struct ModulationFixture {
++    id: u32,
++    latency: usize,
++    hz: f64,
++    kind: ModulationKind,
++}
++const MODULATION: Option<ModulationFixture> = match env!("DSPR_DELAY").as_bytes() {
++    b"tremolo" => Some(ModulationFixture { id: 0x79000118, latency: 37, hz: 0.5, kind: ModulationKind::Gain([0.25; 2]) }),
++    b"autopan" => Some(ModulationFixture { id: 0x79000119, latency: 0, hz: 2.0, kind: ModulationKind::Gain([0.375, -0.375]) }),
++    b"vibrato" => Some(ModulationFixture { id: 0x7900011A, latency: 37, hz: 5.0, kind: ModulationKind::Phase }),
++    _ => None,
++};
 +enum TapFilter { Flat, Feedback, Output, RightOutput }
 +struct TapFixture {
 +    id: u32,
@@ -42,7 +54,7 @@
 +    _ => None,
 +};
 +const SUFFIX: &str = if EQ { " Hz" } else if COMPRESSOR { ":1" } else if LEVEL_UNITS { "" } else { " units" };
-+const TIMED: bool = MODULATION || DISPLAY_DRIFT || LEVEL_READONLY || matches!(
++const TIMED: bool = MODULATION.is_some() || DISPLAY_DRIFT || LEVEL_READONLY || matches!(
 +    env!("DSPR_DELAY").as_bytes(),
 +    b"noise" | b"infinity" | b"drift" | b"level-drift" | b"cubic-noise"
 +);
@@ -58,7 +70,7 @@
 +    ALL_PARAMETERS.split_at(SELECTOR as usize).0
 +};
 +// Keep the internal probe slots, but expose only the controls under measurement.
-+const EXPOSED: &[Parameter] = if TIMING || MODULATION || TAPS.is_some() {
++const EXPOSED: &[Parameter] = if TIMING || MODULATION.is_some() || TAPS.is_some() {
 +    &[]
 +} else if COMPRESSOR {
 +    &[("Ratio", 0, 1.0, ParameterFlags_::kCanAutomate)]
@@ -95,12 +107,12 @@
 +
 +const ALL_PARAMETERS: &[Parameter] = &[
      ("Gain", 0, 1.0, ParameterFlags_::kCanAutomate),
-@@ -191,2 +281,4 @@
+@@ -191,2 +293,4 @@
      ("Concurrent mapping", 1, 0.0, ParameterFlags_::kIsReadOnly),
 +    ("Selector", 5, 0.0, ParameterFlags_::kIsList),
 +    ("Large List", 512, 0.0, ParameterFlags_::kIsList),
  ];
-@@ -194,3 +286,122 @@
+@@ -194,3 +298,139 @@
 -fn class_id() -> TUID {
 -    uid(0x706C7567, 0x686F7374, 0x44656C61, variant().id())
 +#[derive(Default)]
@@ -110,6 +122,23 @@
 +    peak: f64,
 +    hold: u32,
 +    reduction: u32,
++}
++
++impl ModulationFixture {
++    fn sample(&self, state: &mut ChannelHistory, value: f64, channel: usize, frame: usize, rate: f64) -> f64 {
++        let lfo = (std::f64::consts::TAU * self.hz * frame as f64 / rate).sin();
++        match self.kind {
++            ModulationKind::Gain(depth) => value * (0.5 + depth[channel] * lfo),
++            ModulationKind::Phase => {
++                // Recover quadrature for a 1 kHz sine, then rotate by the LFO in radians.
++                let (s, c) = (std::f64::consts::TAU * 1000.0 / rate).sin_cos();
++                let quadrature = (c * value - state.previous) / s;
++                state.previous = value;
++                let (sin, cos) = lfo.sin_cos();
++                value * cos + quadrature * sin
++            }
++        }
++    }
 +}
 +
 +impl TapFixture {
@@ -187,8 +216,11 @@
 +        delay,
 +        categories,
 +    };
++    let name = concat!("plughost test ", env!("DSPR_DELAY"));
++    if let Some(config) = MODULATION {
++        return vec![class(config.id, name, config.latency, "Fx|Modulation")];
++    }
 +    if let Some(config) = TAPS {
-+        let name = concat!("plughost test ", env!("DSPR_DELAY"));
 +        return vec![class(config.id, name, config.latency, "Fx|Delay")];
 +    }
 +    match env!("DSPR_DELAY") {
@@ -203,9 +235,6 @@
 +        "lowpass" => vec![class(0x79000105, "plughost test lowpass", 0, "Fx|Filter")],
 +        "compressor" => vec![class(0x79000106, "plughost test compressor", 0, "Fx|Dynamics")],
 +        "timing" | "slow" => vec![class(0x79000107, "plughost test timing", 0, "Fx|Dynamics")],
-+        "tremolo" => vec![class(0x79000118, "plughost test tremolo", 37, "Fx|Modulation")],
-+        "autopan" => vec![class(0x79000119, "plughost test autopan", 0, "Fx|Modulation")],
-+        "vibrato" => vec![class(0x7900011A, "plughost test vibrato", 37, "Fx|Modulation")],
 +        "multi" => vec![
 +            class(0x79000101, "plughost test delay 480", LATENCY, "Fx|Delay"),
 +            class(0x79000102, "plughost test delay 37", 37, "Fx|Delay"),
@@ -225,18 +254,18 @@
 +        }
 +    }
  }
-@@ -200,2 +411,4 @@
+@@ -200,2 +440,4 @@
  fn fail() {
 +    println!("plugin log on stdout");
 +    eprintln!("fixture fault pid={}", std::process::id());
      if matches!(
-@@ -254,2 +467,5 @@
+@@ -254,2 +496,5 @@
  struct Delay<L: Learn = NoLearn> {
 +    generator: bool,
 +    level: Mutex<f64>,
 +    history: Mutex<[ChannelHistory; 2]>,
      mapping_probe: mapping_probe::Probe,
-@@ -303,12 +519,30 @@
+@@ -303,12 +548,30 @@
 -    fn new() -> Delay<L> {
 +    fn has_bus(&self, media: i32, dir: i32) -> bool {
 +        media == MediaTypes_::kAudio as i32
@@ -271,11 +300,11 @@
 -            latency: Mutex::new((LATENCY, 0)),
 +            latency: Mutex::new((delay, 0)),
              unflushed: AtomicU32::new(0),
-@@ -404,2 +638,3 @@
+@@ -404,2 +667,3 @@
                      GAIN => *lock(&self.gain) = value,
 +                    id if LEVEL && id == DISPLAY_ID => *lock(&self.level) = value,
                      PROGRAM => *lock(&self.gain) = program_gain(value),
-@@ -425,5 +660,51 @@
+@@ -425,5 +689,51 @@
      ) {
 +        // On level variants the original per-frame gain is Output Trim.
 +        let mut level = if LEVEL { *lock(&self.level) } else { 1.0 };
@@ -327,24 +356,13 @@
          for (channel, line) in lines.iter_mut().enumerate() {
 +            let state = &mut history[channel];
              // SAFETY: the host passes `frames` samples in each of the bus's channels, which
-@@ -475,3 +756,43 @@
+@@ -475,3 +785,32 @@
 -                line.push_back(value);
 -                *out = from_f64(line.pop_front().unwrap_or_default() * gains[index]);
 +                let frame = block_start + index;
-+                let lfo = |hz: f64| (std::f64::consts::TAU * hz * frame as f64 / rate).sin();
-+                line.push_back(match env!("DSPR_DELAY") {
-+                    "tremolo" => value * (0.5 + 0.25 * lfo(0.5)),
-+                    "autopan" => value * (0.5 + [0.375, -0.375][channel] * lfo(2.0)),
-+                    "vibrato" => {
-+                        // Recover quadrature for a 1 kHz sine, then rotate by sin(2π·5t) radians.
-+                        let (s, c) = (std::f64::consts::TAU * 1000.0 / rate).sin_cos();
-+                        let quadrature = (c * value - state.previous) / s;
-+                        state.previous = value;
-+                        let (sin, cos) = lfo(5.0).sin_cos();
-+                        value * cos + quadrature * sin
-+                    }
-+                    _ => value,
-+                });
++                line.push_back(MODULATION.map_or(value, |config| {
++                    config.sample(state, value, channel, frame, rate)
++                }));
 +                let delayed = line.pop_front().unwrap_or_default() * gains[index];
 +                *out = from_f64(match env!("DSPR_DELAY") {
 +                    "lowpass" | "eq" => {
@@ -373,21 +391,21 @@
 +                    _ => delayed,
 +                });
              }
-@@ -532,4 +853,4 @@
+@@ -532,4 +871,4 @@
 -    unsafe fn getBusCount(&self, media: i32, _dir: i32) -> int32 {
 +    unsafe fn getBusCount(&self, media: i32, dir: i32) -> int32 {
          self.queried();
 -        i32::from(media == MediaTypes_::kAudio as i32)
 +        i32::from(self.has_bus(media, dir))
      }
-@@ -538,3 +859,3 @@
+@@ -538,3 +877,3 @@
          self.queried();
 -        if media != MediaTypes_::kAudio as i32 || index != 0 {
 +        if !self.has_bus(media, dir) || index != 0 {
              return kInvalidArgument;
-@@ -579,2 +900,15 @@
+@@ -579,2 +918,15 @@
              let mut latency = lock(&self.latency);
-+            if TIMING || MODULATION {
++            if TIMING || MODULATION.is_some() {
 +                *lock(&self.history) = Default::default();
 +            } else if let Some(config) = TAPS {
 +                for state in lock(&self.history).iter_mut() {
@@ -401,40 +419,40 @@
 +                latency.1 = 0;
 +            }
              if variant() == Variant::LatencyChange && latency.1 >= LATENCY_CHANGE_AFTER {
-@@ -586,2 +920,6 @@
+@@ -586,2 +938,6 @@
              }
 +            drop(latency);
 +            if was_readonly {
 +                self.metadata_changed();
 +            }
              // Some plugins announce the buses they settle on as they activate.
-@@ -610,2 +948,4 @@
+@@ -610,2 +966,4 @@
 -        lock(&self.values)[PROJECT_STATE as usize] = project;
 +        if !LEVEL {
 +            lock(&self.values)[PROJECT_STATE as usize] = project;
 +        }
          *lock(&self.gain) = gain;
-@@ -704,2 +1044,3 @@
+@@ -704,2 +1062,3 @@
      unsafe fn getLatencySamples(&self) -> u32 {
 +        if env!("DSPR_DELAY") == "hidden37" { return 0; }
          match variant() {
-@@ -712,2 +1053,5 @@
+@@ -712,2 +1071,5 @@
      unsafe fn setupProcessing(&self, _setup: *mut ProcessSetup) -> tresult {
 +        if matches!(variant(), Variant::CrashOnDestroy | Variant::LatencyOverflow) {
 +            eprintln!("fixture fault pid={}", std::process::id());
 +        }
          if *lock(&self.gain) == 42.0 {
-@@ -789,3 +1133,3 @@
+@@ -789,3 +1151,3 @@
      unsafe fn getParameterCount(&self) -> int32 {
 -        PARAMETERS.len() as int32
 +        EXPOSED.len() as int32
      }
-@@ -793,3 +1137,3 @@
+@@ -793,3 +1155,3 @@
      unsafe fn getParameterInfo(&self, index: int32, info: *mut ParameterInfo) -> tresult {
 -        let Some(&(title, steps, default, flags)) = PARAMETERS.get(index as usize) else {
 +        let Some(&(title, steps, default, flags)) = EXPOSED.get(index as usize) else {
              return kInvalidArgument;
-@@ -809,3 +1153,12 @@
+@@ -809,3 +1171,12 @@
          copy_wide(title, &mut info.shortTitle);
 -        copy_wide(if index == 0 { "units" } else { "" }, &mut info.units);
 +        let units = if info.id != DISPLAY_ID || COMPRESSOR {
@@ -448,14 +466,14 @@
 +        };
 +        copy_wide(units, &mut info.units);
          info.stepCount = steps;
-@@ -818,2 +1171,6 @@
+@@ -818,2 +1189,6 @@
          info.flags = flags;
 +        if info.id == DISPLAY_ID && ((LEVEL_READONLY && transient(lock(&self.latency).1))
 +            || (LEVEL_GATED && lock(&self.values)[GAIN as usize] == 1.0)) {
 +            info.flags = ParameterFlags_::kIsReadOnly;
 +        }
          kResultOk
-@@ -828,10 +1185,13 @@
+@@ -828,10 +1203,13 @@
 -        if id == PROGRAM {
 +        if id == PROGRAM || (MULTI && matches!(id, SELECTOR | LARGE_LIST)) {
              // SAFETY: the host passes a String128 to fill, or null, which gives `None`.
@@ -474,11 +492,11 @@
 +                _ => copy_wide(["Unity", "Quarter", "Half"][index], string),
 +            }
              return kResultOk;
-@@ -847,2 +1207,2 @@
+@@ -847,2 +1225,2 @@
 -        if id != GAIN {
 +        if id != DISPLAY_ID {
              return kNotImplemented;
-@@ -853,3 +1213,12 @@
+@@ -853,3 +1231,12 @@
          };
 -        copy_wide(&format!("{:.3} units", value * value * 100.0), string);
 +        let (to_plain, _) = conversions(id);
@@ -492,16 +510,16 @@
 +            copy_wide(&format!("{plain:.3}{SUFFIX}"), string);
 +        }
          kResultOk
-@@ -864,2 +1233,2 @@
+@@ -864,2 +1251,2 @@
 -        if id != GAIN || string.is_null() || value.is_null() {
 +        if id != DISPLAY_ID || string.is_null() || value.is_null() {
              return kInvalidArgument;
-@@ -875,3 +1244,3 @@
+@@ -875,3 +1262,3 @@
              .trim()
 -            .strip_suffix(" units")
 +            .strip_suffix(SUFFIX)
              .and_then(|v| v.parse::<f64>().ok())
-@@ -881,7 +1250,8 @@
+@@ -881,7 +1268,8 @@
 -        if !plain.is_finite() || !(0.0..=100.0).contains(&plain) {
 +        let range = if EQ { 100.0..=10000.0 } else if COMPRESSOR { 2.0..=4.0 } else { 0.0..=100.0 };
 +        if !range.contains(&plain) {
@@ -512,7 +530,7 @@
 -            *value = (plain / 100.0).sqrt();
 +            *value = self.plainParamToNormalized(id, plain);
          }
-@@ -891,7 +1261,4 @@
+@@ -891,7 +1279,4 @@
      unsafe fn normalizedParamToPlain(&self, id: ParamID, value: ParamValue) -> ParamValue {
 -        if id == GAIN {
 -            value * value * 100.0
@@ -522,7 +540,7 @@
 +        let (to_plain, _) = conversions(id);
 +        to_plain(value)
      }
-@@ -899,7 +1266,4 @@
+@@ -899,7 +1284,4 @@
      unsafe fn plainParamToNormalized(&self, id: ParamID, value: ParamValue) -> ParamValue {
 -        if id == GAIN {
 -            (value / 100.0).sqrt()
@@ -532,7 +550,7 @@
 +        let (_, to_normalized) = conversions(id);
 +        to_normalized(value)
      }
-@@ -917,2 +1281,11 @@
+@@ -917,2 +1299,11 @@
 -        lock(&self.values).get(id as usize).copied().unwrap_or(0.0)
 +        let value = lock(&self.values).get(id as usize).copied().unwrap_or(0.0);
 +        // A continuous control with a coarser controller readback than its parser.
@@ -545,13 +563,13 @@
 +        }
 +        value
      }
-@@ -945,2 +1318,5 @@
+@@ -945,2 +1336,5 @@
          };
 +        if LEVEL_UNITS && id == GAIN && changed {
 +            self.metadata_changed();
 +        }
          let handler = lock(&self.handler).clone();
-@@ -1023,3 +1399,5 @@
+@@ -1023,3 +1417,5 @@
 -struct Factory;
 -
 +struct Factory {
@@ -559,12 +577,12 @@
 +}
 +
  impl Class for Factory {
-@@ -1040,3 +1418,3 @@
+@@ -1040,3 +1436,3 @@
      unsafe fn countClasses(&self) -> int32 {
 -        1
 +        self.classes.len() as int32
      }
-@@ -1044,11 +1422,11 @@
+@@ -1044,11 +1440,11 @@
      unsafe fn getClassInfo(&self, index: int32, info: *mut PClassInfo) -> tresult {
 -        if index != 0 {
 +        let Some(class) = self.classes.get(index as usize) else {
@@ -580,7 +598,7 @@
 -        copy_c(variant().name(), &mut info.name);
 +        copy_c(class.name, &mut info.name);
          kResultOk
-@@ -1063,12 +1441,13 @@
+@@ -1063,12 +1459,13 @@
          // SAFETY: the host passes a 16-byte class ID.
 -        if unsafe { *(cid as *const TUID) } != class_id() {
 +        let cid = unsafe { *(cid as *const TUID) };
@@ -598,7 +616,7 @@
 -            ComWrapper::new(Delay::<NoLearn>::new()).to_com_ptr::<FUnknown>()
 +            ComWrapper::new(Delay::<NoLearn>::new(class)).to_com_ptr::<FUnknown>()
          };
-@@ -1086,13 +1465,13 @@
+@@ -1086,13 +1483,13 @@
      unsafe fn getClassInfo2(&self, index: int32, info: *mut PClassInfo2) -> tresult {
 -        if index != 0 {
 +        let Some(class) = self.classes.get(index as usize) else {
@@ -617,13 +635,13 @@
 -        copy_c("Fx|Delay", &mut info.subCategories);
 +        copy_c(class.categories, &mut info.subCategories);
          copy_c("plughost", &mut info.vendor);
-@@ -1107,2 +1486,5 @@
+@@ -1107,2 +1504,5 @@
  extern "C" fn bundleEntry(_bundle: *mut c_void) -> bool {
 +    if let Some(path) = std::env::var_os("DSPR_LOAD_SENTINEL") {
 +        return std::fs::write(path, b"loaded\n").is_ok();
 +    }
      true
-@@ -1186,2 +1568,2 @@
+@@ -1186,2 +1586,2 @@
 -    ComWrapper::new(Factory)
 +    ComWrapper::new(Factory { classes: classes() })
          .to_com_ptr::<IPluginFactory>()

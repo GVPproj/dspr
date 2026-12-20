@@ -149,6 +149,10 @@ check the full sequence or recompute the band differences.
 For [modulation](modulation.md), use input-time `frame` centers and preserve
 null gaps. Require a fit for the asserted quantity on the matching output.
 A flat amplitude trace isn’t evidence for a frequency or phase cycle.
+For a frequency fit, check that the **last** point’s `deviation_hz` is null.
+The schema requires a null first value and exactly two nulls, but can’t
+locate the second at the end of a variable-length trace. It checks a minimum
+point count, not whether the readings span three cycles at the reported rate.
 
 Validate parsed YAML, not its source text. Keep schemas together under their
 original filenames so relative `$ref` links work offline. See the
