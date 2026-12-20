@@ -32,11 +32,14 @@ failure raises the code to 3 even when every assertion passed.
 
 1. Check top-level `error.kind` first. Malformed YAML gives `invalid_suite`
    instead of a case list.
-2. Inspect every entry in `results`, including `points` for curves. Check
+2. Inspect every entry in `results`, including `points` for curves and
+   `captures` for [stereo delay](delay.md). Check
    `observation.error` before reading `assertions`. A `not_run` check didn’t
    pass. Never substitute zero for `null`.
 3. Report `test_id`, channel, metric, `actual`, `expected` and `signed_error`.
-   Include `transition` and `repetition` for compressor timing checks.
+   For stereo delay, match `channel` to `observation.probe.input`, not
+   an output. Check `observation.delay.fit` and the selected band before
+   using a slope. Include `transition` and `repetition` for compressor timing checks.
    For distortion, use the point’s `level_dbfs_peak` and any harmonic
    `order`. Read each assertion: `worst_error` is null because dB and
    percentage-point errors aren’t comparable. For a scored harmonic check,
@@ -123,7 +126,7 @@ audio. Keep it private and never play invalid output.
 - [Control probes](probe-v1.schema.json)
 - [WAV renders](render-v1.schema.json)
 - [Fixed-control noise grids](grid-v1.schema.json) ([row keys and point failures](grid.md#choose-controls-and-read-rows))
-- [Tone, WAV, silence, spectrum, noise, sweep, impulse, step, envelope, IMD and foldback](measure-v1.schema.json)
+- [Tone, WAV, silence, spectrum, noise, sweep, impulse, stereo delay, step, envelope, IMD and foldback](measure-v1.schema.json)
 - [Sample, response and distortion comparisons](compare-v1.schema.json)
 - [Response, transfer and distortion](curve-v1.schema.json)
 - [Suite input](suite-v1.schema.json) and [test report](test-v1.schema.json)
@@ -136,6 +139,12 @@ repeat checks. Update strict validators before reading new reports. When
 checking a fit independently, verify that return frames increase with the
 required quiet separation and that their count matches `fit.observations`;
 the schema rejects duplicate events but cannot compare frame differences.
+For `measure … delay`, check `captures` in left/right order and verify the
+same plugin and effective controls on each input. A capture with `error`
+has no usable fit. Compare the interleaved `delay.returns` with each path’s
+count and the reported alternation. For alternating returns, weight the two
+directional means equally when checking `fit` slopes. The schema cannot
+check the full sequence or recompute the band differences.
 
 Validate parsed YAML, not its source text. Keep schemas together under their
 original filenames so relative `$ref` links work offline. See the

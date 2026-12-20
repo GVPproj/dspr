@@ -321,7 +321,7 @@ fn resume_distinguishes_missing_manifest_from_io_failure() {
 fn resume_checks_settings_class_and_in_place_rebuild_even_after_a_complete_run() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    let bundle = root.join("plughost-test-delay.vst3");
+    let bundle = install_delay_fixture(&temp, VST);
     let save = |plugin: &Path, name: &str, axis: &str, flags: &[&str], exit| {
         grid(
             Command::new(DSPR)
@@ -335,16 +335,12 @@ fn resume_checks_settings_class_and_in_place_rebuild_even_after_a_complete_run()
         .0
     };
     let axis = "normalized:Gain=1";
-    let copy = |src| {
-        run(Command::new("cp").args(["-R", src]).arg(root), 0);
-    };
-    copy(VST);
     save(&bundle, "build", axis, &[], 0);
     assert_eq!(
         save(&bundle, "build", "normalized:Gain=0.5", &["--resume"], 2)["error"]["kind"],
         "invalid_checkpoint"
     );
-    copy("target/fixtures/delay37/plughost-test-delay.vst3");
+    install_delay_fixture(&temp, VST37);
     assert_eq!(
         save(&bundle, "build", axis, &["--resume"], 2)["error"]["kind"],
         "invalid_checkpoint"

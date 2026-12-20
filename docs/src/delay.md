@@ -1,0 +1,142 @@
+# Trace stereo echoes and feedback colour
+
+A ping-pong delay can look twice as long if you watch only one output.
+A dark first echo doesn’t tell you whether the filter is in the feedback
+loop. Look for the next echo **on either output** and compare its bands
+with the previous echo, not with the dry signal.
+
+[Build the example plugins](gain.md#try-the-example-plugins), then run
+from the repository root:
+
+```sh
+out=$(mktemp -d)
+plugin=target/fixtures/ping-pong/plughost-test-delay.vst3
+dspr measure "$plugin" delay --settle-ms 0 --offset-frames 511 \
+  --measure-ms 1600 --threshold 0.00001 --artifacts "$out/run" --json > "$out/report.json"
+jq '.captures[] | {input: .probe.input, paths: .delay.outputs,
+  echoes: [.delay.returns[] | {channel, delay_frames, low_db, high_db}],
+  fit: .delay.fit, unavailable: .delay.unavailable}' "$out/report.json"
+open "$out/run/case-1-delay-left.svg" "$out/run/case-1-delay-right.svg"
+```
+
+`delay` needs stereo. It sends +0.5 on the left with a silent right input,
+then starts a fresh instance and reverses the inputs. Each plot uses its
+own capture, the same one as the readings. At 48 kHz the input is on frame
+511. After removing the declared 37 frames **once**, the first echo starts
+on frame 12,511 on the excited side. The next starts on frame 24,511 on
+the other side. The spacing is **12,000 frames (250 ms)**, not 500 ms.
+
+| Input | Left output lags (ms) | Right output lags (ms) |
+| --- | --- | --- |
+| Left | 250, 750, 1250 | 500, 1000, 1500 |
+| Right | 500, 1000, 1500 | 250, 750, 1250 |
+
+Read `delay.returns` in order. Each row identifies the output, first
+crossing (`onset_frame`), lag from the input (`delay_frames`), signed
+`peak` and levels relative to the stimulus. The peak can move later as
+filtering spreads the packet. The plot positions it at the **onset**.
+`outputs[].returns` counts candidate packets, even unresolved ones.
+`absent` means no delayed cluster above threshold in this capture, not
+proof that a path is silent. If either output has `invalid_audio`, the other
+output can still show levels, but not changes or a fit: an intervening
+return may be missing. Check each capture for `error` before using it.
+A rejected capture retains diagnostic observations, but `fit` is null.
+
+## Loop filter or output EQ?
+
+In `ping-pong`, the first return has half the input amplitude (−6.0206 dB
+in both bands). Each trip round the loop swaps channels, multiplies by
+0.6 and filters with `0.75 × current + 0.25 × previous`. The second echo
+reads −10.4761 dB low and −13.6600 dB high. The gap keeps widening:
+`low_change_db` is about **−4.4555** and `high_change_db` about **−7.6394**
+on each step. Both changes are null on the first return.
+
+```sh
+for build in output-eq independent; do
+  dspr measure "target/fixtures/$build/plughost-test-delay.vst3" delay \
+    --measure-ms 1600 --json | jq '.captures[] | {input: .probe.input,
+      paths: .delay.outputs, first: .delay.returns[0], fit: .delay.fit}'
+done
+```
+
+- `output-eq` applies the same filter **once to every wet output**. The
+  first echo is already darker, but both bands change by 20 log₁₀(0.6) ≈
+  **−4.4370 dB** each time. The channel alternation is unchanged.
+- `independent` keeps the loop filter without swapping. Only the excited
+  side has returns. The band changes match `ping-pong`.
+
+Try a fixed EQ on just the right output:
+
+```sh
+dspr measure target/fixtures/output-eq-right/plughost-test-delay.vst3 delay \
+  --measure-ms 1100 --json | jq '.captures[].delay | {
+    changes: [.returns[].high_change_db], slope: .fit.high_db_per_repeat}'
+```
+
+Four echoes give three changes. The right output’s filter uses
+`0.99 × current + 0.01 × previous`. The high band drops **4.5565 dB** going right
+and **4.3174 dB** going left. One direction occurs twice. Giving both
+directions equal weight recovers **−4.4370 dB/repeat** for either input.
+
+### Which echoes count?
+
+1. Set `--threshold` above the [noise floor](measure.md#check-for-noise).
+   Use the [impulse tap detector](impulse.md#when-to-trust-the-fit): at
+   least 1 ms of consecutive quiet separates clusters (round up to `N`
+   frames). Exclude the prompt. Merge delayed clusters from both outputs
+   by first crossing. Early activity or multiple lobes merged into the
+   prompt invalidate the fit.
+2. Require `N` quiet frames on both sides in the capture, clear of other
+   clusters on **either** output. A packet can span up to `N` frames and
+   must form one continuous, single-polarity lobe rising to a peak then
+   falling. Require peak magnitude ≥4 times the threshold. Overlap, a
+   window edge, ambiguous shape or weak peak leaves `gate` null and the
+   path `unresolved`. Extend the capture for `capture_limit`.
+3. The rectangular `gate` runs from the first through the last crossing
+   plus `floor(N/2)` samples of padding on **each** side. Its input-frame
+   `start` is inclusive and `end` exclusive. At 48 kHz the first gate in
+   the example is `[12487, 12536)`. Measure the Fourier magnitude at nine
+   evenly spaced frequencies including both edges of each band. Low spans
+   1/64–1/32 of the sample rate, high 1/4–3/8 (750–1,500 and 12,000–18,000 Hz
+   here). Average the nine gains in dB relative to the input impulse; this
+   makes cascaded gains add. These are sampled gains, **not** integrated
+   power or a cutoff estimate. Every magnitude must reach four times the
+   larger of the threshold and the sum of absolute padding samples, and
+   clear numerical roundoff. A weak frequency invalidates that band.
+4. `fit` needs at least three resolved returns, decreasing gated energy,
+   consistent polarity changes and either a single output or strict
+   alternation. Fit all onset lags against return number; the maximum
+   residual must be ≤0.5 frame. For each band, all **adjacent** changes
+   must be available, negative and span ≤0.25 dB, or the estimate is null.
+   For one output, average all changes. For alternation, average the two
+   directional means. This cancels a fixed difference between outputs but
+   cannot distinguish separate feedback gains in the two directions.
+   Never skip a weak echo to compare nonadjacent returns.
+
+A train that alternates in both captures is **consistent with** ping-pong.
+Programmed taps can look the same. A high threshold can hide returns, and a
+short capture can miss a later route change. Check the paths and gates
+before interpreting a fitted slope.
+
+## Catch a routing or colour change
+
+```yaml
+{{#include ../../examples/delay.yaml}}
+```
+
+```sh
+dspr test examples/delay.yaml
+dspr test examples/delay.yaml --plugin target/fixtures/independent/plughost-test-delay.vst3
+dspr test examples/delay.yaml --plugin target/fixtures/output-eq/plughost-test-delay.vst3
+dspr test examples/delay.yaml --plugin target/fixtures/zero/plughost-test-delay.vst3
+```
+
+`expect_delay` checks each input separately. Add `channel: left` inside
+a rule to check only the **left excitation**. `first_crossed` is 1 for a
+first return on the opposite output, 0 otherwise. `alternating` is 1 for
+strict alternation and 0 for one output. Neither is scored without a fit.
+
+The original passes (exit 0). `independent` fails `alternating` and
+`output-eq` fails the band limits (exit 1). With `zero` there are no
+returns. The checks are `unavailable` (exit 2), not measurements of zero.
+Read `results[].captures[].assertions` alongside each `observation.delay`.

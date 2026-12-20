@@ -1,6 +1,6 @@
 ---
 name: dspr-analyze
-description: Inspect a trusted VST3 or Audio Unit build with dspr, verify controls, explain levels, check filter response and delay taps, compare distortion and diagnose compressor timing. Also works with captured dspr JSON.
+description: Inspect a trusted VST3 or Audio Unit build with dspr, verify controls, explain levels, check filter response, delay taps and stereo feedback, compare distortion and diagnose compressor timing. Also works with captured dspr JSON.
 ---
 
 # Analyze an effect
@@ -100,6 +100,16 @@ dspr measure "$plugin" tone --class-id "$class_id" --json
   If `fit` is null, keep the events and give `unavailable`. Ambiguity confined
   to the prompt does not invalidate a fit of isolated returns.
   A regular decay is consistent with feedback, not proof of routing.
+- **Stereo delay:** use `dspr measure "$plugin" delay --measure-ms 1600 --json`
+  with the approved settings. Check both `captures[]` by `probe.input`, the
+  silent opposite input, and each `delay.outputs` path. Follow `delay.returns`
+  across outputs in onset order. Don't double the interval or subtract
+  latency again. Check gates and band limits. Compare adjacent low/high
+  changes, not dry to first echo. Unequal fixed output EQ can make changes
+  alternate; the fit weights both directions equally. Report `fit.alternating`
+  and dB/repeat as evidence, not proof. Treat rejected captures as diagnostic
+  only. If either output is invalid, adjacency is unknown. Keep the measured
+  returns and report any missing changes, bands or fit.
 - **Step:** for DC rejection compare signed changes, not just steady levels.
   Keep pre-roll, band and hold fixed. Settling starts at final band entry.
 - **Envelope:** compare static gains first. Match detector, windows, levels,
@@ -127,7 +137,8 @@ dspr test "$suite" --plugin "$plugin" --json || rc=$?
 echo "exit $rc" >&2
 ```
 
-Check top-level errors and every `observation`, including curve `points`.
+Check top-level errors and every `observation`, including curve `points` and
+stereo delay `captures` (`expect_delay` selects the excited input).
 For each failed or unavailable assertion report `test_id`, channel, metric,
 selector, actual, unrounded limit, signed error and any missing evidence.
 `not_run` isn’t a pass. Verify the same settings and stimulus before comparing

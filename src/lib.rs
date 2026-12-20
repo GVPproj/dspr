@@ -4,6 +4,7 @@ pub mod compare;
 pub mod control_probe;
 pub mod controls;
 pub mod curve;
+pub mod delay;
 pub mod distortion;
 pub mod envelope;
 pub mod foldback;

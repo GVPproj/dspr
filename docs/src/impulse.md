@@ -97,6 +97,10 @@ still lists every event.
   `unavailable` is `insufficient_repeats`. Even a completed threshold hold
   does **not** prove there are no later echoes.
 
+For filtered returns or a path that alternates between outputs, use
+[stereo delay](delay.md). It excites one input at a time and measures
+isolated packets instead of fitting the peaks on each output separately.
+
 ### Catch a delay regression
 
 ```yaml

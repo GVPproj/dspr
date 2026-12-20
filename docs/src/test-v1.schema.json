@@ -8,7 +8,7 @@
     "artifacts": {
       "$ref": "measure-v1.schema.json#/$defs/artifacts",
       "properties": { "plots": { "items": { "properties": {
-        "svg": { "pattern": "-(response|transfer|distortion|spectrum|impulse|step|envelope)[.]svg$" }
+        "svg": { "pattern": "-(response|transfer|distortion|spectrum|impulse|delay-(left|right)|step|envelope)[.]svg$" }
       } } } }
     },
     "error": { "$ref": "measure-v1.schema.json#/properties/error" },
@@ -25,6 +25,12 @@
     { "required": ["exit_code", "plugin", "class_id", "results"], "properties": { "error": false } }
   ],
   "allOf": [
+    {
+      "if": { "properties": { "results": { "contains": { "required": ["captures"] } } } },
+      "else": { "properties": { "artifacts": { "properties": { "plots": { "items": {
+        "properties": { "svg": { "not": { "pattern": "-delay-" } } }
+      } } } } } }
+    },
     {
       "if": { "properties": { "exit_code": { "const": 0 } } },
       "then": { "properties": { "results": { "items": { "properties": { "status": { "const": "pass" } } } } } }
@@ -62,10 +68,78 @@
       },
       "oneOf": [
         { "$ref": "#/$defs/reading", "properties": { "assertions": { "minItems": 1 } } },
-        { "$ref": "#/$defs/curve" }
+        { "$ref": "#/$defs/curve" },
+        { "$ref": "#/$defs/delay" }
       ]
     },
     "status": { "enum": ["pass", "fail", "invalid_audio", "unavailable", "environment_error", "execution_error"] },
+    "delay": {
+      "required": ["captures"],
+      "properties": {
+        "captures": {
+          "type": "array", "minItems": 1, "maxItems": 2,
+          "items": { "$ref": "#/$defs/delay_reading" },
+          "$comment": "A host failure on the first input can stop before any right-only checks.",
+          "if": { "minItems": 2 },
+          "then": { "contains": { "properties": { "assertions": { "minItems": 1 } } } },
+          "allOf": [{ "prefixItems": [
+            { "properties": {
+              "observation": { "$ref": "measure-v1.schema.json#/$defs/left_delay" },
+              "assertions": { "items": { "properties": { "channel": { "const": "left" } } } }
+            } },
+            { "properties": {
+              "observation": { "$ref": "measure-v1.schema.json#/$defs/right_delay" },
+              "assertions": { "items": { "properties": { "channel": { "const": "right" } } } }
+            } }
+          ] }]
+        }
+      },
+      "if": { "properties": { "status": { "enum": ["environment_error", "execution_error"] } } },
+      "then": { "properties": { "captures": {
+        "if": { "minItems": 2 },
+        "then": { "prefixItems": [{ "properties": { "status": { "enum": ["pass", "fail", "invalid_audio", "unavailable"] } } }] }
+      } } },
+      "else": {
+        "properties": { "captures": { "minItems": 2 } },
+        "if": { "properties": { "status": { "const": "unavailable" } } },
+        "then": { "properties": { "captures": { "items": { "properties": { "status": { "enum": ["pass", "fail", "invalid_audio", "unavailable"] } } } } } },
+        "else": { "properties": { "captures": { "items": { "properties": { "status": { "enum": ["pass", "fail", "invalid_audio"] } } } } } }
+      },
+      "oneOf": [
+        { "properties": { "status": { "const": "pass" }, "captures": { "items": { "properties": { "status": { "const": "pass" } } } } } },
+        { "properties": { "status": { "const": "fail" }, "captures": { "contains": { "properties": { "status": { "const": "fail" } } } } } },
+        { "properties": { "status": { "const": "invalid_audio" }, "captures": { "contains": { "properties": { "status": { "const": "invalid_audio" } } } } } },
+        { "properties": { "status": { "const": "unavailable" }, "captures": { "contains": { "properties": { "status": { "const": "unavailable" } } } } } },
+        { "properties": { "status": { "const": "environment_error" }, "captures": { "contains": { "properties": { "status": { "const": "environment_error" } } } } } },
+        { "properties": { "status": { "const": "execution_error" }, "captures": { "contains": { "properties": { "status": { "const": "execution_error" } } } } } }
+      ]
+    },
+    "delay_reading": {
+      "type": "object", "unevaluatedProperties": false,
+      "$ref": "#/$defs/reading_fields",
+      "properties": { "assertions": { "items": { "$ref": "#/$defs/delay_check" } } },
+      "$comment": "Scored checks need a fit for this excited input. A route and spacing can be known even when a band estimate is unavailable.",
+      "allOf": [
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored" } } } },
+          "then": { "properties": { "observation": { "required": ["delay"], "properties": {
+            "delay": { "properties": { "fit": { "type": "object" } } }
+          } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored", "properties": { "metric": { "const": "low_db_per_repeat" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "delay": { "properties": {
+            "fit": { "properties": { "low_db_per_repeat": { "type": "number" } } }
+          } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored", "properties": { "metric": { "const": "high_db_per_repeat" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "delay": { "properties": {
+            "fit": { "properties": { "high_db_per_repeat": { "type": "number" } } }
+          } } } } } }
+        }
+      ]
+    },
     "curve": {
       "required": ["curve", "points", "worst_error"],
       "properties": {
@@ -209,7 +283,7 @@
       "$ref": "#/$defs/reading_fields",
       "properties": {
         "assertions": { "items": { "$ref": "#/$defs/check" } },
-        "observation": { "properties": { "distortion_plan": false } }
+        "observation": { "properties": { "distortion_plan": false, "probe": { "properties": { "type": { "not": { "const": "delay" } } } } } }
       }
     },
     "reading_fields": {
@@ -220,7 +294,7 @@
         "assertions": { "type": "array" },
         "observation": {
           "$ref": "measure-v1.schema.json",
-          "properties": { "line_source": false, "probe": { "properties": { "type": { "not": { "enum": ["sweep", "wav"] } } } } }
+          "properties": { "captures": false, "line_source": false, "probe": { "properties": { "type": { "not": { "enum": ["sweep", "wav"] } } } } }
         }
       },
       "allOf": [
@@ -385,6 +459,19 @@
       "$ref": "suite-v1.schema.json#/$defs/transition_selector",
       "properties": { "metric": { "enum": ["duration_ms", "overshoot_db"] } }
     },
+    "scored": { "properties": { "status": { "enum": ["pass", "fail"] } } },
+    "delay_check": {
+      "type": "object", "unevaluatedProperties": false,
+      "$ref": "#/$defs/check_fields",
+      "properties": { "metric": { "$ref": "suite-v1.schema.json#/$defs/delay_metric" } },
+      "if": { "properties": { "metric": { "enum": ["alternating", "first_crossed"] } } },
+      "then": { "properties": { "actual": { "enum": [null, 0, 1] } } },
+      "else": {
+        "if": { "properties": { "metric": { "const": "delay_spacing_frames" } } },
+        "then": { "properties": { "actual": { "exclusiveMinimum": 0 } } },
+        "else": { "properties": { "actual": { "exclusiveMaximum": 0 } } }
+      }
+    },
     "distortion_check": {
       "type": "object", "unevaluatedProperties": false,
       "$ref": "#/$defs/check_fields",
@@ -423,7 +510,7 @@
         "status": { "enum": ["pass", "fail", "unavailable", "invalid_audio", "not_run"] },
         "actual": true, "signed_error": true
       },
-      "if": { "properties": { "status": { "enum": ["pass", "fail"] } } },
+      "if": { "$ref": "#/$defs/scored" },
       "then": { "properties": { "actual": { "type": "number" }, "signed_error": { "type": "number" } } },
       "else": { "properties": { "actual": { "type": "null" }, "signed_error": { "type": "null" } } }
     }

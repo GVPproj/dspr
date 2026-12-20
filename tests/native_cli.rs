@@ -19,6 +19,8 @@ mod contract;
 mod control_probe;
 #[path = "native_cli/curves.rs"]
 mod curves;
+#[path = "native_cli/delay.rs"]
+mod delay;
 #[path = "native_cli/distortion.rs"]
 mod distortion;
 #[path = "native_cli/dynamics.rs"]
@@ -48,6 +50,7 @@ mod wav_fixture;
 
 const DSPR: &str = env!("CARGO_BIN_EXE_dspr");
 const VST: &str = "target/fixtures/plughost-test-delay.vst3";
+const VST37: &str = "target/fixtures/delay37/plughost-test-delay.vst3";
 const AU: &str = "target/fixtures/plughost-test-au.component";
 const MULTI: &str = "target/fixtures/multi/plughost-test-delay.vst3";
 const MIXED: &str = "target/fixtures/mixed/plughost-test-delay.vst3";
@@ -70,6 +73,17 @@ fn parameter(parameters: &Value, id: u64) -> &Value {
         .iter()
         .find(|p| p["id"] == id)
         .unwrap_or_else(|| panic!("missing parameter #{id}: {parameters}"))
+}
+
+fn install_delay_fixture(temp: &tempfile::TempDir, source: &str) -> std::path::PathBuf {
+    let bundle = temp.path().join("plughost-test-delay.vst3");
+    // Match build-fixtures.sh: reuse the path, not the signed executable's inode.
+    // Overwriting a still-open binary can make macOS kill the next loader.
+    if bundle.exists() {
+        std::fs::remove_dir_all(&bundle).unwrap();
+    }
+    run(Command::new("cp").args(["-R", source]).arg(&bundle), 0);
+    bundle
 }
 
 fn smoke() -> Command {
@@ -156,11 +170,7 @@ fn scan_keeps_distinct_builds_without_executing_either() {
     std::fs::create_dir_all(&vendor).unwrap();
     let mut expected = Vec::new();
     for (dir, latency) in [(vendor, 480), (root.clone(), 37)] {
-        let source = if latency == 480 {
-            VST
-        } else {
-            "target/fixtures/delay37/plughost-test-delay.vst3"
-        };
+        let source = if latency == 480 { VST } else { VST37 };
         let bundle = dir.join("plughost-test-delay.vst3");
         run(Command::new("cp").args(["-R", source]).arg(&bundle), 0);
         // Both paths render independently before any scan, despite identical class IDs.

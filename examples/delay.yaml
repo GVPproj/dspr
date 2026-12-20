@@ -1,0 +1,18 @@
+version: 1
+plugin: ../target/fixtures/ping-pong/plughost-test-delay.vst3
+sample_rate_hz: 48000
+layout: stereo
+tests:
+  - id: stereo-feedback
+    probe: delay
+    settle_ms: 0
+    measure_ms: 1600
+    offset_frames: 511
+    amplitude: 0.5
+    threshold: 0.00001
+    expect_delay:
+      first_crossed: { target: 0, tolerance: 0 }
+      alternating: { target: 1, tolerance: 0 }
+      delay_spacing_frames: { target: 12000, tolerance: 0 }
+      low_db_per_repeat: { target: -4.45546, tolerance: 0.001 }
+      high_db_per_repeat: { target: -7.63940, tolerance: 0.001 }

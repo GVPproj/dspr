@@ -1,5 +1,6 @@
 //! A single continuous, frame-budgeted observation. Generated inputs are
-//! shared across channels; a supplied WAV preserves each channel separately.
+//! shared across channels except for single-sided delay probes. A supplied
+//! WAV preserves each channel separately.
 //! Validate raw output before measuring in the input timebase.
 
 mod wav;
@@ -135,6 +136,11 @@ pub enum Probe {
     Noise(crate::noise::Noise),
     Sweep(crate::sweep::Sweep),
     Impulse(crate::impulse::Impulse),
+    Delay {
+        input: crate::delay::Side,
+        #[serde(flatten)]
+        pulse: crate::delay::Delay,
+    },
     Step(crate::step::Step),
     Envelope(crate::envelope::Envelope),
 }
@@ -402,6 +408,7 @@ impl Plan {
             | Probe::Noise(_)
             | Probe::Sweep(_)
             | Probe::Impulse(_)
+            | Probe::Delay { .. }
             | Probe::Step(_)
             | Probe::Imd(_)
             | Probe::Foldback(_)
@@ -441,6 +448,16 @@ impl Plan {
             Probe::Noise(noise) => noise.validate(end as usize, settings.sample_rate_hz)?,
             Probe::Sweep(p) => p.validate(plan.measurement.len(), settings.sample_rate_hz)?,
             Probe::Impulse(pulse) => pulse.validate((end - start) as usize)?,
+            Probe::Delay { pulse, .. } => {
+                if settings.layout != Layout::Stereo {
+                    return Err(Diagnostic::invalid(
+                        "invalid_layout",
+                        "delay requires stereo",
+                    ));
+                }
+                pulse.impulse().validate(plan.measurement.len())?;
+                plan.strict_controls = true;
+            }
             Probe::Step(step) => step.validate((end - start) as usize)?,
             Probe::Envelope(envelope) => {
                 envelope.validate((end - start) as usize, settings.sample_rate_hz)?
@@ -465,6 +482,12 @@ impl Plan {
             return Err(Diagnostic::invalid(
                 "invalid_fft",
                 "WAV supports levels only",
+            ));
+        }
+        if matches!(self.probe, Probe::Delay { .. }) {
+            return Err(Diagnostic::invalid(
+                "invalid_fft",
+                "stereo delay has no shared FFT reference",
             ));
         }
         if self.line_source.is_some() {
@@ -501,11 +524,26 @@ impl Plan {
                 })
     }
 
+    /// The one nonzero input sample, in the unflushed input timebase.
+    fn delay_impulse(&self) -> Option<(crate::delay::Side, usize, f32)> {
+        let Probe::Delay { input, pulse } = self.probe else {
+            return None;
+        };
+        let frame = self.measurement.start + pulse.offset_frames;
+        Some((input, frame, pulse.impulse().sample()))
+    }
+
     /// Prepare one buffer per channel. Latency flush is not part of the input.
     pub fn input(&self, latency_frames: u32) -> Result<Vec<Vec<f32>>, Diagnostic> {
         if let Some(samples) = &self.prepared {
             check_budget(samples[0].len(), latency_frames)?;
             return Ok(samples.to_vec());
+        }
+        if let Some((input, frame, amplitude)) = self.delay_impulse() {
+            check_budget(self.measurement.end, latency_frames)?;
+            let mut samples = vec![vec![0.; self.measurement.end]; 2];
+            samples[input as usize][frame] = amplitude;
+            return Ok(samples);
         }
         Ok(vec![
             self.stimulus(latency_frames)?;
@@ -518,6 +556,10 @@ impl Plan {
         let frames = self.measurement.end;
         check_budget(frames, latency_frames)?;
         match self.probe {
+            Probe::Delay { .. } => Err(Diagnostic::invalid(
+                "invalid_layout",
+                "use Plan::input for channel-specific audio",
+            )),
             Probe::Wav => Err(Diagnostic::invalid(
                 "invalid_wav",
                 "use Plan::input for channel-specific audio",
@@ -694,6 +736,8 @@ pub struct Analysis {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub impulse: Option<crate::impulse::Capture>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub delay: Option<crate::delay::Capture>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub step: Option<crate::step::Capture>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub envelope: Option<crate::envelope::Capture>,
@@ -704,6 +748,9 @@ pub struct Analysis {
 impl Analysis {
     pub fn print_timing(&self) {
         if let Some(capture) = &self.sweep {
+            capture.print();
+        }
+        if let Some(capture) = &self.delay {
             capture.print();
         }
         if let Some(capture) = &self.impulse {
@@ -727,7 +774,7 @@ pub fn analyze(
     latency: usize,
     tail: usize,
 ) -> Result<Analysis, Diagnostic> {
-    if plan.source.is_some() {
+    if plan.source.is_some() || matches!(plan.probe, Probe::Delay { .. }) {
         return Err(Diagnostic::invalid(
             "invalid_layout",
             "use analyze_channels for channel-specific audio",
@@ -767,6 +814,24 @@ pub fn analyze_channels(
     if plan.prepared.is_some() {
         if !plan.matches_prepared(inputs) {
             return Err(missing());
+        }
+    } else if let Some((side, frame, amplitude)) = plan.delay_impulse() {
+        for (ch, source) in inputs.iter().enumerate() {
+            let samples = source.as_ref();
+            if samples.len() != plan.measurement.end
+                || samples.iter().enumerate().any(|(i, &v)| {
+                    v != if ch == side as usize && i == frame {
+                        amplitude
+                    } else {
+                        0.
+                    }
+                })
+            {
+                return Err(Diagnostic::invalid(
+                    "invalid_stimulus",
+                    "expected an isolated one-sided impulse",
+                ));
+            }
         }
     } else if inputs.iter().skip(1).any(|s| s.as_ref() != input) {
         // Generated spectra, timing and fingerprints use one shared reference.
@@ -833,20 +898,31 @@ pub fn analyze_channels(
             gain_db,
         });
     }
+    let aligned_channel = |i: usize| channels[i].output.map(|_| &output[i][window.clone()]);
     let aligned = || {
         channels
             .iter()
-            .zip(output)
-            .map(|(row, samples)| (row.channel, row.output.map(|_| &samples[window.clone()])))
+            .enumerate()
+            .map(|(i, row)| (row.channel, aligned_channel(i)))
     };
     let frames = plan.measurement.clone();
     let rate = plan.settings.sample_rate_hz;
     let (mut impulse, mut step, mut envelope, mut sweep) = (None, None, None, None);
+    let mut delay = None;
     match plan.probe {
         Probe::Sweep(p) => {
             sweep = Some(p.analyze(frames.start, rate, latency, stimulus, aligned()))
         }
         Probe::Impulse(p) => impulse = Some(p.analyze(frames, rate, latency, aligned())),
+        Probe::Delay { input, pulse } => {
+            delay = Some(pulse.analyze(
+                input,
+                frames,
+                rate,
+                latency,
+                std::array::from_fn(aligned_channel),
+            ));
+        }
         Probe::Step(p) => step = Some(p.analyze(frames, rate, latency, aligned())),
         Probe::Envelope(p) => {
             envelope = Some(p.analyze(frames, rate, latency, stimulus, aligned()))
@@ -878,6 +954,7 @@ pub fn analyze_channels(
         spectrum,
         sweep,
         impulse,
+        delay,
         step,
         envelope,
         stimulus: noise,
@@ -904,6 +981,21 @@ pub struct Report {
 }
 
 impl Report {
+    /// Keep the measured packets for diagnostics, but never infer a route or
+    /// feedback loss from a rejected render or a different plugin configuration.
+    pub(crate) fn verify_point(&mut self, first: Option<&Self>) {
+        if self.rejection.is_none() {
+            self.rejection = crate::curve::verify_point(self, first).err();
+        }
+        if self.rejection.is_some()
+            && let Some(delay) = self.analysis.as_mut().and_then(|a| a.delay.as_mut())
+            && delay.fit.is_some()
+        {
+            delay.fit = None;
+            delay.unavailable = Some(crate::delay::Reason::RejectedCapture);
+        }
+    }
+
     /// Show requested edits alongside their resolved positions and readback.
     pub fn print_settings(&self) {
         for p in &self.parameters {
@@ -970,6 +1062,9 @@ pub fn run_plan(
     artifacts: &mut crate::artifacts::Artifacts,
 ) -> Result<Report, Diagnostic> {
     let (mut report, audio) = render(path, class_id, plan, &controls.requests()?)?;
+    if matches!(report.plan.probe, Probe::Delay { .. }) {
+        report.verify_point(None);
+    }
     artifacts.invalid_audio(1, &report, audio.as_ref());
     if let Some(audio) = &audio {
         artifacts.single_plot(1, &report, audio);

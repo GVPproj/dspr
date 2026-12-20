@@ -79,8 +79,9 @@ pub enum Command {
     /// Run a v1 YAML suite against a trusted effect, in a fresh instance per point.
     ///
     /// Check distortion at exact drives and harmonic orders, use another
-    /// named probe or analyze one signal for levels, impulse timing, echo
-    /// spacing and gain, step response, gain transitions or noise response.
+    /// named probe (including delay for stereo routing and band loss), or
+    /// analyze one signal for levels, impulse timing, echo spacing and gain,
+    /// step response, gain transitions or noise response.
     /// Check readings with absolute tolerances or inclusive bounds.
     /// A quiet hold between echoes cannot establish a tail upper bound.
     /// Exit 0: pass, 1: assertion or invalid audio, 2: invalid or unavailable,

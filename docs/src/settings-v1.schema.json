@@ -15,7 +15,7 @@
         "dependentSchemas": {
           "analyze": { "$ref": "measure-v1.schema.json#analysis_fft" },
           "distortion_plan": { "$ref": "measure-v1.schema.json#/$defs/distortion_tone" },
-          "probe": { "$ref": "measure-v1.schema.json#/$defs/fft_plan", "allOf": [{ "$ref": "measure-v1.schema.json#/$defs/wav_plan" }] }
+          "probe": { "$ref": "measure-v1.schema.json#probe_plan" }
         },
         "properties": {
           "case_index": { "type": "integer", "minimum": 1 },

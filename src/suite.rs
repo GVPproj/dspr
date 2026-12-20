@@ -29,6 +29,10 @@ enum Case {
         id: String,
         point: Point,
     },
+    Delay {
+        id: String,
+        points: Box<[Point; 2]>,
+    },
     Curve {
         id: String,
         curve: Curve,
@@ -199,7 +203,12 @@ impl Assertion {
                 (if pass { Status::Pass } else { Status::Fail }, Some(error))
             }
             None if analysis.is_none() => (Status::NotRun, None),
-            None if channel.is_some_and(|c| c.non_finite_count > 0) => (Status::InvalidAudio, None),
+            None if channel.is_some_and(|c| c.non_finite_count > 0)
+                || matches!(self.metric, Metric::Delay { .. })
+                    && analysis.is_some_and(|a| a.first_non_finite.is_some()) =>
+            {
+                (Status::InvalidAudio, None)
+            }
             None => (Status::Unavailable, None),
         };
         Check {
@@ -238,6 +247,9 @@ struct CaseResult {
 #[serde(untagged)]
 enum Detail {
     Single(Reading),
+    Delay {
+        captures: Vec<DelayPoint>,
+    },
     Curve {
         curve: Curve,
         points: Vec<CurvePoint>,
@@ -252,6 +264,13 @@ struct Reading {
     observation: Observation,
     #[serde(skip_serializing_if = "Option::is_none")]
     fundamental: Option<Vec<Fundamental>>,
+}
+
+#[derive(Serialize)]
+struct DelayPoint {
+    status: Status,
+    #[serde(flatten)]
+    reading: Reading,
 }
 
 #[derive(Serialize)]
@@ -313,8 +332,8 @@ impl Point {
                 );
             }
         };
-        if curve.is_some() && data.rejection.is_none() {
-            data.rejection = curve::verify_point(&data, first).err();
+        if curve.is_some() || matches!(data.plan.probe, Probe::Delay { .. }) {
+            data.verify_point(first);
         }
         let analysis = data.analysis.as_ref();
         let fundamental = match (curve, &audio, analysis) {
@@ -383,6 +402,34 @@ impl Case {
                     detail: Detail::Single(reading),
                 };
             }
+            Self::Delay { id, points } => {
+                let mut status = Status::Pass;
+                let mut captures: Vec<DelayPoint> = Vec::new();
+                for (i, point) in (*points).into_iter().enumerate() {
+                    let first = captures.first().and_then(|c| c.reading.measured());
+                    let (current, reading) =
+                        point.run(&mut render, None, first, |report, audio, failed| {
+                            record(i + 1, report, audio, failed)
+                        });
+                    captures.push(DelayPoint {
+                        status: current,
+                        reading,
+                    });
+                    // A failed second render must report the host error even if the
+                    // first capture was unavailable (both exit 2).
+                    if current.exit_code() >= status.exit_code() {
+                        status = current;
+                    }
+                    if matches!(current, Status::EnvironmentError | Status::ExecutionError) {
+                        break;
+                    }
+                }
+                return CaseResult {
+                    test_id: id,
+                    status,
+                    detail: Detail::Delay { captures },
+                };
+            }
             Self::Curve { id, curve, points } => (id, curve, points),
         };
         let mut status = Status::Pass;
@@ -390,10 +437,7 @@ impl Case {
         let mut worst_error: Option<WorstError> = None;
         for (i, point) in planned.into_iter().enumerate() {
             let probe = point.plan.probe;
-            let first = points.first().and_then(|p| match &p.reading.observation {
-                Observation::Measured { data, .. } => Some(data.as_ref()),
-                Observation::Error { .. } => None,
-            });
+            let first = points.first().and_then(|p| p.reading.measured());
             let (point_status, reading) =
                 point.run(&mut render, Some(curve), first, |report, audio, failed| {
                     record(i + 1, report, audio, failed)
@@ -532,6 +576,11 @@ impl Report {
             };
             match &case.detail {
                 Detail::Single(reading) => collect(1, reading),
+                Detail::Delay { captures } => {
+                    for (j, capture) in captures.iter().enumerate() {
+                        collect(j + 1, &capture.reading);
+                    }
+                }
                 Detail::Curve { points, .. } => {
                     for (j, point) in points.iter().enumerate() {
                         collect(j + 1, &point.reading);
@@ -548,6 +597,12 @@ impl Report {
             println!("{:?}  {}", case.status, case.test_id);
             match &case.detail {
                 Detail::Single(reading) => reading.print(&case.test_id),
+                Detail::Delay { captures } => {
+                    for capture in captures {
+                        print!("  {:?}", capture.status);
+                        capture.reading.print(&case.test_id);
+                    }
+                }
                 Detail::Curve {
                     curve,
                     points,
@@ -584,6 +639,13 @@ impl Report {
 }
 
 impl Reading {
+    fn measured(&self) -> Option<&probe::Report> {
+        match &self.observation {
+            Observation::Measured { data, .. } => Some(data),
+            Observation::Error { .. } => None,
+        }
+    }
+
     fn print(&self, test_id: &str) {
         let error = match &self.observation {
             Observation::Error { error, .. } => Some(error),
@@ -598,6 +660,7 @@ impl Reading {
                         unreachable!("measure-only probes")
                     }
                     Probe::Impulse(pulse) => print!("  {pulse}"),
+                    Probe::Delay { input, .. } => print!("  delay · {input} input only"),
                     Probe::Step(step) => print!("  {step}"),
                     Probe::Envelope(envelope) => print!("  {envelope}"),
                     Probe::Noise(n) => print!(

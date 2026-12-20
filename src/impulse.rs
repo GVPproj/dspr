@@ -2,6 +2,7 @@
 //! raw render and removes declared latency exactly once, before this analysis.
 
 mod echoes;
+pub(crate) use echoes::spacing;
 pub use echoes::{Echoes, Kind, Reason, RepeatFit, Tap};
 
 use crate::host::Diagnostic;
@@ -28,7 +29,10 @@ pub struct Impulse {
 }
 
 // v1 reports the float32 stimulus, not the higher-precision request.
-fn serialize_sample<S: Serializer>(amplitude: &f64, serializer: S) -> Result<S::Ok, S::Error> {
+pub(crate) fn serialize_sample<S: Serializer>(
+    amplitude: &f64,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
     serializer.serialize_f32(*amplitude as f32)
 }
 
