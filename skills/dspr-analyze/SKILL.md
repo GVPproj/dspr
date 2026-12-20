@@ -105,9 +105,11 @@ dspr measure "$plugin" tone --class-id "$class_id" --json
   silent opposite input, and each `delay.outputs` path. Follow `delay.returns`
   across outputs in onset order. Don't double the interval or subtract
   latency again. Check gates and band limits. Compare adjacent low/high
-  changes, not dry to first echo. A fixed output EQ can colour every return
-  equally. Report `fit.alternating` and dB/repeat as evidence, not proof.
-  If a fit or band is null, report the gap and keep the measured returns.
+  changes, not dry to first echo. Unequal fixed output EQ can make changes
+  alternate; the fit weights both directions equally. Report `fit.alternating`
+  and dB/repeat as evidence, not proof. Treat rejected captures as diagnostic
+  only. If either output is invalid, adjacency is unknown. Keep the measured
+  returns and report any missing changes, bands or fit.
 - **Step:** for DC rejection compare signed changes, not just steady levels.
   Keep pre-roll, band and hold fixed. Settling starts at final band entry.
 - **Envelope:** compare static gains first. Match detector, windows, levels,

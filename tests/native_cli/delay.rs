@@ -117,6 +117,54 @@ fn stereo_delay_records_one_timeline_and_plot_per_excitation() {
 
 #[test]
 #[ignore = "requires native fixtures"]
+fn alternating_delay_keeps_output_eq_in_adjacent_changes_but_not_feedback_loss() {
+    let mut cmd = Command::new(DSPR);
+    cmd.args([
+        "measure",
+        &fixture("output-eq-right"),
+        "delay",
+        "--sample-rate-hz",
+        "48000",
+        "--measure-ms",
+        "1100",
+        "--json",
+    ]);
+    let doc: Value = serde_json::from_str(&run(&mut cmd, 0)).unwrap();
+    measure::MEASURE.validate(&doc).unwrap();
+    let feedback_db = 20. * 0.6_f64.log10();
+    let sides = ["left", "right"];
+    for (i, input) in sides.into_iter().enumerate() {
+        let capture = &doc["captures"][i];
+        assert_eq!(capture["probe"]["input"], input);
+        let delay = &capture["delay"];
+        assert_eq!(delay["fit"]["alternating"], true);
+        let returns = delay["returns"].as_array().unwrap();
+        assert_eq!(returns.len(), 4);
+        assert_eq!(returns[0]["channel"], input);
+        // The right wet FIR [0.99, 0.01] cuts these band means in dB on entry
+        // and restores them on exit. Three changes weight one direction twice.
+        for (band, cut) in [("low", 0.00097354), ("high", 0.11952622)] {
+            for (n, event) in returns.iter().enumerate().skip(1) {
+                let output = sides[(i + n) % 2];
+                assert_eq!(event["channel"], output);
+                let expected = feedback_db + if output == "right" { -cut } else { cut };
+                let change = &event[format!("{band}_change_db")];
+                assert!(
+                    (change.as_f64().unwrap() - expected).abs() < 1e-5,
+                    "{input} {band} change {n}: {change} vs {expected}"
+                );
+            }
+            let loss = &delay["fit"][format!("{band}_db_per_repeat")];
+            assert!(
+                (loss.as_f64().unwrap() - feedback_db).abs() < 1e-5,
+                "{input} {band} fit: {loss} vs {feedback_db}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
 fn delay_suite_detects_a_route_or_loss_change_and_never_passes_missing_evidence() {
     for (name, exit, failures) in [
         ("ping-pong", 0, vec![]),

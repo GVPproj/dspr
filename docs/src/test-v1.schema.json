@@ -95,9 +95,16 @@
         }
       },
       "if": { "properties": { "status": { "enum": ["environment_error", "execution_error"] } } },
-      "else": { "properties": { "captures": {
-        "minItems": 2, "items": { "properties": { "status": { "enum": ["pass", "fail", "invalid_audio", "unavailable"] } } }
+      "then": { "properties": { "captures": {
+        "if": { "minItems": 2 },
+        "then": { "prefixItems": [{ "properties": { "status": { "enum": ["pass", "fail", "invalid_audio", "unavailable"] } } }] }
       } } },
+      "else": {
+        "properties": { "captures": { "minItems": 2 } },
+        "if": { "properties": { "status": { "const": "unavailable" } } },
+        "then": { "properties": { "captures": { "items": { "properties": { "status": { "enum": ["pass", "fail", "invalid_audio", "unavailable"] } } } } } },
+        "else": { "properties": { "captures": { "items": { "properties": { "status": { "enum": ["pass", "fail", "invalid_audio"] } } } } } }
+      },
       "oneOf": [
         { "properties": { "status": { "const": "pass" }, "captures": { "items": { "properties": { "status": { "const": "pass" } } } } } },
         { "properties": { "status": { "const": "fail" }, "captures": { "contains": { "properties": { "status": { "const": "fail" } } } } } },

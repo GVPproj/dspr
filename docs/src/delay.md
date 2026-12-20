@@ -37,7 +37,10 @@ crossing (`onset_frame`), lag from the input (`delay_frames`), signed
 filtering spreads the packet. The plot positions it at the **onset**.
 `outputs[].returns` counts candidate packets, even unresolved ones.
 `absent` means no delayed cluster above threshold in this capture, not
-proof that a path is silent. `invalid_audio` rules out a fit on this input.
+proof that a path is silent. If either output has `invalid_audio`, the other
+output can still show levels, but not changes or a fit: an intervening
+return may be missing. Check each capture for `error` before using it.
+A rejected capture retains diagnostic observations, but `fit` is null.
 
 ## Loop filter or output EQ?
 
@@ -61,6 +64,19 @@ done
   **−4.4370 dB** each time. The channel alternation is unchanged.
 - `independent` keeps the loop filter without swapping. Only the excited
   side has returns. The band changes match `ping-pong`.
+
+Try a fixed EQ on just the right output:
+
+```sh
+dspr measure target/fixtures/output-eq-right/plughost-test-delay.vst3 delay \
+  --measure-ms 1100 --json | jq '.captures[].delay | {
+    changes: [.returns[].high_change_db], slope: .fit.high_db_per_repeat}'
+```
+
+Four echoes give three changes. The right output’s filter uses
+`0.99 × current + 0.01 × previous`. The high band drops **4.5565 dB** going right
+and **4.3174 dB** going left. One direction occurs twice. Giving both
+directions equal weight recovers **−4.4370 dB/repeat** for either input.
 
 ### Which echoes count?
 
@@ -90,10 +106,12 @@ done
 4. `fit` needs at least three resolved returns, decreasing gated energy,
    consistent polarity changes and either a single output or strict
    alternation. Fit all onset lags against return number; the maximum
-   residual must be ≤0.5 frame. Each band estimate averages **adjacent**
-   changes only if all are available, negative and span ≤0.25 dB. Otherwise
-   that estimate is null. Unequal channel trims can cause alternating
-   changes. Never skip a weak echo to compare nonadjacent returns.
+   residual must be ≤0.5 frame. For each band, all **adjacent** changes
+   must be available, negative and span ≤0.25 dB, or the estimate is null.
+   For one output, average all changes. For alternation, average the two
+   directional means. This cancels a fixed difference between outputs but
+   cannot distinguish separate feedback gains in the two directions.
+   Never skip a weak echo to compare nonadjacent returns.
 
 A train that alternates in both captures is **consistent with** ping-pong.
 Programmed taps can look the same. A high threshold can hide returns, and a

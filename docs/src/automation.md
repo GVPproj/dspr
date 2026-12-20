@@ -140,9 +140,11 @@ checking a fit independently, verify that return frames increase with the
 required quiet separation and that their count matches `fit.observations`;
 the schema rejects duplicate events but cannot compare frame differences.
 For `measure … delay`, check `captures` in left/right order and verify the
-same plugin and effective controls on each input. Compare the interleaved
-`delay.returns` with each path’s count and the reported alternation; the
-schema cannot check the full sequence or recompute the band differences.
+same plugin and effective controls on each input. A capture with `error`
+has no usable fit. Compare the interleaved `delay.returns` with each path’s
+count and the reported alternation. For alternating returns, weight the two
+directional means equally when checking `fit` slopes. The schema cannot
+check the full sequence or recompute the band differences.
 
 Validate parsed YAML, not its source text. Keep schemas together under their
 original filenames so relative `$ref` links work offline. See the

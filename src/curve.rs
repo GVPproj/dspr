@@ -436,9 +436,7 @@ pub fn run_with_artifacts(
                 break;
             }
         };
-        if tone.rejection.is_none() {
-            tone.rejection = verify_point(&tone, report.points.first().map(|p| &p.tone)).err();
-        }
+        tone.verify_point(report.points.first().map(|p| &p.tone));
         artifacts.invalid_audio(index + 1, &tone, audio.as_ref());
         let fundamental = match (&measurement, audio) {
             (Measurement::Response(_), Some(audio)) => Some(fit_channels(&tone, &audio)),

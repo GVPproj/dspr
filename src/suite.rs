@@ -332,10 +332,8 @@ impl Point {
                 );
             }
         };
-        if (curve.is_some() || matches!(data.plan.probe, Probe::Delay { .. }))
-            && data.rejection.is_none()
-        {
-            data.rejection = curve::verify_point(&data, first).err();
+        if curve.is_some() || matches!(data.plan.probe, Probe::Delay { .. }) {
+            data.verify_point(first);
         }
         let analysis = data.analysis.as_ref();
         let fundamental = match (curve, &audio, analysis) {
@@ -417,6 +415,8 @@ impl Case {
                         status: current,
                         reading,
                     });
+                    // A failed second render must report the host error even if the
+                    // first capture was unavailable (both exit 2).
                     if current.exit_code() >= status.exit_code() {
                         status = current;
                     }

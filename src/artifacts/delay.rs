@@ -71,7 +71,7 @@ pub(super) fn write(
     }
     for (i, path) in capture.outputs.iter().enumerate() {
         let top = 176 + 242 * i;
-        let channel = label(path.channel).replace('"', "&quot;");
+        let channel = path.channel;
         writeln!(
             out,
             r#"<g transform="translate(0 {top})" data-channel="{channel}" data-status="{}">

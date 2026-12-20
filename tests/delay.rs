@@ -41,6 +41,20 @@ fn one_sided_input_survives_latency_flush_and_wrong_stimuli_are_rejected() {
 }
 
 #[test]
+fn delay_cannot_use_a_shared_fft_reference() {
+    let fft = dspr::spectrum::Options {
+        fft_length: 256,
+        window: dspr::spectrum::Window::Hann,
+        overlap_frames: 0,
+        band_from_hz: 0.,
+        band_to_hz: None,
+    };
+    for plan in PULSE.plans(SETTINGS).unwrap() {
+        assert_eq!(plan.with_fft(fft).unwrap_err().kind, "invalid_fft");
+    }
+}
+
+#[test]
 fn compare_cascaded_and_fixed_fir_against_their_closed_form_in_both_directions() {
     // FIR H = (3 + z^-1)/4. Analytic |H|² = (10 + 6 cos(w))/16.
     let loss = |a: f64, b: f64| {
@@ -99,7 +113,7 @@ fn compare_cascaded_and_fixed_fir_against_their_closed_form_in_both_directions()
             assert_eq!(fit.max_error_frames, 0.);
             for (n, echo) in delay.returns.iter().enumerate() {
                 let at = 127 + 300 * (n + 1);
-                assert_eq!(echo.channel, Layout::Stereo.channels()[route(n)]);
+                assert_eq!(echo.channel.name(), Layout::Stereo.channels()[route(n)]);
                 assert_eq!(echo.onset_frame, at);
                 assert_eq!(echo.gate, Some(at - 24..at + order(n) + 1 + 24));
                 assert_eq!(echo.delay_frames, 300 * (n + 1));
@@ -135,6 +149,52 @@ fn observe(taps: &[(usize, i32, f32)]) -> Capture {
         .unwrap()
         .delay
         .unwrap()
+}
+
+#[test]
+fn alternating_loss_balances_both_directions_even_with_an_odd_number_of_steps() {
+    // Flat 0.6 feedback. Only the right output has a fixed [0.99, 0.01] FIR.
+    // Four returns give two steps in one direction and one in the other.
+    let decay = 20. * 0.6_f64.log10();
+    for first in [0, 1] {
+        let mut taps = Vec::new();
+        for n in 0..4 {
+            let lag = 300 * (n + 1);
+            let y = 0.25 * 0.6_f32.powi(n);
+            if n % 2 == first {
+                taps.push((0, lag, y));
+            } else {
+                taps.extend([(1, lag, y * 0.99), (1, lag + 1, y * 0.01)]);
+            }
+        }
+        let d = observe(&taps);
+        let fit = d.fit.unwrap();
+        close(fit.low_db_per_repeat, decay);
+        close(fit.high_db_per_repeat, decay);
+        // Keep the actual measured changes, including the output EQ difference.
+        let direction = if first == 0 { -1. } else { 1. };
+        close(d.returns[1].high_change_db, decay + direction * 0.11952622);
+        close(d.returns[2].high_change_db, decay - direction * 0.11952622);
+    }
+}
+
+#[test]
+fn a_fault_on_either_output_breaks_adjacency_but_keeps_valid_packet_levels() {
+    for bad in [0, 1] {
+        let good = 1 - bad;
+        let d = observe(&[
+            (bad, -140, f32::NAN), // settling, before the capture
+            (good, 100, 0.5),
+            (bad, 200, 0.25),
+            (good, 300, 0.125),
+        ]);
+        assert_eq!(d.unavailable, Some(Reason::InvalidAudio));
+        assert_eq!(d.returns.len(), 2);
+        let last = &d.returns[1];
+        close(last.low_db, 20. * 0.25_f64.log10());
+        close(last.high_db, 20. * 0.25_f64.log10());
+        assert!(last.low_change_db.is_none() && last.high_change_db.is_none());
+    }
 }
 
 #[test]

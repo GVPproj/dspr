@@ -12,7 +12,7 @@ use serde::Serialize;
 use std::fmt;
 use std::ops::Range;
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Side {
     Left,
@@ -20,6 +20,8 @@ pub enum Side {
 }
 
 impl Side {
+    pub(crate) const BOTH: [Self; 2] = [Self::Left, Self::Right];
+
     pub fn name(self) -> &'static str {
         Layout::Stereo.channels()[self as usize]
     }
@@ -84,14 +86,14 @@ pub struct Capture {
 
 #[derive(Serialize)]
 pub struct Path {
-    pub channel: &'static str,
+    pub channel: Side,
     pub status: Status,
     pub returns: usize,
 }
 
 #[derive(Serialize)]
 pub struct Return {
-    pub channel: &'static str,
+    pub channel: Side,
     pub onset_frame: usize,
     pub delay_frames: usize,
     pub peak: Marker,
@@ -140,6 +142,7 @@ impl fmt::Display for Status {
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Reason {
+    RejectedCapture,
     InvalidAudio,
     EarlyActivity,
     Overlap,
@@ -156,6 +159,7 @@ pub enum Reason {
 impl fmt::Display for Reason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::RejectedCapture => "rejected capture",
             Self::InvalidAudio => "invalid audio",
             Self::EarlyActivity => "early activity",
             Self::Overlap => "overlap",
@@ -236,8 +240,10 @@ impl Delay {
             .analyze(window.clone(), rate, removed_frames, channels);
         let stimulus_frame = detected.stimulus_frame;
         let separation = detected.tap_separation_frames;
-        let mut outputs = [Side::Left, Side::Right].map(|side| Path {
-            channel: side.name(),
+        // A missing output may hide intervening returns on the merged timeline.
+        let invalid_audio = samples.contains(&None);
+        let mut outputs = Side::BOTH.map(|channel| Path {
+            channel,
             status: Status::Absent,
             returns: 0,
         });
@@ -318,12 +324,13 @@ impl Delay {
                     }
                     let packet = &audio[range.start - window.start..range.end - window.start];
                     event.gate = Some(range);
-                    event.measure(packet, self, returns.last());
+                    let previous = if invalid_audio { None } else { returns.last() };
+                    event.measure(packet, self, previous);
                 }
             }
             returns.push(event);
         }
-        let result = if samples.contains(&None) {
+        let result = if invalid_audio {
             Err(Reason::InvalidAudio)
         } else if early {
             Err(Reason::EarlyActivity)
@@ -380,7 +387,7 @@ fn fit(input: Side, events: &[Return], rate: u32) -> Result<Fit, Reason> {
     }
     Ok(Fit {
         alternating,
-        first_crossed: events[0].channel != input.name(),
+        first_crossed: events[0].channel != input,
         spacing_frames,
         spacing_ms: spacing_frames * 1000. / f64::from(rate),
         max_error_frames,
@@ -389,17 +396,28 @@ fn fit(input: Side, events: &[Return], rate: u32) -> Result<Fit, Reason> {
     })
 }
 
-// Use every adjacent pair. In particular, do not average away alternating
-// boosts and cuts from different output trims or unequal output EQs.
+// Check every adjacent pair before averaging. In a strictly alternating train
+// the destination identifies the direction. Its fixed output EQ offset enters
+// as +d one way and -d the other, even when one direction has an extra step.
 fn loss(events: &[Return], change: impl Fn(&Return) -> Option<f64>) -> Option<f64> {
-    let (mut lo, mut hi, mut sum) = (f64::INFINITY, f64::NEG_INFINITY, 0.);
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    let mut directions = [(0., 0usize); 2];
     for event in events {
         let db = change(event)?;
         lo = lo.min(db);
         hi = hi.max(db);
-        sum += db;
+        if hi >= 0. || hi - lo > 0.25 {
+            return None;
+        }
+        let (sum, count) = &mut directions[event.channel as usize];
+        *sum += db;
+        *count += 1;
     }
-    (hi < 0. && hi - lo <= 0.25).then_some(sum / events.len() as f64)
+    directions
+        .into_iter()
+        .filter(|&(_, count)| count > 0)
+        .map(|(sum, count)| sum / count as f64)
+        .reduce(|left, right| (left + right) / 2.)
 }
 
 impl Capture {

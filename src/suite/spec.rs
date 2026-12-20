@@ -238,8 +238,11 @@ impl Test {
                     let rule: Rule = yaml_serde::from_value(value).map_err(invalid)?;
                     // The selector is the excited input; both outputs contribute to the reading.
                     for assertion in rule.expand(metric, settings.layout)? {
-                        let index = usize::from(assertion.channel == "right");
-                        points[index].assertions.push(assertion);
+                        let side = crate::delay::Side::BOTH
+                            .into_iter()
+                            .find(|side| side.name() == assertion.channel)
+                            .expect("validated stereo selector");
+                        points[side as usize].assertions.push(assertion);
                     }
                 }
                 Ok(Case::Delay {

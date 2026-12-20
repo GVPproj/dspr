@@ -113,6 +113,11 @@
     "then": {
       "required": ["delay"],
       "properties": { "channels": { "$ref": "#/$defs/stereo_capture/properties/outputs" } },
+      "allOf": [{
+        "if": { "required": ["error"] },
+        "then": { "properties": { "delay": { "properties": { "fit": { "type": "null" } } } } },
+        "else": { "properties": { "delay": { "properties": { "unavailable": { "not": { "const": "rejected_capture" } } } } } }
+      }],
       "if": { "$ref": "#/$defs/left_delay" },
       "then": { "properties": {
         "channels": { "prefixItems": [{ "$ref": "#/$defs/excited" }, { "$ref": "#/$defs/unexcited" }] },
@@ -675,10 +680,16 @@
           "returns": { "minItems": 3, "items": { "properties": { "unavailable": { "type": "null" } } } }
         }
       },
-      "else": { "properties": {
-        "fit": { "type": "null" },
-        "unavailable": { "enum": ["invalid_audio", "early_activity", "unresolved_return", "insufficient_repeats", "irregular_spacing", "inconsistent_route", "unstable"] }
-      } }
+      "else": {
+        "properties": {
+          "fit": { "type": "null" },
+          "unavailable": { "enum": ["rejected_capture", "invalid_audio", "early_activity", "unresolved_return", "insufficient_repeats", "irregular_spacing", "inconsistent_route", "unstable"] }
+        },
+        "if": { "properties": { "unavailable": { "const": "invalid_audio" } } },
+        "then": { "properties": { "returns": { "items": { "properties": {
+          "low_change_db": { "type": "null" }, "high_change_db": { "type": "null" }
+        } } } } }
+      }
     },
     "delay_band": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number", "exclusiveMinimum": 0 } },
     "delay_return": {

@@ -83,13 +83,64 @@ fn two_renders_per_case_and_no_passing_band_without_evidence() {
 }
 
 #[test]
+fn unavailable_capture_outranks_a_failed_route_in_the_report_and_schema() {
+    for missing in [0, 1] {
+        let report = parse(ROUTE).simulate(|plan| {
+            let Probe::Delay { input, .. } = plan.probe else {
+                unreachable!()
+            };
+            if input as usize == missing {
+                Ok(synthetic_with(plan, |_| {}))
+            } else {
+                flat(plan, false, false)
+            }
+        });
+        let mut doc = document(report, 2);
+        let case = &mut doc["results"][0];
+        assert_eq!(case["captures"][missing]["status"], "unavailable");
+        assert_eq!(case["captures"][1 - missing]["status"], "fail");
+        case["status"] = json!("fail");
+        doc["exit_code"] = json!(1);
+        assert!(!REPORT.is_valid(&doc));
+    }
+}
+
+#[test]
+fn rejected_render_keeps_observations_but_not_the_fit() {
+    let report = parse(ROUTE).simulate(|plan| {
+        let (mut report, audio) = flat(plan, true, false)?;
+        report.rejection = Some(Diagnostic::invalid("readback_mismatch", "control drift"));
+        Ok((report, audio))
+    });
+    let doc = document(report, 2);
+    let capture = &doc["results"][0]["captures"][0];
+    let delay = &capture["observation"]["delay"];
+    assert_eq!(delay["returns"].as_array().unwrap().len(), 3);
+    assert!(delay["returns"][1]["high_change_db"].is_number());
+    assert!(delay["fit"].is_null());
+    assert_eq!(delay["unavailable"], "rejected_capture");
+    assert_eq!(capture["assertions"][0]["status"], "not_run");
+}
+
+#[test]
 fn cross_output_audio_faults_and_changed_second_instance_cannot_pass() {
-    let invalid = parse(ROUTE).simulate(|plan| Ok(synthetic_with(plan, |y| y[1][0] = f32::NAN)));
-    let doc = document(invalid, 1);
+    let invalid = parse(ROUTE).simulate(|plan| {
+        let start = plan.measurement.start;
+        Ok(synthetic_with(plan, |y| {
+            y[1][0] = f32::NAN;
+            y[0][start + 300] = 0.25;
+            y[0][start + 900] = 0.0625;
+        }))
+    });
+    let mut doc = document(invalid, 1);
     assert_eq!(
         doc["results"][0]["captures"][0]["assertions"][0]["status"],
         "invalid_audio"
     );
+    doc["results"][0]["captures"][0]["observation"]["delay"]["returns"][1]["low_change_db"] =
+        json!(-12.04);
+    assert!(!REPORT.is_valid(&doc));
+
     let mut attempt = 0;
     let changed = parse(ROUTE).simulate(|plan| {
         attempt += 1;
@@ -103,6 +154,11 @@ fn cross_output_audio_faults_and_changed_second_instance_cannot_pass() {
     let second = &doc["results"][0]["captures"][1];
     assert_eq!(second["observation"]["error"]["kind"], "plugin_changed");
     assert_eq!(second["assertions"][0]["status"], "not_run");
+    assert!(second["observation"]["delay"]["fit"].is_null());
+    let mut bad = doc.clone();
+    bad["results"][0]["captures"][1]["observation"]["delay"] =
+        doc["results"][0]["captures"][0]["observation"]["delay"].clone();
+    assert!(!REPORT.is_valid(&bad));
     let failed = parse(ROUTE).simulate(|_| {
         Err(Diagnostic {
             kind: "helper_crashed",

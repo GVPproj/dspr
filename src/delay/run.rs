@@ -43,11 +43,7 @@ impl Delay {
                     break;
                 }
             };
-            if data.rejection.is_none() {
-                data.rejection =
-                    crate::curve::verify_point(&data, report.captures.first().map(|c| &c.data))
-                        .err();
-            }
+            data.verify_point(report.captures.first().map(|c| &c.data));
             artifacts.invalid_audio(index + 1, &data, audio.as_ref());
             if let Some(audio) = &audio {
                 artifacts.single_plot(1, &data, audio);
