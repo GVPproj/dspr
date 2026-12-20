@@ -45,7 +45,7 @@
     "named_case": {
       "required": ["probe"],
       "properties": {
-        "expect": { "allOf": [{ "$ref": "#/$defs/no_timing" }, { "$ref": "#/$defs/no_step" }] },
+        "expect": { "allOf": [{ "$ref": "#/$defs/no_timing" }, { "$ref": "#/$defs/no_step" }, { "$ref": "#/$defs/no_modulation" }] },
         "probe": { "enum": ["tone", "silence", "response", "transfer"] },
         "frequency_hz": { "$ref": "#/$defs/frequency", "default": 1000 },
         "level_dbfs_peak": { "$ref": "#/$defs/level", "default": -18 },
@@ -136,7 +136,7 @@
         "signal": { "$ref": "#/$defs/signal" },
         "analyze": {
           "type": "array", "minItems": 1, "uniqueItems": true,
-          "items": { "enum": ["rms", "peak", "dc", "response", "impulse", "step", "envelope"] }
+          "items": { "enum": ["rms", "peak", "dc", "response", "impulse", "step", "envelope", "modulation"] }
         },
         "expect": { "properties": { "gain_db": false } }
       },
@@ -172,6 +172,11 @@
           }
         },
         {
+          "if": { "properties": { "analyze": { "contains": { "const": "modulation" } } } },
+          "then": { "properties": { "signal": { "properties": { "type": { "const": "modulation" } } } } },
+          "else": { "properties": { "expect": { "$ref": "#/$defs/no_modulation" } } }
+        },
+        {
           "if": { "properties": { "analyze": { "contains": { "const": "rms" } } } },
           "else": { "properties": { "expect": { "properties": { "rms": false, "rms_dbfs": false } } } }
         },
@@ -187,6 +192,7 @@
     },
     "no_timing": { "properties": { "residual_delay_frames": false, "tail_duration_frames": false, "repeat_spacing_frames": false, "repeat_gain": false, "decay_db_per_repeat": false } },
     "no_step": { "properties": { "settling_frames": false, "overshoot": false, "change": false, "steady": false } },
+    "no_modulation": { "propertyNames": { "not": { "$ref": "#/$defs/modulation_metric" } } },
     "signal": {
       "oneOf": [
         {
@@ -223,6 +229,15 @@
             "repetitions": { "type": "integer", "minimum": 1, "maximum": 32 },
             "burst": { "type": "boolean" },
             "window_frames": { "type": "integer", "minimum": 1 }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["type", "frequency_hz", "level_dbfs_peak"],
+          "properties": {
+            "type": { "const": "modulation" },
+            "frequency_hz": { "type": "number", "minimum": 800, "maximum": 191200 },
+            "level_dbfs_peak": { "type": "number", "exclusiveMinimum": -100, "maximum": 0 }
           }
         },
         {
@@ -299,7 +314,11 @@
         "gain_db": { "$ref": "#/$defs/rule" }
       }
     },
-    "metric": { "enum": ["gain_db", "peak", "rms", "peak_dbfs", "rms_dbfs", "dc_offset", "residual_delay_frames", "tail_duration_frames", "repeat_spacing_frames", "repeat_gain", "decay_db_per_repeat", "settling_frames", "overshoot", "change", "steady"] },
+    "metric": { "anyOf": [
+      { "enum": ["gain_db", "peak", "rms", "peak_dbfs", "rms_dbfs", "dc_offset", "residual_delay_frames", "tail_duration_frames", "repeat_spacing_frames", "repeat_gain", "decay_db_per_repeat", "settling_frames", "overshoot", "change", "steady"] },
+      { "$ref": "#/$defs/modulation_metric" }
+    ] },
+    "modulation_metric": { "enum": ["amplitude_rate_hz", "amplitude_depth_percent", "frequency_rate_hz", "frequency_depth_hz", "phase_rate_hz", "phase_depth_rad"] },
     "channel": { "enum": ["mono", "left", "right"] },
     "rule": {
       "type": "object", "additionalProperties": false,

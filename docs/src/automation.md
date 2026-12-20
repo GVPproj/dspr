@@ -126,7 +126,7 @@ audio. Keep it private and never play invalid output.
 - [Control probes](probe-v1.schema.json)
 - [WAV renders](render-v1.schema.json)
 - [Fixed-control noise grids](grid-v1.schema.json) ([row keys and point failures](grid.md#choose-controls-and-read-rows))
-- [Tone, WAV, silence, spectrum, noise, sweep, impulse, stereo delay, step, envelope, IMD and foldback](measure-v1.schema.json)
+- [Tone, WAV, silence, spectrum, noise, sweep, impulse, stereo delay, step, envelope, modulation, IMD and foldback](measure-v1.schema.json)
 - [Sample, response and distortion comparisons](compare-v1.schema.json)
 - [Response, transfer and distortion](curve-v1.schema.json)
 - [Suite input](suite-v1.schema.json) and [test report](test-v1.schema.json)
@@ -145,6 +145,10 @@ has no usable fit. Compare the interleaved `delay.returns` with each path’s
 count and the reported alternation. For alternating returns, weight the two
 directional means equally when checking `fit` slopes. The schema cannot
 check the full sequence or recompute the band differences.
+
+For [modulation](modulation.md), use input-time `frame` centers and preserve
+null gaps. Require a fit for the asserted quantity on the matching output.
+A flat amplitude trace isn’t evidence for a frequency or phase cycle.
 
 Validate parsed YAML, not its source text. Keep schemas together under their
 original filenames so relative `$ref` links work offline. See the

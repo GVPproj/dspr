@@ -33,6 +33,12 @@ metrics!(Scalar {
     RepeatSpacingFrames => "repeat_spacing_frames",
     RepeatGain => "repeat_gain",
     DecayDbPerRepeat => "decay_db_per_repeat",
+    AmplitudeRateHz => "amplitude_rate_hz",
+    AmplitudeDepthPercent => "amplitude_depth_percent",
+    FrequencyRateHz => "frequency_rate_hz",
+    FrequencyDepthHz => "frequency_depth_hz",
+    PhaseRateHz => "phase_rate_hz",
+    PhaseDepthRad => "phase_depth_rad",
     Steady => "steady",
     Change => "change",
     Overshoot => "overshoot",
@@ -60,6 +66,12 @@ impl Scalar {
             | Self::RepeatSpacingFrames
             | Self::RepeatGain
             | Self::DecayDbPerRepeat => Analyzer::Impulse,
+            Self::AmplitudeRateHz
+            | Self::AmplitudeDepthPercent
+            | Self::FrequencyRateHz
+            | Self::FrequencyDepthHz
+            | Self::PhaseRateHz
+            | Self::PhaseDepthRad => Analyzer::Modulation,
             Self::Steady | Self::Change | Self::Overshoot | Self::SettlingFrames => Analyzer::Step,
         })
     }
@@ -74,6 +86,7 @@ impl Scalar {
         let levels = channel.output?;
         let impulse = || analysis.impulse.as_ref()?.output(channel.channel);
         let repeat = || impulse()?.repeat_fit();
+        let modulation = || analysis.modulation.as_ref()?.output(channel.channel);
         let step = || analysis.step.as_ref()?.output(channel.channel);
         let value = match self {
             Self::GainDb => match fits {
@@ -101,6 +114,12 @@ impl Scalar {
             Self::RepeatSpacingFrames => repeat()?.spacing_frames,
             Self::RepeatGain => repeat()?.repeat_gain,
             Self::DecayDbPerRepeat => repeat()?.decay_db_per_repeat,
+            Self::AmplitudeRateHz => modulation()?.amplitude.as_ref()?.rate_hz,
+            Self::AmplitudeDepthPercent => modulation()?.amplitude.as_ref()?.depth,
+            Self::FrequencyRateHz => modulation()?.frequency.as_ref()?.rate_hz,
+            Self::FrequencyDepthHz => modulation()?.frequency.as_ref()?.depth,
+            Self::PhaseRateHz => modulation()?.phase.as_ref()?.rate_hz,
+            Self::PhaseDepthRad => modulation()?.phase.as_ref()?.depth,
             Self::SettlingFrames => step()?.settling_frames? as f64,
             Self::Overshoot => step()?.overshoot?,
             Self::Change => step()?.change?,
@@ -116,6 +135,7 @@ pub enum RequiredSignal {
     Impulse,
     Step,
     Envelope,
+    Modulation,
     Noise,
 }
 
@@ -125,6 +145,7 @@ impl RequiredSignal {
             (self, probe),
             (Self::Impulse, Probe::Impulse(_))
                 | (Self::Step, Probe::Step(_))
+                | (Self::Modulation, Probe::Modulation(_))
                 | (Self::Envelope, Probe::Envelope(_))
                 | (Self::Noise, Probe::Noise(_))
         )
@@ -137,6 +158,7 @@ impl Analyzer {
             Self::Rms | Self::Peak | Self::Dc => None,
             Self::Impulse => Some(RequiredSignal::Impulse),
             Self::Step => Some(RequiredSignal::Step),
+            Self::Modulation => Some(RequiredSignal::Modulation),
             Self::Envelope => Some(RequiredSignal::Envelope),
             Self::Response => Some(RequiredSignal::Noise),
         }
@@ -271,7 +293,16 @@ impl Metric {
         let (unit, error_unit) = match self {
             Self::Distortion(HarmonicDbfsPeak { .. }) => ("dBFS peak", "dB"),
             Self::Distortion(HarmonicDbc { .. }) => ("dBc", "dB"),
-            Self::Distortion(ThdPercent | ThdnPercent) => ("%", "percentage points"),
+            Self::Distortion(ThdPercent | ThdnPercent)
+            | Self::Scalar {
+                metric: AmplitudeDepthPercent,
+            } => ("%", "percentage points"),
+            Self::Scalar {
+                metric: AmplitudeRateHz | FrequencyRateHz | PhaseRateHz | FrequencyDepthHz,
+            } => ("Hz", "Hz"),
+            Self::Scalar {
+                metric: PhaseDepthRad,
+            } => ("rad", "rad"),
             Self::Timing {
                 metric: TimingMetric::DurationMs,
                 ..

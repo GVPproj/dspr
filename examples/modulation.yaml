@@ -1,0 +1,12 @@
+version: 1
+plugin: ../target/fixtures/tremolo/plughost-test-delay.vst3
+sample_rate_hz: 48000
+block_frames: 127
+tests:
+  - id: slow-tremolo
+    measure_ms: 8000
+    signal: {type: modulation, frequency_hz: 1000, level_dbfs_peak: -18}
+    analyze: [modulation]
+    expect:
+      amplitude_rate_hz: {target: 0.5, tolerance: 0.001}
+      amplitude_depth_percent: {target: 50, tolerance: 0.01}

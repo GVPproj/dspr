@@ -662,6 +662,10 @@ impl Reading {
                     Probe::Impulse(pulse) => print!("  {pulse}"),
                     Probe::Delay { input, .. } => print!("  delay · {input} input only"),
                     Probe::Step(step) => print!("  {step}"),
+                    Probe::Modulation(p) => print!(
+                        "  modulation {} Hz at {} dBFS peak",
+                        p.frequency_hz, p.level_dbfs_peak
+                    ),
                     Probe::Envelope(envelope) => print!("  {envelope}"),
                     Probe::Noise(n) => print!(
                         "  {:?} noise seed {} at {} dBFS RMS",

@@ -266,6 +266,10 @@ fn print_measurement(report: &dspr::probe::Report) {
             pulse.amplitude as f32, pulse.threshold
         ),
         dspr::probe::Probe::Step(step) => println!("{step}"),
+        dspr::probe::Probe::Modulation(p) => println!(
+            "modulation {} Hz at {} dBFS peak",
+            p.frequency_hz, p.level_dbfs_peak
+        ),
         dspr::probe::Probe::Envelope(envelope) => println!("{envelope}"),
         dspr::probe::Probe::Noise(n) => println!(
             "{:?} noise {}–{} Hz seed {} at {} dBFS RMS",

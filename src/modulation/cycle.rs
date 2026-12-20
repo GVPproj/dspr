@@ -1,0 +1,161 @@
+//! Fit the recurrence of a trajectory, not a spectral peak of the audio.
+//! We support one clear rising midpoint crossing per cycle. A candidate
+//! period must also explain the shape, including partial cycles at the ends.
+
+use crate::phase::principal;
+use rustfft::num_complex::Complex64;
+use serde::Serialize;
+use std::f64::consts::TAU;
+
+const BINS: usize = 32;
+const MAX_RATE_HZ: f64 = 20.0;
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Unit {
+    Percent,
+    Hz,
+    Rad,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Cycle {
+    pub rate_hz: f64,
+    pub cycles_observed: f64,
+    pub periodicity: f64,
+    /// Mean of complete cycles at phases k/32 from the first observation.
+    /// Sample values are in the original trajectory units, not normalized.
+    pub shape: Vec<f64>,
+    pub depth: f64,
+    pub depth_unit: Unit,
+}
+
+fn extrema(values: &[f64]) -> (f64, f64) {
+    values
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &v| {
+            (lo.min(v), hi.max(v))
+        })
+}
+
+/// Interpolate rising crossings, rearming only after a real excursion below
+/// the midpoint. Fit crossing time against cycle number to use the full span.
+fn period(values: &[f64], lo: f64, hi: f64) -> Option<f64> {
+    let mid = (lo + hi) * 0.5;
+    let mut crossings = Vec::new();
+    let mut armed = values[0] < mid;
+    for (i, pair) in values.windows(2).enumerate() {
+        let (a, b) = (pair[0], pair[1]);
+        if a < mid - 0.1 * (hi - lo) {
+            armed = true;
+        }
+        if armed && a < mid && b >= mid {
+            crossings.push(i as f64 + (mid - a) / (b - a));
+            armed = false;
+        }
+    }
+    if crossings.len() < 3 {
+        return None;
+    }
+    let center = (crossings.len() - 1) as f64 / 2.0;
+    let mut xy = 0.0;
+    let mut xx = 0.0;
+    for (i, &t) in crossings.iter().enumerate() {
+        let x = i as f64 - center;
+        xy += x * t;
+        xx += x * x;
+    }
+    let period = xy / xx;
+    crossings
+        .windows(2)
+        .all(|p| (p[1] - p[0] - period).abs() <= 0.05 * period)
+        .then_some(period)
+}
+
+fn interpolate(values: &[f64], t: f64) -> f64 {
+    let i = t as usize;
+    let x = values[i % values.len()];
+    x + t.fract() * (values[(i + 1) % values.len()] - x)
+}
+
+impl Cycle {
+    pub(super) fn estimate(values: &[f64], point_rate: f64, depth_unit: Unit) -> Option<Self> {
+        if values.len() < 2 {
+            return None;
+        }
+        let (lo, hi) = extrema(values);
+        let minimum_span = match depth_unit {
+            Unit::Percent => (0.001 * (hi + lo)).max(2e-5),
+            Unit::Hz => 0.02,
+            Unit::Rad => 0.002,
+        };
+        if hi - lo < minimum_span {
+            return None;
+        }
+        let period = period(values, lo, hi)?;
+        let rate_hz = point_rate / period;
+        let cycles_observed = (values.len() - 1) as f64 / period;
+        if rate_hz > MAX_RATE_HZ || cycles_observed < 3.0 {
+            return None;
+        }
+        let count = cycles_observed.floor() as usize;
+        let mut shape = vec![0.0; BINS];
+        let (mut lows, mut highs) = (0.0, 0.0);
+        for k in 0..count {
+            let start = k as f64 * period;
+            let end = (k + 1) as f64 * period;
+            let (min, max) = extrema(&values[start.ceil() as usize..end.ceil() as usize]);
+            lows += min;
+            highs += max;
+            for (i, sample) in shape.iter_mut().enumerate() {
+                *sample +=
+                    interpolate(values, start + i as f64 * period / BINS as f64) / count as f64;
+            }
+        }
+        let mean = values.iter().sum::<f64>() / values.len() as f64;
+        let mut variance = 0.0;
+        let mut residual = 0.0;
+        for (i, &value) in values.iter().enumerate() {
+            let predicted = interpolate(&shape, (i as f64 / period).fract() * BINS as f64);
+            variance += (value - mean).powi(2);
+            residual += (value - predicted).powi(2);
+        }
+        let periodicity = 1.0 - residual / variance;
+        if periodicity < 0.95 {
+            return None;
+        }
+        let depth = match depth_unit {
+            Unit::Percent => (highs - lows) / (highs + lows) * 100.0,
+            _ => (highs - lows) / (2.0 * count as f64),
+        };
+        Some(Self {
+            rate_hz,
+            cycles_observed,
+            periodicity,
+            shape,
+            depth,
+            depth_unit,
+        })
+    }
+
+    fn fundamental(&self) -> Option<f64> {
+        let z: Complex64 = self
+            .shape
+            .iter()
+            .enumerate()
+            .map(|(i, v)| Complex64::from_polar(*v, -TAU * i as f64 / BINS as f64))
+            .sum();
+        let (lo, hi) = extrema(&self.shape);
+        (z.norm() > 0.1 * BINS as f64 * (hi - lo)).then(|| z.arg())
+    }
+}
+
+pub(super) fn offset(left: &Option<Cycle>, right: &Option<Cycle>) -> Option<f64> {
+    let (l, r) = (left.as_ref()?, right.as_ref()?);
+    // Equal length and hop: a small relative rate mismatch can still give
+    // substantial phase drift over a long capture.
+    if (l.cycles_observed - r.cycles_observed).abs() > 0.02 {
+        return None;
+    }
+    Some(principal(r.fundamental()? - l.fundamental()?))
+}

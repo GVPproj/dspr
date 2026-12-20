@@ -514,6 +514,20 @@ fn impulse_settings_are_checked_before_loading() {
 }
 
 #[test]
+fn modulation_help_explains_evidence_and_carrier() {
+    let help = run(&["measure", "local.vst3", "modulation", "--help"], 0);
+    for term in [
+        "--frequency-hz",
+        "--level-dbfs-peak",
+        "three cycles",
+        "not absolute delay",
+        "--measure-ms 8000",
+    ] {
+        assert!(help.contains(term), "{help}");
+    }
+}
+
+#[test]
 fn dynamics_reject_bad_levels_windows_and_frame_budgets_before_loading() {
     for (probe, flag, value, kind) in [
         // Both near misses would round to valid endpoints in f32.
@@ -523,6 +537,12 @@ fn dynamics_reject_bad_levels_windows_and_frame_budgets_before_loading() {
         ("step", "--band", "0", "invalid_band"),
         ("step", "--offset-frames", "24000", "invalid_placement"),
         ("step", "--hold-frames", "0", "invalid_hold"),
+        ("modulation", "--frequency-hz", "23900", "invalid_frequency"),
+        ("modulation", "--frequency-hz", "20", "invalid_frequency"),
+        ("modulation", "--level-dbfs-peak", "-120", "invalid_level"),
+        ("modulation", "--level-dbfs-peak", "0.001", "invalid_level"),
+        ("modulation", "--measure-ms", "4", "unavailable_window"),
+        ("modulation", "--measure-ms", "60000", "frame_budget"),
         ("envelope", "--frequency-hz", "24000", "invalid_frequency"),
         ("envelope", "--high-dbfs-peak", "-36", "invalid_level"),
         ("envelope", "--window-frames", "47", "invalid_window"),
@@ -581,7 +601,7 @@ fn disabled_host_does_not_pretend_to_find_no_plugins() {
         &["grid", "local.vst3", "--axis", "A=1,2", "--json"],
         "no_host",
     );
-    for probe in ["tone", "silence", "step", "envelope"] {
+    for probe in ["tone", "silence", "step", "envelope", "modulation"] {
         error(&["measure", "local.vst3", probe, "--json"], "no_host");
     }
 }

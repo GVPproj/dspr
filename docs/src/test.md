@@ -79,6 +79,8 @@ it applies to all channels; add `channel: left` inside a rule to narrow it.
 - [Step and envelope](dynamics.md): step levels are linear. For timing, use
   `burst: false` and select each 1-based `repetition` and `transition`
   (`attack` or `release`) pair once. Silent gaps have no gain reference.
+- [Modulation](modulation.md#catch-a-rate-or-depth-change): allow more than
+  three cycles. Rate and depth checks need a stable fit on the selected output.
 - [Noise response](noise.md): specify `fft_length`, `window` and `overlap_frames`
   in `fft`. Select exact bin centers inside both bands. At 48 kHz with length
   4800, 10,001 Hz is invalid, not rounded to 10,000 Hz.

@@ -27,13 +27,72 @@ fn standalone_suite_and_measure_schemas_agree_on_timing_settings() {
     let measure: Value =
         serde_json::from_str(include_str!("../docs/src/measure-v1.schema.json")).unwrap();
     let signals = suite["$defs"]["signal"]["oneOf"].as_array().unwrap();
-    for name in ["impulse", "step", "envelope"] {
+    for name in ["impulse", "step", "envelope", "modulation"] {
         let signal = signals
             .iter()
             .find(|s| s["properties"]["type"]["const"] == name)
             .unwrap();
         assert_eq!(signal, &measure["$defs"][name]);
     }
+}
+
+#[test]
+fn modulation_uses_a_fixed_carrier_and_requires_the_matching_analyzer_for_each_metric() {
+    let suite: Value = yaml_serde::from_str(include_str!("../examples/modulation.yaml")).unwrap();
+    SUITE.validate(&suite).unwrap();
+    for (key, value) in [
+        ("type", json!("tone")),
+        ("frequency_hz", json!(799)),
+        ("frequency_hz", json!(191201)),
+        ("level_dbfs_peak", json!(-100)),
+        ("level_dbfs_peak", json!(1)),
+        ("window_frames", json!(481)),
+        ("hop_frames", json!(96)),
+    ] {
+        let mut bad = suite.clone();
+        bad["tests"][0]["signal"][key] = value;
+        assert!(!SUITE.is_valid(&bad), "accepted {}", bad["tests"][0]);
+    }
+    for metric in [
+        "amplitude_rate_hz",
+        "amplitude_depth_percent",
+        "frequency_rate_hz",
+        "frequency_depth_hz",
+        "phase_rate_hz",
+        "phase_depth_rad",
+    ] {
+        let mut case = suite.clone();
+        case["tests"][0]["expect"] = json!({metric: {"channel": "left", "min": 0}});
+        SUITE.validate(&case).unwrap();
+        case["tests"][0]["analyze"] = json!(["peak"]);
+        assert!(
+            !SUITE.is_valid(&case),
+            "accepted {metric} without modulation"
+        );
+        remove(&mut case["tests"][0], "analyze");
+        remove(&mut case["tests"][0], "signal");
+        case["tests"][0]["probe"] = json!("tone");
+        assert!(!SUITE.is_valid(&case), "accepted {metric} on a named tone");
+    }
+}
+
+#[test]
+fn modulation_settings_save_the_carrier_not_the_derived_window() {
+    let settings = contract::validator(include_str!("../docs/src/settings-v1.schema.json"));
+    let mut saved: Value =
+        serde_json::from_str(include_str!("../docs/src/recipes/response/settings.json")).unwrap();
+    let suite: Value = yaml_serde::from_str(include_str!("../examples/modulation.yaml")).unwrap();
+    saved["points"][0]["probe"] = suite["tests"][0]["signal"].clone();
+    settings.validate(&saved).unwrap();
+    saved["points"][0]["analyze"] = json!(["modulation", "peak"]);
+    settings.validate(&saved).unwrap();
+    for key in ["window_frames", "hop_frames"] {
+        let mut bad = saved.clone();
+        bad["points"][0]["probe"][key] = json!(96);
+        assert!(!settings.is_valid(&bad), "accepted {key} in the probe");
+    }
+    saved["points"][0]["analyze"] = json!(["envelope"]);
+    assert!(!settings.is_valid(&saved));
 }
 
 #[test]
@@ -190,6 +249,7 @@ fn tone_observation_and_settings_allow_the_same_optional_time_analyses() {
         (json!(["peak", "peak"]), false),
         (json!(["rms_dbfs"]), false),
         (json!(["response"]), false),
+        (json!(["modulation"]), false),
     ] {
         observation["analyze"] = analyze.clone();
         saved["points"][0]["analyze"] = analyze.clone();
