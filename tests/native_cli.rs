@@ -33,6 +33,8 @@ mod lines;
 mod measure;
 #[path = "native_cli/modulation.rs"]
 mod modulation;
+#[path = "native_cli/motion.rs"]
+mod motion;
 #[path = "native_cli/regression.rs"]
 mod regression;
 #[path = "native_cli/render.rs"]

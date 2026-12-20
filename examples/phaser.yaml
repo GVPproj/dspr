@@ -1,0 +1,12 @@
+version: 1
+plugin: ../target/fixtures/phaser/plughost-test-delay.vst3
+sample_rate_hz: 48000
+block_frames: 127
+tests:
+  - id: phaser-motion
+    measure_ms: 8000
+    signal: {type: motion, window_frames: 2048, level_dbfs_peak: -12}
+    analyze: [motion]
+    expect:
+      sweep_range_hz: {target: 1000, tolerance: 24}
+      sweep_rate_hz: {target: 0.5, tolerance: 0.002}

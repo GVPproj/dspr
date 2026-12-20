@@ -126,7 +126,7 @@ audio. Keep it private and never play invalid output.
 - [Control probes](probe-v1.schema.json)
 - [WAV renders](render-v1.schema.json)
 - [Fixed-control noise grids](grid-v1.schema.json) ([row keys and point failures](grid.md#choose-controls-and-read-rows))
-- [Tone, WAV, silence, spectrum, noise, sweep, impulse, stereo delay, step, envelope, modulation, IMD and foldback](measure-v1.schema.json)
+- [Tone, WAV, silence, spectrum, noise, sweep, impulse, stereo delay, step, envelope, modulation, motion, IMD and foldback](measure-v1.schema.json)
 - [Sample, response and distortion comparisons](compare-v1.schema.json)
 - [Response, transfer and distortion](curve-v1.schema.json)
 - [Suite input](suite-v1.schema.json) and [test report](test-v1.schema.json)
@@ -153,6 +153,14 @@ For a frequency fit, check that the **last** point’s `deviation_hz` is null.
 The schema requires a null first value and exactly two nulls, but can’t
 locate the second at the end of a variable-length trace. It checks a minimum
 point count, not whether the readings span three cycles at the reported rate.
+
+For [motion](motion.md), each row starts from an input-time pulse. Verify
+that `hop_frames` matches `window_frames`, each pulse falls in its own
+window (the offsets vary), and usable rows have `window_frames / 2 + 1` gain entries.
+The schema can't verify those relationships or follow track IDs across rows.
+Check `complete` and the `observations` count against the selected
+output's rows before comparing fits. Preserve null bins,
+unresolved tracks and missing cycles.
 
 Validate parsed YAML, not its source text. Keep schemas together under their
 original filenames so relative `$ref` links work offline. See the

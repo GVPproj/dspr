@@ -13,6 +13,7 @@ fn analyzer_reference_matches_accepted_suite_keys_and_signals() {
     for source in [
         IMPULSE,
         include_str!("../../../examples/modulation.yaml"),
+        include_str!("../../../examples/chorus.yaml"),
         include_str!("../../../examples/step.yaml"),
         include_str!("../../../examples/timing.yaml"),
         include_str!("../../../examples/noise.yaml"),
@@ -48,6 +49,72 @@ fn analyzer_reference_matches_accepted_suite_keys_and_signals() {
                 allowed,
                 "{suite}"
             );
+        }
+    }
+}
+
+#[test]
+fn motion_requires_one_supported_cycle_per_selected_output() {
+    for yaml in [
+        include_str!("../../../examples/chorus.yaml"),
+        include_str!("../../../examples/phaser.yaml"),
+    ] {
+        let mut calls = 0;
+        let report = parse(yaml).simulate(|plan| {
+            calls += 1;
+            // A flat, fixed path and a silent output are both finite, neither has a cycle.
+            Ok(synthetic(plan, 0.))
+        });
+        assert_eq!(calls, 1);
+        let doc = document(report, 2);
+        let checks = doc["results"][0]["assertions"].as_array().unwrap();
+        for check in checks {
+            assert_eq!(check["status"], "unavailable");
+            assert!(check["actual"].is_null() && check["signed_error"].is_null());
+        }
+    }
+}
+
+#[test]
+fn motion_scorer_uses_one_complete_return_not_another_channels_fit() {
+    let yaml = include_str!("../../../examples/chorus.yaml");
+    for multiple in [false, true] {
+        let report = parse(yaml).simulate(|plan| {
+            Ok(synthetic_with(plan, |channels| {
+                for (side, y) in channels.iter_mut().enumerate() {
+                    let pulses: Vec<_> = y
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, &v)| (v != 0.).then_some((i, v)))
+                        .collect();
+                    for (k, (i, v)) in pulses.into_iter().enumerate() {
+                        let lfo = (std::f64::consts::PI * i as f64 / 48000.).sin();
+                        if side == 1 && !multiple && k == 0 {
+                            continue;
+                        }
+                        y[i + (576. + 144. * lfo).round() as usize] = v;
+                        if side == 1 && multiple {
+                            y[i + (1000. + 100. * lfo).round() as usize] = v;
+                        }
+                    }
+                }
+            }))
+        });
+        let doc = document(report, 2);
+        let case = &doc["results"][0];
+        let right = &case["observation"]["motion"]["outputs"][1]["delays"];
+        assert_eq!(
+            right.as_array().unwrap().len(),
+            if multiple { 2 } else { 1 }
+        );
+        assert_eq!(right[0]["complete"], multiple);
+        for check in case["assertions"].as_array().unwrap() {
+            if check["channel"] == "right" {
+                assert_eq!(check["status"], "unavailable");
+                assert!(check["actual"].is_null());
+            } else {
+                assert_eq!(check["status"], "pass");
+            }
         }
     }
 }

@@ -81,6 +81,8 @@ it applies to all channels; add `channel: left` inside a rule to narrow it.
   (`attack` or `release`) pair once. Silent gaps have no gain reference.
 - [Modulation](modulation.md#catch-a-rate-or-depth-change): allow more than
   three cycles. Rate and depth checks need a stable fit on the selected output.
+- [Motion](motion.md#catch-a-depth-or-rate-change): check delay center, excursion
+  or rate for a single periodic return, or range and rate for one periodic notch.
 - [Noise response](noise.md): specify `fft_length`, `window` and `overlap_frames`
   in `fft`. Select exact bin centers inside both bands. At 48 kHz with length
   4800, 10,001 Hz is invalid, not rounded to 10,000 Hz.

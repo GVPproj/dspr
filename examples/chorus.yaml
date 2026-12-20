@@ -1,0 +1,13 @@
+version: 1
+plugin: ../target/fixtures/chorus/plughost-test-delay.vst3
+sample_rate_hz: 48000
+block_frames: 127
+tests:
+  - id: chorus-motion
+    measure_ms: 8000
+    signal: {type: motion, window_frames: 2048, level_dbfs_peak: -12}
+    analyze: [motion]
+    expect:
+      delay_center_ms: {target: 12, tolerance: 0.025}
+      delay_excursion_ms: {target: 3, tolerance: 0.025}
+      delay_rate_hz: {target: 0.5, tolerance: 0.001}

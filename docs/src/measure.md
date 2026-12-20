@@ -196,4 +196,5 @@ account for declared latency.
 
 Next, [compare two builds on the same tone or WAV](compare.md),
 [check the delay](impulse.md), [measure settling and compressor timing](dynamics.md),
-[track tremolo, autopan and vibrato](modulation.md), [test a limit](test.md) or [plot a curve](curves.md).
+[track tremolo, autopan and vibrato](modulation.md),
+[follow delay paths and moving notches](motion.md), [test a limit](test.md) or [plot a curve](curves.md).
