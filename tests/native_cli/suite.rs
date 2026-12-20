@@ -80,6 +80,31 @@ fn impulse_repeat_checks_detect_a_frame_or_polarity_change_but_never_score_missi
 
 #[test]
 #[ignore = "requires native fixtures"]
+fn impulse_short_capture_never_passes_a_tail_limit_between_echoes() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("case.yaml");
+    for (ms, exit, status, duration) in [(600, 2, "unavailable", 24001), (1600, 1, "fail", 72001)] {
+        let yaml = include_str!("../../examples/impulse.yaml")
+            .replace("measure_ms: 12", &format!("measure_ms: {ms}"))
+            .replace("max: 1", "max: 25000");
+        std::fs::write(&path, yaml).unwrap();
+        let mut cmd = Command::new(DSPR);
+        cmd.arg("test")
+            .arg(&path)
+            .args(["--plugin", "target/fixtures/echo/plughost-test-delay.vst3"]);
+        let report = suite(&mut cmd, exit);
+        let case = &report["results"][0];
+        for i in 0..2 {
+            let output = &case["observation"]["impulse"]["outputs"][i];
+            assert_eq!(output["tail"]["duration_frames"], duration);
+            assert_eq!(output["echoes"]["capture_limited"], true);
+            assert_eq!(case["assertions"][i + 2]["status"], status);
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
 fn impulse_suite_distinguishes_completed_failed_and_unavailable_tails() {
     let root = tempfile::tempdir().unwrap();
     for (name, budget, exit, length, summary) in [

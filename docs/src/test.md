@@ -68,8 +68,9 @@ it applies to all channels; add `channel: left` inside a rule to narrow it.
 
 {{#include ../../target/doc-input/analyzers.md}}
 
-- [Impulse](impulse.md#test-for-a-one-sample-response): only a complete tail
-  has a duration. A lower bound cannot pass a duration check.
+- [Impulse](impulse.md#did-the-tail-end): duration checks require a completed
+  hold. If the capture ends between possible repeats, the observed duration
+  can fail a maximum or satisfy a minimum-only check, not prove an upper bound.
   [Repeat spacing, signed gain and decay](impulse.md#catch-a-delay-regression)
   require a fit on the asserted channel.
 - [Step and envelope](dynamics.md): step levels are linear. For timing, use

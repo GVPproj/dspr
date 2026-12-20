@@ -64,7 +64,9 @@ Its `gain` is +0.25 / +0.5 = **+0.5** relative to the stimulus. The next
 is +0.15: the **repeat gain** is +0.6, not +0.5. The fitted slope is
 20 log₁₀(0.6) ≈ **−4.437 dB per repeat**. The dots show observed gain
 magnitudes and the line shows the fit. Use the signed stems above to
-distinguish alternating polarity from an ordinary decay.
+distinguish alternating polarity from an ordinary decay. With more than
+720 events, each pixel shows the strongest tap of each polarity. The JSON
+still lists every event.
 
 ### When to trust the fit
 
@@ -76,8 +78,9 @@ distinguish alternating polarity from an ordinary decay.
   cluster, keep the strongest sample, earliest on ties. Two or more
   samples at or above threshold mark it `ambiguous`. The first crossing
   determines the kind: before the stimulus is `early`, at it is `prompt`,
-  later is `return`. Early activity or any ambiguous cluster prevents a fit.
-  For example, the low-pass filter below rings but makes only one cluster.
+  later is `return`. Early activity or an ambiguous **return** prevents a
+  fit. Ringing confined to the prompt stays marked but does not disqualify
+  later, isolated returns. The low-pass filter below makes only one cluster.
 - Fit **all** delayed returns, never the prompt. Require at least three,
   a quiet separation after the last, decreasing magnitudes and a consistent
   polarity pattern (always same or always alternating). Fit lag in frames
@@ -147,6 +150,19 @@ on frame 512. Frame 527 is still active; frame 528 is the first below
 threshold. `decay_db` compares the **last active magnitude** with the peak:
 20 log₁₀(0.75¹⁶) = −39.98 dB, not a decay rate. Open each
 `case-1-impulse.svg` to compare the signed traces and observation limits.
+
+### Check a tail between echoes
+
+For a single cluster, `tail_duration_frames` uses the completed hold as
+before. With multiple events and `capture_limited: true`, a completed hold
+only establishes a lower bound for assertions. It can already exceed a
+maximum or satisfy a minimum-only check. Otherwise the check is unavailable
+(exit 2). A truncated hold remains unavailable for all duration checks.
+
+For example, with the echo fixture above, a 600 ms capture sees two
+returns. The observed duration is 24,001 frames, but a maximum of 25,000
+cannot pass: another echo could arrive. At 1,600 ms the observed duration
+is 72,001 frames, enough to fail that same maximum (exit 1).
 
 ## Test for a one-sample response
 

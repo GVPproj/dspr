@@ -66,6 +66,16 @@ impl Expected {
         }
     }
 
+    // More observations can only increase a lower bound. It can already
+    // exceed a ceiling or satisfy a minimum-only rule, but not prove a ceiling.
+    fn decided_by_lower_bound(self, observed: f64) -> bool {
+        match self.bounds() {
+            (_, Some(max)) => observed > max,
+            (Some(min), None) => observed >= min,
+            (None, None) => unreachable!("at least one bound"),
+        }
+    }
+
     // A passing bound has zero error; a passing target can still have an offset.
     fn compare(self, actual: f64) -> (bool, f64) {
         let (min, max) = self.bounds();
@@ -181,7 +191,8 @@ impl Assertion {
         fundamental: Option<&[Fundamental]>,
     ) -> Check {
         let channel = analysis.and_then(|a| a.channels.iter().find(|c| c.channel == self.channel));
-        let actual = channel.and_then(|c| self.metric.read(c, analysis?, fundamental));
+        let actual =
+            channel.and_then(|c| self.metric.read(c, analysis?, fundamental, self.expected));
         let (status, signed_error) = match actual {
             Some(value) => {
                 let (pass, error) = self.expected.compare(value);

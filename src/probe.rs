@@ -187,8 +187,9 @@ pub enum Single {
     /// runs from arrival through the last sample at or above threshold; an
     /// unfinished hold gives only a lower bound. A quiet gap cannot rule
     /// out later echoes. Allow at least three delayed returns for a fit.
-    /// Taps need 1 ms of quiet separation. A regular decay is consistent
-    /// with feedback, not proof of it.
+    /// Taps need 1 ms of quiet separation. Ringing in the prompt is
+    /// excluded from the fit. A regular decay is consistent with feedback,
+    /// not proof of it.
     #[command(
         after_help = "Example: dspr measure ./Delay.vst3 impulse --settle-ms 0 --offset-frames 511 --measure-ms 1600 --artifacts trace --json"
     )]

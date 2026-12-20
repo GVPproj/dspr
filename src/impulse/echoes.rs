@@ -102,6 +102,13 @@ impl Tap {
 }
 
 impl Echoes {
+    pub(crate) fn fitted_returns(&self) -> &[Tap] {
+        match &self.fit {
+            Some(fit) => &self.events[self.events.len() - fit.observations..],
+            None => &[],
+        }
+    }
+
     pub(super) fn analyze(events: Vec<Tap>, quiet: usize, separation: usize, rate: u32) -> Self {
         let returns = &events[events.partition_point(|t| t.kind != Kind::Return)..];
         let interval = match returns {
@@ -110,9 +117,16 @@ impl Echoes {
             [] => 0,
         };
         let open = quiet < separation;
+        // When there aren't enough returns, keep reporting prompt ringing.
+        // Otherwise only ambiguity in the fitted events can veto the train.
+        let candidates = if returns.len() < 3 {
+            &events[..]
+        } else {
+            returns
+        };
         let result = if events[0].kind == Kind::Early {
             Err(Reason::EarlyActivity)
-        } else if events.iter().any(|t| t.ambiguous) {
+        } else if candidates.iter().any(|t| t.ambiguous) {
             Err(Reason::AmbiguousCluster)
         } else if returns.len() < 3 {
             Err(Reason::InsufficientRepeats)
@@ -167,36 +181,58 @@ impl Echoes {
     }
 }
 
+// Regress integer lags on the doubled, centered index x = 2i - (n-1).
+// sum(x²) = n(n²-1)/3. Keep the common denominator until after the inclusive
+// half-frame check: even an exactly representable residual can round up if
+// computed from a rounded slope. The render budget bounds n and lag by 2,880,000.
+fn spacing(taps: &[Tap]) -> Result<(f64, f64), Reason> {
+    let n = taps.len() as i128;
+    let x = |i: usize| 2 * i as i128 - (n - 1);
+    let lag = |t: &Tap| i128::from(t.marker.delay_frames);
+    let sum: i128 = taps.iter().map(lag).sum();
+    let xy: i128 = taps.iter().enumerate().map(|(i, t)| x(i) * lag(t)).sum();
+    let denominator = n * (n * n - 1);
+    let mut max_error = 0;
+    for (i, tap) in taps.iter().enumerate() {
+        let predicted = sum * (n * n - 1) + 3 * x(i) * xy;
+        max_error = max_error.max((lag(tap) * denominator - predicted).abs());
+    }
+    if 2 * max_error > denominator {
+        return Err(Reason::IrregularSpacing);
+    }
+    Ok((
+        (6 * xy) as f64 / denominator as f64,
+        max_error as f64 / denominator as f64,
+    ))
+}
+
 // Equal weight per return, so a loud first echo cannot mask divergent late taps.
-fn line(taps: &[Tap], value: impl Fn(&Tap) -> f64) -> (f64, f64, f64) {
+fn decay(taps: &[Tap]) -> (f64, f64, f64) {
     let n = taps.len() as f64;
     let center = (n - 1.0) / 2.0;
-    let mean = taps.iter().map(&value).sum::<f64>() / n;
+    let mean = taps.iter().map(Tap::gain_db).sum::<f64>() / n;
     let mut xx = 0.0;
     let mut xy = 0.0;
     for (i, tap) in taps.iter().enumerate() {
         let x = i as f64 - center;
         xx += x * x;
-        xy += x * (value(tap) - mean);
+        xy += x * (tap.gain_db() - mean);
     }
     let slope = xy / xx;
     let intercept = mean - slope * center;
     let error = taps
         .iter()
         .enumerate()
-        .map(|(i, tap)| (value(tap) - (intercept + slope * i as f64)).abs())
+        .map(|(i, tap)| (tap.gain_db() - (intercept + slope * i as f64)).abs())
         .fold(0.0, f64::max);
     (intercept, slope, error)
 }
 
 fn fit(taps: &[Tap], rate: u32) -> Result<RepeatFit, Reason> {
-    let (_, spacing_frames, max_error_frames) = line(taps, |t| t.marker.delay_frames as f64);
-    if max_error_frames > 0.5 {
-        return Err(Reason::IrregularSpacing);
-    }
+    let (spacing_frames, max_error_frames) = spacing(taps)?;
     let polarity = |a: &Tap, b: &Tap| a.gain.signum() * b.gain.signum();
     let sign = polarity(&taps[0], &taps[1]);
-    let (first_gain_db, decay_db_per_repeat, max_error_db) = line(taps, Tap::gain_db);
+    let (first_gain_db, decay_db_per_repeat, max_error_db) = decay(taps);
     if max_error_db > 0.25
         || taps.windows(2).any(|pair| {
             polarity(&pair[0], &pair[1]) != sign || pair[1].gain.abs() >= pair[0].gain.abs()

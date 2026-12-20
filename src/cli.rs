@@ -82,6 +82,7 @@ pub enum Command {
     /// named probe or analyze one signal for levels, impulse timing, echo
     /// spacing and gain, step response, gain transitions or noise response.
     /// Check readings with absolute tolerances or inclusive bounds.
+    /// A quiet hold between echoes cannot establish a tail upper bound.
     /// Exit 0: pass, 1: assertion or invalid audio, 2: invalid or unavailable,
     /// 3: execution error. The highest code wins.
     #[command(

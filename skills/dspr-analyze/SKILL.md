@@ -95,7 +95,10 @@ dspr measure "$plugin" tone --class-id "$class_id" --json
   Read `impulse.outputs[].echoes.events`, not `tail.post_peak`. Lags already
   exclude declared latency. Separate prompt gain from signed `fit.repeat_gain`.
   Report observations, fit errors and `capture_limited`; a quiet hold can
-  fall between echoes. If `fit` is null, keep the events and give `unavailable`.
+  fall between echoes. With multiple events and a limited capture, do not
+  infer a tail upper bound from a completed hold. Extend the capture.
+  If `fit` is null, keep the events and give `unavailable`. Ambiguity confined
+  to the prompt does not invalidate a fit of isolated returns.
   A regular decay is consistent with feedback, not proof of routing.
 - **Step:** for DC rejection compare signed changes, not just steady levels.
   Keep pre-roll, band and hold fixed. Settling starts at final band entry.

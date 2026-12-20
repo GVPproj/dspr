@@ -1,3 +1,4 @@
+use super::Expected;
 use crate::curve::Fundamental;
 use crate::envelope::Edge;
 use crate::probe::{Analysis, Analyzer, Channel, Probe};
@@ -61,10 +62,11 @@ impl Scalar {
         channel: &Channel,
         analysis: &Analysis,
         fits: Option<&[Fundamental]>,
+        expected: Expected,
     ) -> Option<f64> {
         let levels = channel.output?;
         let impulse = || analysis.impulse.as_ref()?.output(channel.channel);
-        let repeat = || impulse()?.echoes.as_ref()?.fit.as_ref();
+        let repeat = || impulse()?.repeat_fit();
         let step = || analysis.step.as_ref()?.output(channel.channel);
         let value = match self {
             Self::GainDb => match fits {
@@ -81,7 +83,14 @@ impl Scalar {
             Self::Peak => levels.peak,
             Self::DcOffset => levels.dc_offset,
             Self::ResidualDelayFrames => impulse()?.arrival?.delay_frames as f64,
-            Self::TailDurationFrames => impulse()?.completed_duration_frames()? as f64,
+            Self::TailDurationFrames => {
+                let output = impulse()?;
+                let duration = output.completed_duration_frames()? as f64;
+                if output.tail_may_repeat() && !expected.decided_by_lower_bound(duration) {
+                    return None;
+                }
+                duration
+            }
             Self::RepeatSpacingFrames => repeat()?.spacing_frames,
             Self::RepeatGain => repeat()?.repeat_gain,
             Self::DecayDbPerRepeat => repeat()?.decay_db_per_repeat,
@@ -287,9 +296,10 @@ impl Metric {
         channel: &Channel,
         analysis: &Analysis,
         fits: Option<&[Fundamental]>,
+        expected: Expected,
     ) -> Option<f64> {
         match self {
-            Self::Scalar { metric } => metric.read(channel, analysis, fits),
+            Self::Scalar { metric } => metric.read(channel, analysis, fits, expected),
             Self::Bin { metric, bin, .. } => {
                 let output = analysis
                     .spectrum

@@ -327,6 +327,46 @@ fn no_fit_from_ringing_early_activity_irregular_timing_or_changing_gain() {
 }
 
 #[test]
+fn ringing_in_the_excluded_prompt_does_not_disqualify_isolated_returns() {
+    let echoes = taps(
+        40000,
+        &[
+            (0, 0.5),
+            (1, -0.4),
+            (12000, 0.25),
+            (24000, 0.15),
+            (36000, 0.09),
+        ],
+    );
+    assert!(echoes.events[0].ambiguous);
+    let fit = echoes.fit.unwrap();
+    assert_eq!(fit.observations, 3);
+    assert_eq!(fit.spacing_frames, 12000.0);
+    assert!((fit.repeat_gain - 0.6).abs() < 1e-7);
+}
+
+#[test]
+fn exactly_half_a_frame_of_jitter_is_inclusive() {
+    // The least-squares line is (2604 + 2607*i)/26; at i=5 the error is 13/26.
+    let lags = [
+        100, 200, 301, 401, 501, 602, 702, 802, 902, 1003, 1103, 1203, 1303,
+    ];
+    let mut train: Vec<_> = lags
+        .into_iter()
+        .enumerate()
+        .map(|(i, lag)| (lag, 0.25 * 0.8_f32.powi(i as i32)))
+        .collect();
+    let fit = taps(2000, &train).fit.unwrap();
+    assert_eq!(fit.spacing_frames, 2607.0 / 26.0);
+    assert_eq!(fit.max_error_frames, 0.5);
+    train[5].0 += 1;
+    assert_eq!(
+        taps(2000, &train).unavailable,
+        Some(Reason::IrregularSpacing)
+    );
+}
+
+#[test]
 fn fit_errors_use_all_returns_and_reject_excess_jitter_or_level_drift() {
     // With three points the slope is half the endpoint difference. The
     // largest residual is 2/3 of the middle point's offset from their mean.

@@ -2,7 +2,7 @@
 //! neither the stimulus nor the detected events move the samples.
 
 use super::plot::label;
-use crate::impulse::{Capture, Echoes, Impulse, Kind, RepeatFit, Status};
+use crate::impulse::{Capture, Echoes, Impulse, Kind, Output, RepeatFit, Status, Tap};
 use std::io::{self, Write};
 
 const WIDTH: usize = 720;
@@ -26,7 +26,7 @@ pub(super) fn write(
     let fits = capture
         .outputs
         .iter()
-        .filter_map(|row| row.echoes.as_ref()?.fit.as_ref())
+        .filter_map(Output::repeat_fit)
         .count();
     let height = 136 + PANEL_HEIGHT * capture.outputs.len() + FIT_HEIGHT * fits;
     let plugin = match name.char_indices().nth(50) {
@@ -103,7 +103,7 @@ pub(super) fn write(
         trace(out, samples[i], x, y)?;
         if let Some(echoes) = &output.echoes {
             taps(out, echoes, |frame| x(frame - start), y)?;
-            if let Some(fit) = &echoes.fit {
+            if let Some(fit) = output.repeat_fit() {
                 decay(out, echoes, fit)?;
                 next += FIT_HEIGHT;
             }
@@ -177,8 +177,8 @@ pub(super) fn write(
     writeln!(out, "</svg>")
 }
 
-// Signed stems use exactly the trace axes. Don't obscure the waveform with
-// overlapping markers when there are more events than horizontal pixels.
+// Signed stems use the trace axes. Dense plots combine the ordered peaks
+// in each pixel into a single stem that always includes zero.
 fn taps(
     out: &mut impl Write,
     echoes: &Echoes,
@@ -186,7 +186,22 @@ fn taps(
     y: impl Fn(f32) -> f64,
 ) -> io::Result<()> {
     let key = if echoes.events.len() > WIDTH {
-        "Dense taps · see JSON for individual events"
+        write!(
+            out,
+            r##"<path class="tap" stroke="#674297" stroke-opacity="0.7" d=""##
+        )?;
+        let column = |tap: &Tap| x(tap.marker.frame) as usize;
+        for bucket in echoes.events.chunk_by(|a, b| column(a) == column(b)) {
+            let (mut low, mut high) = (0.0_f32, 0.0_f32);
+            for tap in bucket {
+                low = low.min(tap.marker.amplitude);
+                high = high.max(tap.marker.amplitude);
+            }
+            let pos = column(&bucket[0]);
+            write!(out, "M{pos}.5 {:.2}V{:.2}", y(high), y(low))?;
+        }
+        writeln!(out, "\"/>")?;
+        "Purple: strongest tap of each polarity per pixel · all events in JSON"
     } else {
         for tap in &echoes.events {
             let color = if tap.ambiguous {
@@ -222,8 +237,8 @@ fn taps(
 }
 
 fn decay(out: &mut impl Write, echoes: &Echoes, fit: &RepeatFit) -> io::Result<()> {
-    let n = fit.observations;
-    let taps = &echoes.events[echoes.events.len() - n..];
+    let taps = echoes.fitted_returns();
+    let n = taps.len();
     let first = fit.first_gain_db;
     let last = first + fit.decay_db_per_repeat * (n - 1) as f64;
     let high = first.max(taps[0].gain_db()) + 0.1;
@@ -326,6 +341,14 @@ mod tests {
         String::from_utf8(bytes).unwrap()
     }
 
+    fn path_data<'a>(xml: &'a Document<'_>, class: &str) -> &'a str {
+        xml.descendants()
+            .find(|n| n.attribute("class") == Some(class))
+            .unwrap()
+            .attribute("d")
+            .unwrap()
+    }
+
     #[test]
     fn default_thresholds_overlay_silence_at_their_true_scale() {
         let probe = Impulse {
@@ -369,6 +392,7 @@ mod tests {
                 .any(|n| n.text() == Some("A & B <script>"))
         );
         assert!(!svg.contains("thresholds overlap"));
+        assert!(svg.contains("Signed taps: purple prompt/early · green return · red ambiguous"));
         assert!(svg.contains("Start frame 100 · observation limit: frame 108 (exclusive) · latency removed: 17 frames"));
         assert!(
             svg.contains("Stimulus at frame 102 · input amplitude +0.5 · dashed: threshold ±0.125")
@@ -434,6 +458,33 @@ mod tests {
     }
 
     #[test]
+    fn dense_taps_keep_both_extrema_and_anchor_single_polarities_at_zero() {
+        // At 8 kHz, ten frames between peaks leaves nine quiet frames.
+        // Pack four distinct taps into each of the first 200 pixels.
+        let mut samples = vec![0.; 40 * WIDTH];
+        for pixel in samples.chunks_mut(40).take(200) {
+            pixel[2] = 0.25;
+            pixel[12] = -0.5;
+            pixel[22] = 1.;
+            pixel[32] = -0.25;
+        }
+        samples[718 * 40] = 0.5;
+        samples[719 * 40] = -0.25;
+        let channels = [("mono", Some(samples.as_slice()))];
+        let capture = PROBE.analyze(100..100 + samples.len(), 8000, 0, channels.into_iter());
+        let echoes = capture.outputs[0].echoes.as_ref().unwrap();
+        assert_eq!(echoes.events.len(), 802);
+        let svg = render(&capture, &[&samples]);
+        let xml = Document::parse(&svg).unwrap();
+        let stems = path_data(&xml, "tap");
+        assert_eq!(stems.matches('M').count(), 202);
+        assert_eq!(stems.matches(" 0.00V120.00").count(), 200);
+        assert!(stems.ends_with("M842.5 40.00V80.00M843.5 80.00V100.00"));
+        assert!(svg.contains("strongest tap of each polarity per pixel"));
+        assert!(!svg.contains("green return"));
+    }
+
+    #[test]
     fn full_budget_bounds_the_path_without_losing_or_reordering_spikes() {
         let mut samples = vec![0.; 2_880_000];
         for (i, chunk) in samples.chunks_mut(4000).enumerate() {
@@ -445,12 +496,11 @@ mod tests {
         let capture = PROBE.analyze(0..samples.len(), 48000, 0, channels.into_iter());
         let svg = render(&capture, &[&samples]);
         let xml = Document::parse(&svg).unwrap();
-        let path = xml
-            .descendants()
-            .find(|n| n.attribute("class") == Some("waveform"))
-            .unwrap();
-        let d = path.attribute("d").unwrap();
-        assert!(svg.len() < 50_000);
+        let d = path_data(&xml, "waveform");
+        let stems = path_data(&xml, "tap");
+        assert_eq!(stems.matches('M').count(), WIDTH);
+        assert!(stems.len() <= 20 * WIDTH);
+        assert!(svg.len() - stems.len() < 50_000);
         assert_eq!(d.matches('L').count() + 1, 4 * WIDTH);
         assert!(d.contains("L124.2500 0.00L124.7500 160.00"));
         assert!(d.contains("L125.2500 160.00L125.7500 0.00"));

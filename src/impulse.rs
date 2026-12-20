@@ -207,6 +207,18 @@ pub struct Output {
 }
 
 impl Output {
+    pub(crate) fn repeat_fit(&self) -> Option<&RepeatFit> {
+        self.echoes.as_ref()?.fit.as_ref()
+    }
+
+    /// A single cluster still uses the original threshold hold. With distinct
+    /// events, the hold can fall in a gap shorter than the observed interval.
+    pub(crate) fn tail_may_repeat(&self) -> bool {
+        self.echoes
+            .as_ref()
+            .is_some_and(|e| e.events.len() > 1 && e.capture_limited)
+    }
+
     pub(crate) fn completed_duration_frames(&self) -> Option<usize> {
         match self.tail.as_ref()?.length {
             Length::Complete { duration_frames } => Some(duration_frames),

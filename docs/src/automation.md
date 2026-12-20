@@ -130,6 +130,13 @@ audio. Keep it private and never play invalid output.
 - [Resolved settings](settings-v1.schema.json)
 - [Host smoke example](host-smoke-v1.schema.json)
 
+Earlier v1 impulse captures lack both `tap_separation_frames` and per-output
+`echoes`. The current schemas accept those reports, but they cannot support
+repeat checks. Update strict validators before reading new reports. When
+checking a fit independently, verify that return frames increase with the
+required quiet separation and that their count matches `fit.observations`;
+the schema rejects duplicate events but cannot compare frame differences.
+
 Validate parsed YAML, not its source text. Keep schemas together under their
 original filenames so relative `$ref` links work offline. See the
 [command reference](commands.md) for flags and defaults.
