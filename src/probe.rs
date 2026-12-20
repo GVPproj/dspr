@@ -143,6 +143,7 @@ pub enum Probe {
     },
     Step(crate::step::Step),
     Envelope(crate::envelope::Envelope),
+    Modulation(crate::modulation::Modulation),
 }
 
 #[derive(Args, Clone, Copy, Debug)]
@@ -217,6 +218,16 @@ pub enum Single {
         after_help = "Example: dspr measure ./Compressor.vst3 envelope --measure-ms 600 --window-frames 48 --artifacts trace --json"
     )]
     Envelope(crate::envelope::Envelope),
+    /// Track tremolo, autopan and vibrato on a continuous sine carrier.
+    ///
+    /// Trace output peak, phase relative to input (not absolute delay)
+    /// and frequency deviation every ~2 ms. Allow more than three cycles
+    /// of stable modulation (up to 20 Hz), e.g. 8 s for 0.5 Hz.
+    /// Missing phase breaks the trace. Use --json for individual points.
+    #[command(
+        after_help = "Example: dspr measure ./Tremolo.vst3 modulation --measure-ms 8000 --artifacts trace --json"
+    )]
+    Modulation(crate::modulation::Modulation),
     /// Identify selected two-tone intermodulation products (not a standards test).
     ///
     /// Use one coherent rectangular FFT (even, ≤65536 frames). Report
@@ -293,6 +304,7 @@ impl Single {
             Self::Impulse(pulse) => Plan::new(settings, Probe::Impulse(pulse)),
             Self::Step(step) => Plan::new(settings, Probe::Step(step)),
             Self::Envelope(envelope) => Plan::new(settings, Probe::Envelope(envelope)),
+            Self::Modulation(p) => Plan::new(settings, Probe::Modulation(p)),
             Self::Spectrum { tone, fft } => sine(tone)?.with_fft(fft),
             Self::Noise { noise, fft } => Plan::new(settings, Probe::Noise(noise))?.with_fft(fft),
         }
@@ -308,6 +320,7 @@ pub enum Analyzer {
     Impulse,
     Step,
     Envelope,
+    Modulation,
     Response,
 }
 
@@ -384,7 +397,7 @@ impl Plan {
             probe,
             source: None,
             prepared: None,
-            strict_controls: false,
+            strict_controls: matches!(probe, Probe::Delay { .. } | Probe::Modulation(_)),
             settling: 0..measurement.start,
             measurement,
             fft: None,
@@ -412,6 +425,7 @@ impl Plan {
             | Probe::Step(_)
             | Probe::Imd(_)
             | Probe::Foldback(_)
+            | Probe::Modulation(_)
             | Probe::Envelope(_) => 1.0,
             Probe::Tone {
                 frequency_hz,
@@ -456,8 +470,8 @@ impl Plan {
                     ));
                 }
                 pulse.impulse().validate(plan.measurement.len())?;
-                plan.strict_controls = true;
             }
+            Probe::Modulation(p) => p.validate(plan.measurement.len(), settings.sample_rate_hz)?,
             Probe::Step(step) => step.validate((end - start) as usize)?,
             Probe::Envelope(envelope) => {
                 envelope.validate((end - start) as usize, settings.sample_rate_hz)?
@@ -581,7 +595,11 @@ impl Plan {
                 Ok(samples)
             }
             Probe::Noise(noise) => noise.generate(frames, self.settings.sample_rate_hz),
-            Probe::Tone {
+            Probe::Modulation(crate::modulation::Modulation {
+                frequency_hz,
+                level_dbfs_peak,
+            })
+            | Probe::Tone {
                 frequency_hz,
                 level_dbfs_peak,
             } => Ok(crate::signal::sine(
@@ -742,6 +760,8 @@ pub struct Analysis {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub envelope: Option<crate::envelope::Capture>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub modulation: Option<crate::modulation::Capture>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub stimulus: Option<crate::noise::Stimulus>,
 }
 
@@ -757,6 +777,9 @@ impl Analysis {
             capture.print();
         }
         if let Some(capture) = &self.step {
+            capture.print();
+        }
+        if let Some(capture) = &self.modulation {
             capture.print();
         }
         if let Some(capture) = &self.envelope {
@@ -909,6 +932,7 @@ pub fn analyze_channels(
     let rate = plan.settings.sample_rate_hz;
     let (mut impulse, mut step, mut envelope, mut sweep) = (None, None, None, None);
     let mut delay = None;
+    let mut modulation = None;
     match plan.probe {
         Probe::Sweep(p) => {
             sweep = Some(p.analyze(frames.start, rate, latency, stimulus, aligned()))
@@ -922,6 +946,9 @@ pub fn analyze_channels(
                 latency,
                 std::array::from_fn(aligned_channel),
             ));
+        }
+        Probe::Modulation(p) => {
+            modulation = Some(p.analyze(frames.start, rate, latency, stimulus, aligned()))
         }
         Probe::Step(p) => step = Some(p.analyze(frames, rate, latency, aligned())),
         Probe::Envelope(p) => {
@@ -957,6 +984,7 @@ pub fn analyze_channels(
         delay,
         step,
         envelope,
+        modulation,
         stimulus: noise,
     })
 }
@@ -1062,7 +1090,7 @@ pub fn run_plan(
     artifacts: &mut crate::artifacts::Artifacts,
 ) -> Result<Report, Diagnostic> {
     let (mut report, audio) = render(path, class_id, plan, &controls.requests()?)?;
-    if matches!(report.plan.probe, Probe::Delay { .. }) {
+    if report.plan.strict_controls {
         report.verify_point(None);
     }
     artifacts.invalid_audio(1, &report, audio.as_ref());

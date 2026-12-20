@@ -1,6 +1,6 @@
 ---
 name: dspr-analyze
-description: Inspect a trusted VST3 or Audio Unit build with dspr, verify controls, explain levels, check filter response, delay taps and stereo feedback, compare distortion and diagnose compressor timing. Also works with captured dspr JSON.
+description: Inspect a trusted VST3 or Audio Unit build with dspr, verify controls, explain levels, check filter response, delay taps and stereo feedback, compare distortion, track modulation and diagnose compressor timing. Also works with captured dspr JSON.
 ---
 
 # Analyze an effect
@@ -117,6 +117,17 @@ dspr measure "$plugin" tone --class-id "$class_id" --json
   repetition and `attack` boolean. Report crossings, interval, overshoot and
   resolution. Silent gaps have no gain reference. A longer observation or
   different detector is a separate experiment, not a reason to relax limits.
+- **Tremolo, autopan and vibrato:** run
+  `dspr measure "$plugin" modulation --measure-ms 8000 --json` with the
+  approved settings. Allow more than three cycles at up to 20 Hz. Treat
+  drift of any editable control as a rejection. Inspect
+  `modulation.outputs[].points` in input time. Keep amplitude through phase
+  gaps; don’t join runs or infer delay. Large pitch excursions can move the
+  carrier out of band; don’t interpret the resulting dips as tremolo. Compare
+  amplitude, frequency and phase fits by rate, depth **and unit**, cycles
+  observed and periodicity.
+  `modulation.stereo` is right minus left modulation phase, not carrier phase.
+  Never substitute zero for a missing fit or infer a waveform from a short trace.
 - **Distortion:** match `distortion_plan`, exact drive, channel and order.
   Distinguish dBFS peak from dBc relative to the output fundamental. Unresolved
   lines still contribute to THD+N; excess residual alone doesn’t prove noise.

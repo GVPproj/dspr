@@ -12,6 +12,7 @@ fn analyzer_reference_matches_accepted_suite_keys_and_signals() {
     ];
     for source in [
         IMPULSE,
+        include_str!("../../../examples/modulation.yaml"),
         include_str!("../../../examples/step.yaml"),
         include_str!("../../../examples/timing.yaml"),
         include_str!("../../../examples/noise.yaml"),
@@ -48,6 +49,47 @@ fn analyzer_reference_matches_accepted_suite_keys_and_signals() {
                 "{suite}"
             );
         }
+    }
+}
+
+#[test]
+fn tremolo_assertions_and_plot_share_one_render_and_require_a_stable_cycle() {
+    let yaml = include_str!("../../../examples/modulation.yaml");
+    for (hz, depth, exit) in [(0.5, 0.5, 0), (0.52, 0.5, 1), (0.5, 0.45, 1), (0.5, 0.0, 2)] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut calls = 0;
+        let report = parse(yaml).execute(
+            |_, _, plan, _| {
+                calls += 1;
+                Ok(synthetic_with(plan, |channels| {
+                    for y in channels {
+                        for (i, v) in y.iter_mut().enumerate() {
+                            let phase = std::f64::consts::TAU * hz * i as f64 / 48000.;
+                            *v *= (0.5 * (1. + depth * phase.sin())) as f32;
+                        }
+                    }
+                }))
+            },
+            &mut Artifacts::new(dir.path().into()),
+        );
+        assert_eq!(calls, 1);
+        let doc = document(report, exit);
+        let assertions = doc["results"][0]["assertions"].as_array().unwrap();
+        assert_eq!(assertions.len(), 4);
+        for check in assertions {
+            if exit == 2 {
+                assert!(check["actual"].is_null());
+                assert_eq!(check["status"], "unavailable");
+            } else {
+                let target = if check["metric"] == "amplitude_rate_hz" {
+                    hz
+                } else {
+                    100. * depth
+                };
+                assert!((check["actual"].as_f64().unwrap() - target).abs() < 0.001);
+            }
+        }
+        assert!(dir.path().join("case-1-modulation.svg").is_file());
     }
 }
 

@@ -31,6 +31,8 @@ mod grid;
 mod lines;
 #[path = "native_cli/measure.rs"]
 mod measure;
+#[path = "native_cli/modulation.rs"]
+mod modulation;
 #[path = "native_cli/regression.rs"]
 mod regression;
 #[path = "native_cli/render.rs"]

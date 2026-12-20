@@ -332,7 +332,7 @@ impl Point {
                 );
             }
         };
-        if curve.is_some() || matches!(data.plan.probe, Probe::Delay { .. }) {
+        if curve.is_some() || data.plan.strict_controls {
             data.verify_point(first);
         }
         let analysis = data.analysis.as_ref();
@@ -662,6 +662,7 @@ impl Reading {
                     Probe::Impulse(pulse) => print!("  {pulse}"),
                     Probe::Delay { input, .. } => print!("  delay · {input} input only"),
                     Probe::Step(step) => print!("  {step}"),
+                    Probe::Modulation(p) => print!("  {p}"),
                     Probe::Envelope(envelope) => print!("  {envelope}"),
                     Probe::Noise(n) => print!(
                         "  {:?} noise seed {} at {} dBFS RMS",

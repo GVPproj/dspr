@@ -8,7 +8,7 @@
     "artifacts": {
       "$ref": "measure-v1.schema.json#/$defs/artifacts",
       "properties": { "plots": { "items": { "properties": {
-        "svg": { "pattern": "-(response|transfer|distortion|spectrum|impulse|delay-(left|right)|step|envelope)[.]svg$" }
+        "svg": { "pattern": "-(response|transfer|distortion|spectrum|impulse|delay-(left|right)|step|envelope|modulation)[.]svg$" }
       } } } }
     },
     "error": { "$ref": "measure-v1.schema.json#/properties/error" },
@@ -29,6 +29,12 @@
       "if": { "properties": { "results": { "contains": { "required": ["captures"] } } } },
       "else": { "properties": { "artifacts": { "properties": { "plots": { "items": {
         "properties": { "svg": { "not": { "pattern": "-delay-" } } }
+      } } } } } }
+    },
+    {
+      "if": { "properties": { "results": { "contains": { "required": ["observation"], "properties": { "observation": { "required": ["modulation"] } } } } } },
+      "else": { "properties": { "artifacts": { "properties": { "plots": { "items": {
+        "properties": { "svg": { "not": { "pattern": "-modulation[.]svg$" } } }
       } } } } } }
     },
     {
@@ -314,6 +320,12 @@
           } } }
         },
         {
+          "if": { "properties": { "assertions": { "contains": { "properties": {
+            "metric": { "$ref": "suite-v1.schema.json#/$defs/modulation_metric" }
+          } } } } },
+          "then": { "$ref": "#/$defs/modulation_evidence" }
+        },
+        {
           "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/transition_check" } } } },
           "then": { "properties": { "observation": {
             "if": { "required": ["channels"] },
@@ -455,6 +467,72 @@
         }
       ]
     },
+    "scored_amplitude": { "$ref": "#/$defs/scored", "properties": { "metric": { "enum": ["amplitude_rate_hz", "amplitude_depth_percent"] } } },
+    "scored_frequency": { "$ref": "#/$defs/scored", "properties": { "metric": { "enum": ["frequency_rate_hz", "frequency_depth_hz"] } } },
+    "scored_phase": { "$ref": "#/$defs/scored", "properties": { "metric": { "enum": ["phase_rate_hz", "phase_depth_rad"] } } },
+    "modulation_evidence": {
+      "properties": { "observation": {
+        "if": { "required": ["channels"] },
+        "then": { "required": ["modulation", "analyze"], "properties": { "analyze": { "contains": { "const": "modulation" } } } }
+      } },
+      "$comment": "Only a reliable cycle on the asserted output supports a scored rate or depth.",
+      "allOf": [
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_amplitude", "properties": { "channel": { "const": "mono" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "modulation": { "properties": { "outputs": { "contains": {
+            "properties": { "channel": { "const": "mono" }, "amplitude": { "type": "object" } }
+          } } } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_amplitude", "properties": { "channel": { "const": "left" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "modulation": { "properties": { "outputs": { "contains": {
+            "properties": { "channel": { "const": "left" }, "amplitude": { "type": "object" } }
+          } } } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_amplitude", "properties": { "channel": { "const": "right" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "modulation": { "properties": { "outputs": { "contains": {
+            "properties": { "channel": { "const": "right" }, "amplitude": { "type": "object" } }
+          } } } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_frequency", "properties": { "channel": { "const": "mono" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "modulation": { "properties": { "outputs": { "contains": {
+            "properties": { "channel": { "const": "mono" }, "frequency": { "type": "object" } }
+          } } } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_frequency", "properties": { "channel": { "const": "left" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "modulation": { "properties": { "outputs": { "contains": {
+            "properties": { "channel": { "const": "left" }, "frequency": { "type": "object" } }
+          } } } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_frequency", "properties": { "channel": { "const": "right" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "modulation": { "properties": { "outputs": { "contains": {
+            "properties": { "channel": { "const": "right" }, "frequency": { "type": "object" } }
+          } } } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_phase", "properties": { "channel": { "const": "mono" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "modulation": { "properties": { "outputs": { "contains": {
+            "properties": { "channel": { "const": "mono" }, "phase": { "type": "object" } }
+          } } } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_phase", "properties": { "channel": { "const": "left" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "modulation": { "properties": { "outputs": { "contains": {
+            "properties": { "channel": { "const": "left" }, "phase": { "type": "object" } }
+          } } } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_phase", "properties": { "channel": { "const": "right" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "modulation": { "properties": { "outputs": { "contains": {
+            "properties": { "channel": { "const": "right" }, "phase": { "type": "object" } }
+          } } } } } } } }
+        }
+      ]
+    },
     "transition_check": {
       "$ref": "suite-v1.schema.json#/$defs/transition_selector",
       "properties": { "metric": { "enum": ["duration_ms", "overshoot_db"] } }
@@ -490,7 +568,19 @@
       "type": "object", "unevaluatedProperties": false,
       "$ref": "#/$defs/check_fields",
       "oneOf": [
-        { "properties": { "metric": { "$ref": "suite-v1.schema.json#/$defs/metric" } } },
+        {
+          "properties": { "metric": { "$ref": "suite-v1.schema.json#/$defs/metric" } },
+          "if": { "properties": { "metric": { "$ref": "suite-v1.schema.json#/$defs/modulation_metric" } } },
+          "then": {
+            "properties": { "actual": { "exclusiveMinimum": 0 } },
+            "if": { "properties": { "metric": { "enum": ["amplitude_rate_hz", "frequency_rate_hz", "phase_rate_hz"] } } },
+            "then": { "properties": { "actual": { "maximum": 20 } } },
+            "else": {
+              "if": { "properties": { "metric": { "const": "amplitude_depth_percent" } } },
+              "then": { "properties": { "actual": { "maximum": 100 } } }
+            }
+          }
+        },
         { "$ref": "#/$defs/transition_check" },
         {
           "required": ["frequency_hz", "bin"],

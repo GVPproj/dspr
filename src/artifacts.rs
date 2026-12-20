@@ -6,6 +6,7 @@ mod distortion;
 mod envelope;
 mod impulse;
 mod lines;
+mod modulation;
 pub(crate) mod plot;
 mod spectrum;
 mod step;
@@ -262,6 +263,21 @@ impl Artifacts {
                 if let Some(capture) = &analysis.envelope {
                     self.save_plot(case_index, "envelope", |writer| {
                         envelope::write(writer, case_index, name, probe, capture)
+                    });
+                }
+            }
+            Probe::Modulation(probe) => {
+                if let Some(capture) = &analysis.modulation {
+                    self.save_plot(case_index, "modulation", |writer| {
+                        modulation::write(
+                            writer,
+                            case_index,
+                            name,
+                            probe,
+                            capture,
+                            report.plan.measurement.clone(),
+                            report.plan.settings.sample_rate_hz,
+                        )
                     });
                 }
             }
