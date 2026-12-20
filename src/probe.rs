@@ -180,14 +180,17 @@ pub enum Single {
         after_help = "Example: dspr measure ./Filter.vst3 sweep --law log --from-hz 50 --to-hz 18000 --artifacts trace --json"
     )]
     Sweep(crate::sweep::Sweep),
-    /// Locate arrival, peak and tail duration from one signed impulse.
+    /// Measure arrival, peak, tail, delay taps and feedback from one signed impulse.
     ///
     /// Settling sends zeros. The measurement includes the offset and all
     /// following samples. Delays already exclude declared latency. Tail length
     /// runs from arrival through the last sample at or above threshold; an
-    /// unfinished hold gives only a lower bound.
+    /// unfinished hold gives only a lower bound. A quiet gap cannot rule
+    /// out later echoes. Allow at least three delayed returns for a fit.
+    /// Taps need 1 ms of quiet separation. A regular decay is consistent
+    /// with feedback, not proof of it.
     #[command(
-        after_help = "Example: dspr measure ./Filter.vst3 impulse --settle-ms 0 --offset-frames 511 --measure-ms 20 --artifacts trace --json"
+        after_help = "Example: dspr measure ./Delay.vst3 impulse --settle-ms 0 --offset-frames 511 --measure-ms 1600 --artifacts trace --json"
     )]
     Impulse(crate::impulse::Impulse),
     /// Measure DC rejection, directional overshoot and settling after a signed step.

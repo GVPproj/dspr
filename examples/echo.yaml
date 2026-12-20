@@ -1,0 +1,14 @@
+version: 1
+plugin: ../target/fixtures/echo/plughost-test-delay.vst3
+sample_rate_hz: 48000
+block_frames: 512
+tests:
+  - id: quarter-second-echo
+    settle_ms: 0
+    measure_ms: 1600
+    signal: {type: impulse, offset_frames: 511, amplitude: 0.5, threshold: 0.001, hold_frames: 16}
+    analyze: [impulse]
+    expect:
+      repeat_spacing_frames: {target: 12000, tolerance: 0}
+      repeat_gain: {target: 0.6, tolerance: 0.000001}
+      decay_db_per_repeat: {target: -4.436975, tolerance: 0.00001}

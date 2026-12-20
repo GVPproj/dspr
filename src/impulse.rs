@@ -1,6 +1,9 @@
 //! Detect signed events in the input timebase. The caller validates the entire
 //! raw render and removes declared latency exactly once, before this analysis.
 
+mod echoes;
+pub use echoes::{Echoes, Kind, Reason, RepeatFit, Tap};
+
 use crate::host::Diagnostic;
 use clap::Args;
 use serde::{Serialize, Serializer};
@@ -16,10 +19,10 @@ pub struct Impulse {
     #[arg(long, allow_hyphen_values = true, default_value_t = 0.5)]
     #[serde(serialize_with = "serialize_sample")]
     pub amplitude: f64,
-    /// Arrival is the first absolute output sample at or above this linear magnitude.
+    /// Absolute output floor for arrival, tail and taps (linear; set above noise).
     #[arg(long, default_value_t = 0.00001)]
     pub threshold: f32,
-    /// Consecutive samples below threshold after the last crossing to confirm the tail.
+    /// Quiet samples required after the last crossing for a tail duration, not a limit on later echoes.
     #[arg(long, default_value_t = 16)]
     pub hold_frames: usize,
 }
@@ -82,6 +85,7 @@ impl Impulse {
         channels: impl Iterator<Item = (&'static str, Option<&'a [f32]>)>,
     ) -> Capture {
         let stimulus_frame = window.start + self.offset_frames;
+        let tap_separation_frames = sample_rate_hz.div_ceil(1000) as usize;
         let outputs = channels
             .map(|(channel, samples)| {
                 let missing = |status| Output {
@@ -90,6 +94,7 @@ impl Impulse {
                     arrival: None,
                     peak: None,
                     tail: None,
+                    echoes: None,
                 };
                 let Some(samples) = samples else {
                     return missing(Status::InvalidAudio);
@@ -97,22 +102,6 @@ impl Impulse {
                 let Some(first) = samples.iter().position(|y| y.abs() >= self.threshold) else {
                     return missing(Status::BelowThreshold);
                 };
-                let mut peak = first;
-                let mut last = first;
-                let mut post_peak: Option<usize> = None;
-                for (i, sample) in samples.iter().enumerate().skip(first + 1) {
-                    let magnitude = sample.abs();
-                    if magnitude >= self.threshold {
-                        last = i;
-                    }
-                    // Keep earlier ties. A new peak changes where ringing starts.
-                    if magnitude > samples[peak].abs() {
-                        peak = i;
-                        post_peak = None;
-                    } else if magnitude > post_peak.map_or(0.0, |p| samples[p].abs()) {
-                        post_peak = Some(i);
-                    }
-                }
                 let marker = |i: usize| {
                     let frame = window.start + i;
                     let delay_frames = frame as i64 - stimulus_frame as i64;
@@ -123,6 +112,31 @@ impl Impulse {
                         amplitude: samples[i],
                     }
                 };
+                let mut events = Vec::new();
+                let mut cluster = Tap::new(marker(first), self.sample());
+                let mut peak = first;
+                let mut last = first;
+                let mut post_peak: Option<usize> = None;
+                for (i, sample) in samples.iter().enumerate().skip(first + 1) {
+                    let magnitude = sample.abs();
+                    if magnitude >= self.threshold {
+                        if i - last > tap_separation_frames {
+                            events.push(cluster);
+                            cluster = Tap::new(marker(i), self.sample());
+                        } else {
+                            cluster.merge(marker(i), self.sample());
+                        }
+                        last = i;
+                    }
+                    // Keep earlier ties. A new peak changes where ringing starts.
+                    if magnitude > samples[peak].abs() {
+                        peak = i;
+                        post_peak = None;
+                    } else if magnitude > post_peak.map_or(0.0, |p| samples[p].abs()) {
+                        post_peak = Some(i);
+                    }
+                }
+                events.push(cluster);
 
                 // Later echoes reset the hold. Quiet frames never extend the lower bound.
                 let quiet_frames = samples.len() - last - 1;
@@ -150,6 +164,12 @@ impl Impulse {
                     arrival: Some(marker(first)),
                     peak: Some(marker(peak)),
                     tail: Some(tail),
+                    echoes: Some(Echoes::analyze(
+                        events,
+                        quiet_frames,
+                        tap_separation_frames,
+                        sample_rate_hz,
+                    )),
                 }
             })
             .collect();
@@ -158,6 +178,7 @@ impl Impulse {
             capture_frames: window.len(),
             removed_frames,
             detection: "first_abs_at_or_above_threshold",
+            tap_separation_frames,
             outputs,
         }
     }
@@ -170,6 +191,8 @@ pub struct Capture {
     pub capture_frames: usize,
     pub removed_frames: usize,
     pub detection: &'static str,
+    /// Minimum consecutive subthreshold frames separating two clusters.
+    pub tap_separation_frames: usize,
     pub outputs: Vec<Output>,
 }
 
@@ -180,6 +203,7 @@ pub struct Output {
     pub arrival: Option<Marker>,
     pub peak: Option<Marker>,
     pub tail: Option<Tail>,
+    pub echoes: Option<Echoes>,
 }
 
 impl Output {
@@ -263,8 +287,11 @@ impl Capture {
 
     pub fn print(&self) {
         println!(
-            "  stimulus frame {}, capture {} frames, removed {} frames",
-            self.stimulus_frame, self.capture_frames, self.removed_frames
+            "  stimulus frame {}, capture {} frames, removed {} frames · tap separation {} quiet frames",
+            self.stimulus_frame,
+            self.capture_frames,
+            self.removed_frames,
+            self.tap_separation_frames
         );
         for row in &self.outputs {
             print!("  {}: ", row.channel);
@@ -279,6 +306,9 @@ impl Capture {
                     Some(ring) => println!(" · post-peak {ring}"),
                     None => println!(" · no post-peak signal observed"),
                 }
+            }
+            if let Some(echoes) = &row.echoes {
+                echoes.print();
             }
         }
     }

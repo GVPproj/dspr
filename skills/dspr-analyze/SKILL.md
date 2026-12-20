@@ -1,6 +1,6 @@
 ---
 name: dspr-analyze
-description: Inspect a trusted VST3 or Audio Unit build with dspr, verify controls, explain levels, check filter response, compare distortion and diagnose compressor timing. Also works with captured dspr JSON.
+description: Inspect a trusted VST3 or Audio Unit build with dspr, verify controls, explain levels, check filter response and delay taps, compare distortion and diagnose compressor timing. Also works with captured dspr JSON.
 ---
 
 # Analyze an effect
@@ -91,6 +91,12 @@ dspr measure "$plugin" tone --class-id "$class_id" --json
 - **Impulse:** compare arrival with signed peak at fixed amplitude, threshold,
   offset, capture and hold. Check residual delay and tail separately. For a
   truncated tail quote only `lower_bound_frames` and suggest a longer capture.
+  For echoes, set the threshold above noise and allow at least three returns.
+  Read `impulse.outputs[].echoes.events`, not `tail.post_peak`. Lags already
+  exclude declared latency. Separate prompt gain from signed `fit.repeat_gain`.
+  Report observations, fit errors and `capture_limited`; a quiet hold can
+  fall between echoes. If `fit` is null, keep the events and give `unavailable`.
+  A regular decay is consistent with feedback, not proof of routing.
 - **Step:** for DC rejection compare signed changes, not just steady levels.
   Keep pre-roll, band and hold fixed. Settling starts at final band entry.
 - **Envelope:** compare static gains first. Match detector, windows, levels,

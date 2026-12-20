@@ -84,6 +84,67 @@ fn impulse_keeps_declared_and_residual_delay_separate_across_blocks() {
 
 #[test]
 #[ignore = "requires native fixtures"]
+fn impulse_distinguishes_echoes_from_ringing_and_keeps_unfitted_events() {
+    for (variant, ms, count, reason) in [
+        ("echo", "1600", 7, Value::Null),
+        ("echo-inverted", "1600", 7, Value::Null),
+        ("echo", "600", 3, json!("insufficient_repeats")),
+        ("multitap", "600", 4, json!("irregular_spacing")),
+        ("lowpass", "600", 1, json!("ambiguous_cluster")),
+        ("zero", "600", 1, json!("insufficient_repeats")),
+    ] {
+        let path = format!("target/fixtures/{variant}/plughost-test-delay.vst3");
+        let mut cmd = measure(&path, "impulse");
+        cmd.args([
+            "--measure-ms",
+            ms,
+            "--settle-ms",
+            "0",
+            "--offset-frames",
+            "511",
+            "--threshold",
+            "0.001",
+            "--block-frames",
+            "127",
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        let (doc, settings) = artifacts::capture(&mut cmd, dir.path(), 0, MEASURE_SCHEMA);
+        assert_eq!(settings["points"][0]["probe"], doc["probe"]);
+        let delay = if variant.starts_with("echo") { 37 } else { 0 };
+        assert_eq!(doc["impulse"]["removed_frames"], delay);
+        let svg = std::fs::read_to_string(dir.path().join("case-1-impulse.svg")).unwrap();
+        roxmltree::Document::parse(&svg).unwrap();
+        assert_eq!(svg.matches("class=\"tap\"").count(), 2 * count);
+        assert_eq!(svg.contains("decay-fit"), reason.is_null());
+        for row in doc["impulse"]["outputs"].as_array().unwrap() {
+            let echoes = &row["echoes"];
+            let events = echoes["events"].as_array().unwrap();
+            assert_eq!(events.len(), count);
+            assert_eq!(events[0]["kind"], "prompt");
+            assert_eq!(events[0]["frame"], 511);
+            assert_eq!(echoes["unavailable"], reason);
+            if delay == 37 {
+                assert_eq!(echoes["capture_limited"], true);
+                assert_eq!(events[1]["delay_frames"], 12000);
+                assert_eq!(events[1]["delay_ms"], 250.0);
+                assert_eq!(events[1]["gain"], 0.5);
+            }
+            let fit = &echoes["fit"];
+            if reason.is_null() {
+                let gain = if variant == "echo" { 0.6 } else { -0.6 };
+                assert_eq!(fit["observations"], 6);
+                assert_eq!(fit["spacing_frames"], 12000.0);
+                assert!((fit["repeat_gain"].as_f64().unwrap() - gain).abs() < 1e-7);
+                assert!((fit["decay_db_per_repeat"].as_f64().unwrap() + 4.4369749923).abs() < 1e-6);
+            } else {
+                assert!(fit.is_null());
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
 fn impulse_missing_arrival_and_invalid_audio_are_not_zero_delay() {
     let muted = json_report(
         measure(VST, "impulse").args(["--set-normalized", "Gain=0"]),

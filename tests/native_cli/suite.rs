@@ -47,6 +47,39 @@ fn suite_rejects_valid_standalone_sweep_and_wav_observations() {
 
 #[test]
 #[ignore = "requires native fixtures"]
+fn impulse_repeat_checks_detect_a_frame_or_polarity_change_but_never_score_missing_fits() {
+    for (name, exit, failure) in [
+        ("echo", 0, ""),
+        ("echo-shifted", 1, "repeat_spacing_frames"),
+        ("echo-inverted", 1, "repeat_gain"),
+        ("multitap", 2, ""),
+        ("lowpass", 2, ""),
+    ] {
+        let plugin = format!("target/fixtures/{name}/plughost-test-delay.vst3");
+        let mut cmd = Command::new(DSPR);
+        cmd.args(["test", "examples/echo.yaml", "--plugin", &plugin]);
+        let human = run(&mut cmd, exit);
+        assert_eq!(human.contains("consistent with feedback"), exit != 2);
+        let doc = suite(&mut cmd, exit);
+        let checks = doc["results"][0]["assertions"].as_array().unwrap();
+        assert_eq!(checks.len(), 6);
+        for check in checks {
+            if exit == 2 {
+                assert_eq!(check["status"], "unavailable");
+                assert!(check["actual"].is_null());
+            } else if check["metric"] == failure {
+                assert_eq!(check["status"], "fail");
+                let error = if name == "echo-shifted" { 1.0 } else { -1.2 };
+                assert!((check["signed_error"].as_f64().unwrap() - error).abs() < 1e-7);
+            } else {
+                assert_eq!(check["status"], "pass");
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
 fn impulse_suite_distinguishes_completed_failed_and_unavailable_tails() {
     let root = tempfile::tempdir().unwrap();
     for (name, budget, exit, length, summary) in [

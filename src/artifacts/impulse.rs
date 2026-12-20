@@ -2,11 +2,12 @@
 //! neither the stimulus nor the detected events move the samples.
 
 use super::plot::label;
-use crate::impulse::{Capture, Impulse, Status};
+use crate::impulse::{Capture, Echoes, Impulse, Kind, RepeatFit, Status};
 use std::io::{self, Write};
 
 const WIDTH: usize = 720;
-const PANEL_HEIGHT: usize = 328;
+const PANEL_HEIGHT: usize = 376;
+const FIT_HEIGHT: usize = 164;
 
 pub(super) fn write(
     out: &mut impl Write,
@@ -22,7 +23,12 @@ pub(super) fn write(
     let end = start + frames;
     let x = |offset: usize| 124. + WIDTH as f64 * offset as f64 / frames as f64;
     let stimulus_x = x(probe.offset_frames);
-    let height = 136 + PANEL_HEIGHT * capture.outputs.len();
+    let fits = capture
+        .outputs
+        .iter()
+        .filter_map(|row| row.echoes.as_ref()?.fit.as_ref())
+        .count();
+    let height = 136 + PANEL_HEIGHT * capture.outputs.len() + FIT_HEIGHT * fits;
     let plugin = match name.char_indices().nth(50) {
         Some((i, _)) => format!("{}…", label(&name[..i])),
         None => label(name),
@@ -43,8 +49,10 @@ pub(super) fn write(
         probe.threshold
     )?;
 
+    let mut next = 160;
     for (i, output) in capture.outputs.iter().enumerate() {
-        let top = 160 + i * PANEL_HEIGHT;
+        let top = next;
+        next += PANEL_HEIGHT;
         let channel = label(output.channel).replace('"', "&quot;");
         writeln!(
             out,
@@ -93,6 +101,13 @@ pub(super) fn write(
             r##"<path class="stimulus" fill="#876000" stroke="#876000" d="M{stimulus_x:.4} -9l-6 -9h12Z M{stimulus_x:.4} -9V168"/>"##
         )?;
         trace(out, samples[i], x, y)?;
+        if let Some(echoes) = &output.echoes {
+            taps(out, echoes, |frame| x(frame - start), y)?;
+            if let Some(fit) = &echoes.fit {
+                decay(out, echoes, fit)?;
+                next += FIT_HEIGHT;
+            }
+        }
 
         // Overlay silence rather than displacing small thresholds from their true values.
         let positive = y(probe.threshold);
@@ -160,6 +175,85 @@ pub(super) fn write(
         writeln!(out, "</g>")?;
     }
     writeln!(out, "</svg>")
+}
+
+// Signed stems use exactly the trace axes. Don't obscure the waveform with
+// overlapping markers when there are more events than horizontal pixels.
+fn taps(
+    out: &mut impl Write,
+    echoes: &Echoes,
+    x: impl Fn(usize) -> f64,
+    y: impl Fn(f32) -> f64,
+) -> io::Result<()> {
+    let key = if echoes.events.len() > WIDTH {
+        "Dense taps · see JSON for individual events"
+    } else {
+        for tap in &echoes.events {
+            let color = if tap.ambiguous {
+                "#b42318"
+            } else if tap.kind == Kind::Return {
+                "#007258"
+            } else {
+                "#674297"
+            };
+            let pos = x(tap.marker.frame);
+            let end = y(tap.marker.amplitude);
+            writeln!(
+                out,
+                r#"<path class="tap" stroke="{color}" stroke-width="2" d="M{pos:.4} 80V{end:.2}m-4 0h8"><title>{:?} · {:+} frames · gain {:+.6e}</title></path>"#,
+                tap.kind, tap.marker.delay_frames, tap.gain
+            )?;
+        }
+        "Signed taps: purple prompt/early · green return · red ambiguous"
+    };
+    let limit = if echoes.capture_limited {
+        " · capture limited"
+    } else {
+        ""
+    };
+    writeln!(out, r#"<text x="48" y="298">{key}{limit}</text>"#)?;
+    if let Some(reason) = echoes.unavailable {
+        writeln!(
+            out,
+            r#"<text x="48" y="320">No repeat fit: {reason}</text>"#
+        )?;
+    }
+    Ok(())
+}
+
+fn decay(out: &mut impl Write, echoes: &Echoes, fit: &RepeatFit) -> io::Result<()> {
+    let n = fit.observations;
+    let taps = &echoes.events[echoes.events.len() - n..];
+    let first = fit.first_gain_db;
+    let last = first + fit.decay_db_per_repeat * (n - 1) as f64;
+    let high = first.max(taps[0].gain_db()) + 0.1;
+    let low = last.min(taps[n - 1].gain_db()) - 0.1;
+    let y = |db: f64| 352. + 96. * (high - db) / (high - low);
+    writeln!(
+        out,
+        r##"<text x="48" y="320">{n} returns · spacing {:.3} frames · gain {:+.6} · fitted decay {:+.4} dB/repeat</text>
+<text x="112" y="357" text-anchor="end">{high:.2} dB</text>
+<text x="112" y="453" text-anchor="end">{low:.2} dB</text>
+<path stroke="#d3dee7" d="M124 352H844M124 448H844"/>
+<path class="decay-fit" stroke="#674297" stroke-width="2" d="M124 {:.3}L844 {:.3}"/>
+<text x="124" y="474">Return 1</text><text x="484" y="474" text-anchor="middle">Gain magnitude vs stimulus (dB) · dots observed, line fitted</text>
+<text x="844" y="474" text-anchor="end">Return {n}</text>"##,
+        fit.spacing_frames,
+        fit.repeat_gain,
+        fit.decay_db_per_repeat,
+        y(first),
+        y(last)
+    )?;
+    // Monotonically decreasing by construction. Always show both endpoints.
+    for i in (0..n - 1).step_by(n.div_ceil(WIDTH)).chain([n - 1]) {
+        let x = 124. + WIDTH as f64 * i as f64 / (n - 1) as f64;
+        writeln!(
+            out,
+            r##"<circle class="return-db" fill="#007258" cx="{x:.3}" cy="{:.3}" r="3"/>"##,
+            y(taps[i].gain_db())
+        )?;
+    }
+    Ok(())
 }
 
 // Keep both edges and both extrema of each pixel bucket in sample order.

@@ -66,6 +66,7 @@ pub(super) fn book() -> Result<()> {
         ("curves.md", "examples/transfer.yaml"),
         ("noise.md", "examples/noise.yaml"),
         ("impulse.md", "examples/impulse.yaml"),
+        ("impulse.md", "examples/echo.yaml"),
         ("dynamics.md", "examples/step.yaml"),
         ("dynamics.md", "examples/timing.yaml"),
         ("distortion.md", "examples/distortion.yaml"),

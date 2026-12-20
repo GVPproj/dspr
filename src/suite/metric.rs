@@ -29,6 +29,9 @@ metrics!(Scalar {
     DcOffset => "dc_offset",
     ResidualDelayFrames => "residual_delay_frames",
     TailDurationFrames => "tail_duration_frames",
+    RepeatSpacingFrames => "repeat_spacing_frames",
+    RepeatGain => "repeat_gain",
+    DecayDbPerRepeat => "decay_db_per_repeat",
     Steady => "steady",
     Change => "change",
     Overshoot => "overshoot",
@@ -44,7 +47,11 @@ impl Scalar {
             Self::Rms | Self::RmsDbfs => Analyzer::Rms,
             Self::Peak | Self::PeakDbfs => Analyzer::Peak,
             Self::DcOffset => Analyzer::Dc,
-            Self::ResidualDelayFrames | Self::TailDurationFrames => Analyzer::Impulse,
+            Self::ResidualDelayFrames
+            | Self::TailDurationFrames
+            | Self::RepeatSpacingFrames
+            | Self::RepeatGain
+            | Self::DecayDbPerRepeat => Analyzer::Impulse,
             Self::Steady | Self::Change | Self::Overshoot | Self::SettlingFrames => Analyzer::Step,
         })
     }
@@ -57,6 +64,7 @@ impl Scalar {
     ) -> Option<f64> {
         let levels = channel.output?;
         let impulse = || analysis.impulse.as_ref()?.output(channel.channel);
+        let repeat = || impulse()?.echoes.as_ref()?.fit.as_ref();
         let step = || analysis.step.as_ref()?.output(channel.channel);
         let value = match self {
             Self::GainDb => match fits {
@@ -74,6 +82,9 @@ impl Scalar {
             Self::DcOffset => levels.dc_offset,
             Self::ResidualDelayFrames => impulse()?.arrival?.delay_frames as f64,
             Self::TailDurationFrames => impulse()?.completed_duration_frames()? as f64,
+            Self::RepeatSpacingFrames => repeat()?.spacing_frames,
+            Self::RepeatGain => repeat()?.repeat_gain,
+            Self::DecayDbPerRepeat => repeat()?.decay_db_per_repeat,
             Self::SettlingFrames => step()?.settling_frames? as f64,
             Self::Overshoot => step()?.overshoot?,
             Self::Change => step()?.change?,
@@ -254,6 +265,12 @@ impl Metric {
                 ..
             }
             | Self::Scalar { metric: GainDb } => ("dB", "dB"),
+            Self::Scalar {
+                metric: DecayDbPerRepeat,
+            } => ("dB/repeat", "dB/repeat"),
+            Self::Scalar {
+                metric: RepeatSpacingFrames,
+            } => ("frames", "frames"),
             Self::Scalar {
                 metric: RmsDbfs | PeakDbfs,
             } => ("dBFS", "dB"),

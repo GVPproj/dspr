@@ -422,30 +422,79 @@
     },
     "capture": {
       "type": "object", "additionalProperties": false,
-      "required": ["stimulus_frame", "capture_frames", "removed_frames", "detection", "outputs"],
+      "required": ["stimulus_frame", "capture_frames", "removed_frames", "detection", "tap_separation_frames", "outputs"],
       "properties": {
         "stimulus_frame": { "type": "integer", "minimum": 0 },
         "capture_frames": { "type": "integer", "minimum": 1, "maximum": 2880000 },
         "removed_frames": { "type": "integer", "minimum": 0 },
         "detection": { "const": "first_abs_at_or_above_threshold" },
+        "tap_separation_frames": { "type": "integer", "minimum": 8, "maximum": 384 },
         "outputs": {
           "type": "array", "minItems": 1, "maxItems": 2,
           "items": {
             "type": "object", "additionalProperties": false,
-            "required": ["channel", "status", "arrival", "peak", "tail"],
+            "required": ["channel", "status", "arrival", "peak", "tail", "echoes"],
             "properties": {
               "channel": { "enum": ["mono", "left", "right"] },
               "status": { "enum": ["detected", "below_threshold", "invalid_audio"] },
-              "arrival": true, "peak": true, "tail": true
+              "arrival": true, "peak": true, "tail": true, "echoes": true
             },
             "if": { "properties": { "status": { "const": "detected" } } },
             "then": { "properties": {
               "arrival": { "$ref": "#/$defs/marker" }, "peak": { "$ref": "#/$defs/marker" },
-              "tail": { "$ref": "#/$defs/tail" }
+              "tail": { "$ref": "#/$defs/tail" }, "echoes": { "$ref": "#/$defs/echoes" }
             } },
-            "else": { "properties": { "arrival": { "type": "null" }, "peak": { "type": "null" }, "tail": { "type": "null" } } }
+            "else": { "properties": { "arrival": { "type": "null" }, "peak": { "type": "null" }, "tail": { "type": "null" }, "echoes": { "type": "null" } } }
           }
         }
+      }
+    },
+    "echoes": {
+      "type": "object", "additionalProperties": false,
+      "required": ["events", "capture_limited", "fit", "unavailable"],
+      "properties": {
+        "events": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/tap" } },
+        "capture_limited": { "type": "boolean" },
+        "fit": true, "unavailable": true
+      },
+      "if": { "properties": { "unavailable": { "type": "null" } } },
+      "then": { "properties": {
+        "fit": { "$ref": "#/$defs/repeat_fit" },
+        "events": {
+          "contains": { "properties": { "kind": { "const": "return" } } }, "minContains": 3,
+          "items": { "properties": { "ambiguous": { "const": false }, "kind": { "not": { "const": "early" } } } }
+        }
+      } },
+      "else": { "properties": {
+        "fit": { "type": "null" },
+        "unavailable": { "enum": ["early_activity", "ambiguous_cluster", "insufficient_repeats", "capture_limit", "irregular_spacing", "inconsistent_gain"] }
+      } }
+    },
+    "tap": {
+      "type": "object", "additionalProperties": false,
+      "required": ["frame", "delay_frames", "delay_ms", "amplitude", "gain", "kind", "ambiguous"],
+      "properties": {
+        "frame": { "type": "integer", "minimum": 0 },
+        "delay_frames": { "type": "integer" }, "delay_ms": { "type": "number" },
+        "amplitude": { "type": "number", "not": { "const": 0 } },
+        "gain": { "type": "number", "not": { "const": 0 } },
+        "kind": { "enum": ["early", "prompt", "return"] }, "ambiguous": { "type": "boolean" }
+      },
+      "if": { "properties": { "kind": { "const": "return" } } },
+      "then": { "properties": { "delay_frames": { "minimum": 1 }, "delay_ms": { "exclusiveMinimum": 0 } } }
+    },
+    "repeat_fit": {
+      "type": "object", "additionalProperties": false,
+      "required": ["observations", "spacing_frames", "spacing_ms", "repeat_gain", "decay_db_per_repeat", "max_error_frames", "max_error_db", "first_gain_db"],
+      "properties": {
+        "observations": { "type": "integer", "minimum": 3 },
+        "spacing_frames": { "type": "number", "exclusiveMinimum": 0 },
+        "spacing_ms": { "type": "number", "exclusiveMinimum": 0 },
+        "repeat_gain": { "type": "number", "exclusiveMinimum": -1, "exclusiveMaximum": 1, "not": { "const": 0 } },
+        "decay_db_per_repeat": { "type": "number", "exclusiveMaximum": 0 },
+        "max_error_frames": { "type": "number", "minimum": 0, "maximum": 0.5 },
+        "max_error_db": { "type": "number", "minimum": 0, "maximum": 0.25 },
+        "first_gain_db": { "type": "number" }
       }
     },
     "tail": {

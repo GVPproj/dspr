@@ -70,6 +70,8 @@ it applies to all channels; add `channel: left` inside a rule to narrow it.
 
 - [Impulse](impulse.md#test-for-a-one-sample-response): only a complete tail
   has a duration. A lower bound cannot pass a duration check.
+  [Repeat spacing, signed gain and decay](impulse.md#catch-a-delay-regression)
+  require a fit on the asserted channel.
 - [Step and envelope](dynamics.md): step levels are linear. For timing, use
   `burst: false` and select each 1-based `repetition` and `transition`
   (`attack` or `release`) pair once. Silent gaps have no gain reference.
