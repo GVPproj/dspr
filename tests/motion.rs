@@ -5,6 +5,7 @@ use std::f64::consts::TAU;
 const RATE: usize = 48000;
 const LATENCY: usize = 37;
 const WINDOW: usize = 2048;
+const SETTLE_FRAMES: usize = 17 * RATE / 1000;
 
 fn plan(window_frames: usize, measure_ms: f64) -> Plan {
     Plan::new(
@@ -95,9 +96,9 @@ fn chorus_follows_wet_arrival_time_separately_from_the_prompt() {
 #[test]
 fn two_voices_stop_at_a_crossing_and_a_missing_return_breaks_identity() {
     let c = capture(plan(WINDOW, 1000.), |x, y| {
-        for (i, (input, output)) in x[816..]
+        for (i, (input, output)) in x[SETTLE_FRAMES..]
             .chunks_exact(WINDOW)
-            .zip(y[816..].chunks_exact_mut(WINDOW))
+            .zip(y[SETTLE_FRAMES..].chunks_exact_mut(WINDOW))
             .enumerate()
         {
             let offset = input.iter().position(|&v| v != 0.).unwrap();
@@ -210,13 +211,13 @@ fn the_actual_source_not_a_nominal_flat_spectrum_decides_bin_validity() {
     let p = plan(WINDOW, 300.);
     let mut x = p.stimulus(0).unwrap();
     // Null every odd bin; a flat -6 dB copy should not create notches.
-    let first = 816 + 256;
+    let first = SETTLE_FRAMES + 256;
     x[first + WINDOW / 2] = x[first];
-    x[816 + WINDOW..816 + 2 * WINDOW].fill(0.);
+    x[SETTLE_FRAMES + WINDOW..SETTLE_FRAMES + 2 * WINDOW].fill(0.);
     let mut y: Vec<_> = x.iter().map(|v| 0.5 * v).collect();
     y[first + WINDOW] = 1.; // no input reference
-    y[816 + 2 * WINDOW..816 + 3 * WINDOW].fill(0.); // silence
-    y[816 + 4 * WINDOW - 1] = 0.1; // tail not clear
+    y[SETTLE_FRAMES + 2 * WINDOW..SETTLE_FRAMES + 3 * WINDOW].fill(0.); // silence
+    y[SETTLE_FRAMES + 4 * WINDOW - 1] = 0.1; // tail not clear
     let c = analyze(&p, &x, &[y], 0, 0).unwrap().motion.unwrap();
     let rows = &c.outputs[0].rows;
     for (i, bin) in rows[0].gain_db.iter().enumerate() {
@@ -261,7 +262,7 @@ fn a_notch_cannot_continue_across_an_unexcited_bin_or_a_large_jump() {
     // Each FIR places a pair of unit-circle zeros. The input always
     // lacks bin 256. The filter notch crosses it, then jumps 20 bins.
     for (i, k) in [252.1, 259.9, 279.9].into_iter().enumerate() {
-        let window = 816 + i * 1024;
+        let window = SETTLE_FRAMES + i * 1024;
         let start = window + x[window..].iter().position(|&v| v != 0.).unwrap();
         x[start + 2] = x[start];
         let b = (-2. * (TAU * k / 1024.).cos()) as f32;
@@ -292,7 +293,7 @@ fn ringing_around_a_dominant_return_is_not_a_second_voice() {
             y[j] = 0.5 * v;
             y[j + 1] = 0.18 * v;
             y[j + 3] = -0.04 * v;
-            if (i - 816) / 1024 == 4 {
+            if (i - SETTLE_FRAMES) / 1024 == 4 {
                 y[j + 11] = 0.45 * v; // competing path inside the separation limit
             }
         }
@@ -313,7 +314,7 @@ fn ringing_around_a_dominant_return_is_not_a_second_voice() {
 fn a_fast_comb_cannot_hand_a_track_to_the_next_tooth() {
     let c = capture(plan(WINDOW, 90.), |x, y| {
         for (i, &v) in x.iter().enumerate().filter(|(_, v)| **v != 0.) {
-            let lag = if i < 816 + WINDOW { 96 } else { 100 };
+            let lag = if i < SETTLE_FRAMES + WINDOW { 96 } else { 100 };
             y[i] = v;
             y[i + lag] = v;
         }
@@ -328,24 +329,67 @@ fn a_fast_comb_cannot_hand_a_track_to_the_next_tooth() {
 
 #[test]
 fn fixed_taps_exchanging_level_do_not_move() {
-    let c = capture(plan(WINDOW, 8000.), |x, y| {
+    // Even a tap just below the 2% reporting threshold can make a
+    // neighbouring return ambiguous, within or between clusters.
+    for (weak, strong, lag) in [(0.1, 0.5, 320), (0.019, 0.021, 320), (0.019, 0.021, 330)] {
+        let c = capture(plan(WINDOW, 8000.), |x, y| {
+            for (i, &v) in x.iter().enumerate().filter(|(_, v)| **v != 0.) {
+                let swap = (i - SETTLE_FRAMES) / WINDOW % 32 >= 16;
+                y[i + 300] = v * if swap { weak } else { strong };
+                y[i + lag] = v * if swap { strong } else { weak };
+            }
+        });
+        let o = &c.outputs[0];
+        assert!(o.delays.is_empty(), "{:?}", o.delays);
+        assert!(o.rows.iter().all(|r| r.paths.len() == 1));
+        if lag == 320 {
+            assert!(o.rows.iter().all(|r| r.paths[0].track.is_none()));
+        }
+    }
+}
+
+#[test]
+fn opposite_polarities_do_not_disambiguate_a_merged_return() {
+    let c = capture(plan(WINDOW, 130.), |x, y| {
         for (i, &v) in x.iter().enumerate().filter(|(_, v)| **v != 0.) {
-            let swap = (i - 816) / WINDOW % 32 >= 16;
-            y[i + 300] = v * if swap { 0.1 } else { 0.5 };
-            y[i + 320] = v * if swap { 0.5 } else { 0.1 };
+            let shift = (i - SETTLE_FRAMES) / WINDOW * 16;
+            y[i + 300 + shift] += 0.6 * v;
+            y[i + 332 - shift] -= 0.4 * v;
         }
     });
-    let o = &c.outputs[0];
-    assert!(o.delays.is_empty());
-    assert!(o.rows.iter().all(|r| r.paths[0].track.is_none()));
+    let rows = &c.outputs[0].rows;
+    assert_eq!(rows[0].paths.len(), 2);
+    assert_eq!(rows[1].paths.len(), 1);
+    near(rows[1].paths[0].strength, 0.2, 1e-6);
+    assert_eq!(rows[1].paths[0].track, None);
+    assert_eq!(rows[2].paths.len(), 2);
+}
+
+#[test]
+fn a_floor_clipped_notch_has_no_resolved_frequency() {
+    // (1 + z^-2)^8 / 256 has magnitude |cos(ω)|^8, null at 12 kHz.
+    let c = capture(plan(WINDOW, 90.), |x, y| {
+        for (i, &v) in x.iter().enumerate().filter(|(_, v)| **v != 0.) {
+            for (j, tap) in [1., 8., 28., 56., 70., 56., 28., 8., 1.]
+                .into_iter()
+                .enumerate()
+            {
+                y[i + 2 * j] = tap * v / 256.;
+            }
+        }
+    });
+    for row in &c.outputs[0].rows {
+        assert!(row.gain_db[510..=514].iter().all(|&v| v == Some(-120.)));
+        assert!(row.features.is_empty(), "{:?}", row.features);
+    }
 }
 
 #[test]
 fn swapping_prominence_between_stationary_notches_is_not_a_sweep() {
     let c = capture(plan(1024, 4000.), |x, y| {
-        for (i, (input, output)) in x[816..]
+        for (i, (input, output)) in x[SETTLE_FRAMES..]
             .chunks_exact(1024)
-            .zip(y[816..].chunks_exact_mut(1024))
+            .zip(y[SETTLE_FRAMES..].chunks_exact_mut(1024))
             .enumerate()
         {
             // Linear-phase FIR: subtract two Hann-shaped narrow bands

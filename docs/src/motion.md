@@ -57,25 +57,30 @@ out an isolated echo arriving a window late.
 
 - **Paths.** Multiply `lag_frames` by `lag_step_ms`. Resolution is one
   sample, from zero through `max_lag_frames` (1535 here). `strength` is
-  signed peak divided by pulse amplitude. Samples at least 2% of the pulse
-  form clusters separated by at least 0.5 ms. `prompt` means the peak is
-  at lag zero, not proof of dry routing. A hit more than three samples
-  from the peak, or a hit two or three away at ≥30% of peak strength,
-  leaves `track` null. The lag is still visible.
+  signed peak divided by pulse amplitude. Samples at least 1% of the pulse
+  form clusters separated by at least 0.5 ms. Only peaks reaching 2% are
+  reported, but quieter clusters can still make a match ambiguous.
+  `prompt` means the peak is at lag zero, not proof of dry routing.
+  A hit more than three samples from the peak, or a hit two or three
+  away at ≥30% of peak strength, leaves `track` null. The lag is still
+  visible.
 - **Gain.** `gain_db[k]` compares output and actual input FFT magnitudes at
   `k × bin_hz`, DC through Nyquist. Values bottom out at −120 dB. Input
   magnitudes at or below 0.001 of the strongest bin or 0.000001 absolute
   are null. A notch or peak needs 3 dB of prominence and three bins on
   **each** side before a turn or band edge. Frequencies interpolate local
-  power. Comb spacing needs four notches with interleaved peaks consistent
+  power. A flat extremum spanning three or more bins stays visible in
+  the grid but has no resolved frequency or track.
+  Comb spacing needs four notches with interleaved peaks consistent
   within 5% of the spacing, at least six bins per tooth.
 - **Gaps.** `weak_input`, `silent` and `overlap` give no readings. Output
   above 1% of its window peak in the first 1/32 of the window or after
   the supported lag range flags possible overlap. Tracks require unique
-  matches both ways between consecutive rows: same prompt status and
-  polarity within 2% of a hop for
-  paths, same kind within eight bins for features. Even shallow extrema
-  (≥0.25 dB) can make a match ambiguous. Comb teeth must keep their order.
+  matches both ways between consecutive rows: same prompt status within
+  2% of a hop for paths, same kind within eight bins for features. A path
+  must keep its polarity, but sign alone can't resolve a merger. Even
+  shallow extrema (≥0.25 dB) can make a match ambiguous. Comb teeth must
+  keep their order.
   Don’t connect across nulls or changed IDs, or count IDs as voices.
   The plot groups bins into pixels, retaining the largest absolute
   value. Read JSON for individual values.

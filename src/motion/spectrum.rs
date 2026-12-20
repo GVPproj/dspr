@@ -55,6 +55,12 @@ pub(super) fn features(gain: &[Option<f64>], bin_hz: f64) -> Vec<Feature> {
             } else {
                 Kind::Peak
             };
+            // A two-bin tie can straddle the vertex. A longer plateau
+            // (e.g. a floor-clipped null) has no localizable extremum.
+            // Keep its turn as a boundary for neighbouring features.
+            if db(i) == db(i + 1) && (db(i + 2) - db(i)) * (db(i - 1) - db(i)) <= 0. {
+                continue;
+            }
             // Power, not dB: a simple cancellation has a quadratic minimum.
             let power = |i| 10_f64.powf(db(i) / 10.);
             let a = power(i - 1) - power(i);

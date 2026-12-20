@@ -157,10 +157,11 @@ point count, not whether the readings span three cycles at the reported rate.
 For [motion](motion.md), each row starts from an input-time pulse. Verify
 that `hop_frames` matches `window_frames`, each pulse falls in its own
 window (the offsets vary), and usable rows have `window_frames / 2 + 1` gain entries.
-The schema can't verify those relationships or follow track IDs across rows.
-Check `complete` and the `observations` count against the selected
-output's rows before comparing fits. Preserve null bins,
-unresolved tracks and missing cycles.
+For a scored check the test schema requires a tracked return or notch, as
+appropriate, in every row. It can't verify the grid relationships above or
+follow track IDs. On the selected output, check `complete`, confirm that
+`observations` equals the row count and find the fit's `track` in every row.
+Preserve null bins, unresolved tracks and missing cycles.
 
 Validate parsed YAML, not its source text. Keep schemas together under their
 original filenames so relative `$ref` links work offline. See the

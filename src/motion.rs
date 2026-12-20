@@ -212,12 +212,13 @@ impl Motion {
                 rows.push(row);
             }
             for row in &mut rows {
+                row.paths.retain(|p| p.strength.abs() >= MIN_STRENGTH);
                 row.features
                     .retain(|f| f.prominence_db >= MIN_PROMINENCE_DB);
             }
             capture
                 .outputs
-                .push(Output::summarize(channel, rows, rate, n));
+                .push(Output::summarize(channel, rows, &capture));
         }
         capture
     }
@@ -277,11 +278,16 @@ impl Row {
             grid.hop_frames as f64 * 0.02,
             next,
             |p| p.lag_frames as f64,
-            |p| p.track,
-            |a, b| a.prompt == b.prompt && a.strength.signum() == b.strength.signum(),
+            // A merged pair can have either sign. Check uniqueness before
+            // allowing polarity to confirm a continuation.
+            |a, b| {
+                a.track
+                    .filter(|_| a.strength.signum() == b.strength.signum())
+            },
+            |a, b| a.prompt == b.prompt,
         );
         for (p, id) in self.paths.iter_mut().zip(ids) {
-            if p.resolved {
+            if p.resolved && p.strength.abs() >= MIN_STRENGTH {
                 p.track = id;
             }
         }
@@ -294,7 +300,7 @@ impl Row {
             8. * grid.bin_hz,
             next,
             |f| f.frequency_hz,
-            |f| f.track,
+            |f, _| f.track,
             |a, b| {
                 if a.kind != b.kind {
                     return false;
@@ -328,7 +334,7 @@ fn links<T>(
     gate: f64,
     next: &mut usize,
     position: impl Fn(&T) -> f64,
-    track: impl Fn(&T) -> Option<usize>,
+    track: impl Fn(&T, &T) -> Option<usize>,
     compatible: impl Fn(&T, &T) -> bool,
 ) -> Vec<Option<usize>> {
     let candidates = |items: &[T], p: &T| {
@@ -345,7 +351,7 @@ fn links<T>(
             match candidates(before, p).as_slice() {
                 [] => (),
                 &[j] if candidates(now, &before[j]).len() == 1 => {
-                    if let Some(id) = track(&before[j]) {
+                    if let Some(id) = track(&before[j], p) {
                         return Some(id);
                     }
                 }
@@ -364,7 +370,9 @@ fn paths(samples: &[f32], pulse: f32, separation: usize) -> Vec<Path> {
         .enumerate()
         .filter_map(|(i, &sample)| {
             let strength = f64::from(sample) / f64::from(pulse);
-            (strength.abs() >= MIN_STRENGTH).then_some((i, strength))
+            // Keep quieter competitors through clustering and association:
+            // two fixed taps trading level must not look like one moving tap.
+            (strength.abs() >= MIN_STRENGTH / 2.).then_some((i, strength))
         })
         .peekable();
     let mut paths = Vec::new();
@@ -401,20 +409,25 @@ fn paths(samples: &[f32], pulse: f32, separation: usize) -> Vec<Path> {
 /// each contiguous run in its actual pulse time, not at FFT bin indices.
 struct Run {
     first: usize,
-    kind: Option<Kind>,
+    trajectory: Trajectory,
     values: Vec<f64>,
 }
 
+enum Trajectory {
+    LagFrames,
+    FrequencyHz(Kind),
+}
+
 impl Output {
-    fn summarize(channel: &'static str, rows: Vec<Row>, rate: u32, hop: usize) -> Self {
+    fn summarize(channel: &'static str, rows: Vec<Row>, grid: &Capture) -> Self {
         let mut runs = std::collections::BTreeMap::new();
         for (first, row) in rows.iter().enumerate() {
-            let mut add = |track: Option<usize>, kind, value| {
+            let mut add = |track: Option<usize>, trajectory, value| {
                 if let Some(id) = track {
                     runs.entry(id)
                         .or_insert_with(|| Run {
                             first,
-                            kind,
+                            trajectory,
                             values: Vec::new(),
                         })
                         .values
@@ -423,23 +436,24 @@ impl Output {
             };
             for p in &row.paths {
                 if !p.prompt {
-                    add(p.track, None, p.lag_frames as f64);
+                    add(p.track, Trajectory::LagFrames, p.lag_frames as f64);
                 }
             }
             for f in &row.features {
-                add(f.track, Some(f.kind), f.frequency_hz);
+                add(f.track, Trajectory::FrequencyHz(f.kind), f.frequency_hz);
             }
         }
         let mut delays = Vec::new();
         let mut sweeps = Vec::new();
-        let point_rate = f64::from(rate) / hop as f64;
-        let ms = 1000. / f64::from(rate);
-        let bin_hz = f64::from(rate) / hop as f64;
+        let hop = grid.hop_frames as f64;
+        let point_rate = 1000. / (hop * grid.lag_step_ms);
         for (track, run) in runs {
             let observations = run.values.len();
-            let time =
-                |i: usize| (rows[run.first + i].frame - rows[run.first].frame) as f64 / hop as f64;
-            let span = if run.kind.is_some() { 4. * bin_hz } else { 4. };
+            let time = |i: usize| (rows[run.first + i].frame - rows[run.first].frame) as f64 / hop;
+            let span = match run.trajectory {
+                Trajectory::LagFrames => 4.,
+                Trajectory::FrequencyHz(_) => 4. * grid.bin_hz,
+            };
             let Some(fit) = Recurrence::fit(&run.values, point_rate, span, time) else {
                 continue;
             };
@@ -451,7 +465,7 @@ impl Output {
                 cycles_observed: fit.cycles_observed,
                 periodicity: fit.periodicity,
             };
-            if let Some(kind) = run.kind {
+            if let Trajectory::FrequencyHz(kind) = run.trajectory {
                 sweeps.push(Sweep {
                     cycle,
                     kind,
@@ -462,8 +476,8 @@ impl Output {
             } else {
                 delays.push(Delay {
                     cycle,
-                    center_ms: (fit.low + fit.high) * 0.5 * ms,
-                    excursion_ms: (fit.high - fit.low) * 0.5 * ms,
+                    center_ms: (fit.low + fit.high) * 0.5 * grid.lag_step_ms,
+                    excursion_ms: (fit.high - fit.low) * 0.5 * grid.lag_step_ms,
                 });
             }
         }

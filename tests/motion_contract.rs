@@ -237,6 +237,32 @@ fn scored_motion_needs_one_delay_or_one_notch_on_the_selected_output() {
             report["results"][0]["assertions"] = json!([{"metric": metric, "channel": channel,
                 "expected": {"min": 0}, "actual": actual, "signed_error": 0, "status": "pass"}]);
             schema.validate(&report).unwrap();
+            if metric.ends_with("_rate_hz") {
+                let mut too_fast = report.clone();
+                too_fast["results"][0]["assertions"][0]["actual"] = json!(20.01);
+                assert!(!schema.is_valid(&too_fast), "accepted excessive {metric}");
+            }
+            let mut unsupported = report.clone();
+            let row =
+                &mut unsupported["results"][0]["observation"]["motion"]["outputs"][i]["rows"][50];
+            let field = if fits == "delays" {
+                "paths"
+            } else {
+                "features"
+            };
+            // A tracked prompt or peak cannot stand in for a missing return or notch.
+            for item in row[field].as_array_mut().unwrap() {
+                if item["prompt"] == false || item["kind"] == "notch" {
+                    item["track"] = Value::Null;
+                }
+            }
+            assert!(!schema.is_valid(&unsupported), "scored untracked {metric}");
+            unsupported["results"][0]["observation"]["motion"]["outputs"][i]["rows"][50][field] =
+                json!([]);
+            assert!(
+                !schema.is_valid(&unsupported),
+                "scored {metric} across a gap"
+            );
             let mut partial = report.clone();
             let last = partial["results"][0]["observation"]["motion"]["outputs"][i][fits]
                 .as_array_mut()

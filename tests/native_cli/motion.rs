@@ -142,10 +142,24 @@ fn motion_suites_catch_a_shallower_chorus_and_faster_phaser() {
         }
         let capture = &obs["motion"];
         assert_eq!(capture["removed_frames"], 37);
+        assert_eq!(capture["window_frames"], 2048);
+        assert_eq!(capture["hop_frames"], capture["window_frames"]);
         for output in capture["outputs"].as_array().unwrap() {
             let rows = output["rows"].as_array().unwrap();
             assert_eq!(rows.len(), 187);
+            let fits = if example == "chorus" {
+                "delays"
+            } else {
+                "sweeps"
+            };
+            let [fit] = output[fits].as_array().unwrap().as_slice() else {
+                panic!("expected one {example} fit: {}", output[fits]);
+            };
+            assert_eq!(fit["complete"], true);
+            assert_eq!(fit["observations"], rows.len());
             for (i, row) in rows.iter().enumerate() {
+                assert_eq!(row["status"], "ok");
+                assert_eq!(row["gain_db"].as_array().unwrap().len(), 2048 / 2 + 1);
                 let frame = row["frame"].as_u64().unwrap() as usize;
                 let window = 24000 + i * 2048;
                 assert!((window + 128..=window + 384).contains(&frame));
@@ -155,6 +169,7 @@ fn motion_suites_catch_a_shallower_chorus_and_faster_phaser() {
                 let t = frame as f64 / 48000.;
                 if example == "chorus" {
                     let wet = &row["paths"][1];
+                    assert_eq!(wet["track"], fit["track"]);
                     let arrival = t + wet["lag_frames"].as_f64().unwrap() / 48000.;
                     let depth = if exit == 0 { 3. } else { 1.5 };
                     close(
@@ -164,6 +179,7 @@ fn motion_suites_catch_a_shallower_chorus_and_faster_phaser() {
                     );
                 } else {
                     // Two first-order allpasses each rotate by π/2 at the design frequency.
+                    assert_eq!(row["features"][0]["track"], fit["track"]);
                     let rate = if exit == 0 { 0.5 } else { 1. };
                     close(
                         &row["features"][0]["frequency_hz"],
