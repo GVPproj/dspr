@@ -309,6 +309,7 @@ fn artifacts_are_one_based_once_per_failed_render_even_with_multiple_bad_channel
     assert_eq!(doc["results"][2]["points"][1]["status"], "invalid_audio");
 }
 
+mod delay;
 mod distortion;
 mod dynamics;
 mod plots;

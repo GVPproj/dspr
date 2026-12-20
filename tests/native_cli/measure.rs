@@ -878,12 +878,14 @@ fn both_probes_localize_and_count_bad_samples_even_during_settling() {
 #[ignore = "requires native fixtures"]
 fn fingerprint_tracks_binary_replacement_in_place() {
     let dir = tempfile::tempdir().unwrap();
-    let mut hashes = Vec::new();
-    for src in [VST, "target/fixtures/delay37/plughost-test-delay.vst3"] {
-        run(Command::new("cp").args(["-R", src]).arg(dir.path()), 0);
-        let path = dir.path().join("plughost-test-delay.vst3");
+    let path = install_delay_fixture(&dir, VST);
+    let fingerprint = || {
         let doc = json_report(&mut measure(path.to_str().unwrap(), "tone"), 0);
-        hashes.push(doc["plugin"]["binary_sha256"].as_str().unwrap().to_owned());
-    }
-    assert_ne!(hashes[0], hashes[1]);
+        doc["plugin"]["binary_sha256"].as_str().unwrap().to_owned()
+    };
+    // Keep the original executable open across the rebuild, as another reader might.
+    let _original = std::fs::File::open(path.join("Contents/MacOS/plughost-test-delay")).unwrap();
+    let before = fingerprint();
+    install_delay_fixture(&dir, VST37);
+    assert_ne!(before, fingerprint());
 }

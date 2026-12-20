@@ -14,6 +14,7 @@ enum Report {
     Inspect(Inspection),
     Probe(dspr::control_probe::Report),
     Measure(Box<dspr::probe::Report>),
+    Delay(dspr::delay::Report),
     Grid(Box<dspr::grid::Report>),
     Render(dspr::render::Report),
     Compare(Box<dspr::compare::Report>),
@@ -69,6 +70,13 @@ fn execute(command: Command, artifacts: &mut Artifacts) -> Result<Report, Diagno
                     }
                     Report::Measure(Box::new(report))
                 }
+                curve::Measurement::Delay(pulse) => Report::Delay(pulse.run(
+                    &plugin,
+                    class_id,
+                    settings.generated(),
+                    controls,
+                    artifacts,
+                )?),
                 other => Report::Curve(curve::run_with_artifacts(
                     &plugin,
                     class_id,
@@ -116,6 +124,7 @@ impl Document {
             Report::Error { error } => error.exit,
             Report::Compare(r) => r.exit_code(),
             Report::Curve(r) => r.exit_code(),
+            Report::Delay(r) => r.exit_code(),
             Report::Test(r) => r.exit_code,
             Report::Probe(r) => r.exit_code(),
             Report::Grid(r) => r.exit_code,
@@ -136,6 +145,16 @@ impl Document {
         match &self.report {
             Report::Error { error } => eprintln!("{}: {}", error.kind, error.message),
             Report::Measure(r) => print_measurement(r),
+            Report::Delay(r) => {
+                for capture in r.captures() {
+                    print_measurement(capture);
+                }
+                if let Some(error) = &r.error
+                    && r.captures().all(|c| c.rejection.is_none())
+                {
+                    eprintln!("{}: {}", error.kind, error.message);
+                }
+            }
             Report::Grid(r) => r.print(),
             Report::Render(r) => r.print(),
             Report::Compare(r) => r.print(),
@@ -169,6 +188,7 @@ fn run(command: Command, json: bool) -> Result<ExitCode, Diagnostic> {
             Report::Measure(r) => vec![Resolved::new(1, 1, r)],
             Report::Compare(r) => r.resolved(),
             Report::Curve(r) => r.resolved(),
+            Report::Delay(r) => r.resolved(),
             Report::Test(r) => r.resolved(),
             _ => Vec::new(),
         });
@@ -241,6 +261,10 @@ fn print_measurement(report: &dspr::probe::Report) {
         ),
         dspr::probe::Probe::Sweep(sweep) => println!("{sweep}"),
         dspr::probe::Probe::Impulse(pulse) => println!("{pulse}"),
+        dspr::probe::Probe::Delay { input, pulse } => println!(
+            "delay · {input} input only · impulse {} linear · threshold {}",
+            pulse.amplitude as f32, pulse.threshold
+        ),
         dspr::probe::Probe::Step(step) => println!("{step}"),
         dspr::probe::Probe::Envelope(envelope) => println!("{envelope}"),
         dspr::probe::Probe::Noise(n) => println!(

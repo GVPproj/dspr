@@ -458,6 +458,31 @@ fn sweep_validates_the_source_capture_and_inverse_before_loading() {
 }
 
 #[test]
+fn stereo_delay_help_and_preflight() {
+    let help = run(&["measure", "local.vst3", "delay", "--help"], 0);
+    for term in [
+        "--threshold",
+        "--offset-frames",
+        "ping-pong",
+        "fresh instance",
+    ] {
+        assert!(help.contains(term), "{help}");
+    }
+    for (flag, value, kind) in [
+        ("--layout", "mono", "invalid_layout"),
+        ("--threshold", "0", "invalid_threshold"),
+        ("--offset-frames", "24000", "invalid_placement"),
+        ("--amplitude", "1e-50", "invalid_level"),
+        ("--measure-ms", "60000", "frame_budget"),
+    ] {
+        error(
+            &["measure", "local.vst3", "delay", flag, value, "--json"],
+            kind,
+        );
+    }
+}
+
+#[test]
 fn impulse_settings_are_checked_before_loading() {
     let help = run(&["measure", "local.vst3", "impulse", "--help"], 0);
     for flag in [

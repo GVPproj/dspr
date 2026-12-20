@@ -91,7 +91,7 @@ done
 for DSPR_DELAY in zero right-half delay37 hidden37 noise infinity drift nonfinite multi instrument mixed \
     gain level rounded unreadable level-drift level-display-drift level-readonly level-units level-gated \
     lowpass eq compressor timing slow cubic cubic-strong cubic-noise \
-    echo echo-inverted echo-shifted multitap; do
+    echo echo-inverted echo-shifted multitap ping-pong independent output-eq; do
     build delay
     bundle delay "$DSPR_DELAY"
 done

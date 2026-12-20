@@ -49,6 +49,12 @@ enum TestProbe {
     Silence {
         expect: Mapping,
     },
+    Delay {
+        offset_frames: Option<usize>,
+        amplitude: Option<f64>,
+        threshold: Option<f32>,
+        expect_delay: Mapping,
+    },
     Response {
         frequencies_hz: Vec<f64>,
         level_dbfs_peak: Option<f64>,
@@ -199,6 +205,48 @@ impl Test {
                 single(id, settings, probe, expect)
             }
             TestProbe::Silence { expect } => single(id, settings, Probe::Silence, expect),
+            TestProbe::Delay {
+                offset_frames,
+                amplitude,
+                threshold,
+                expect_delay,
+            } => {
+                let defaults = crate::delay::Delay::DEFAULT;
+                let pulse = crate::delay::Delay {
+                    offset_frames: offset_frames.unwrap_or(defaults.offset_frames),
+                    amplitude: amplitude.unwrap_or(defaults.amplitude),
+                    threshold: threshold.unwrap_or(defaults.threshold),
+                };
+                let mut points = pulse.plans(settings)?.map(|plan| Point {
+                    plan,
+                    assertions: Vec::new(),
+                });
+                if expect_delay.is_empty() {
+                    let names = super::metric::DelayMetric::ALL
+                        .iter()
+                        .map(|m| m.name())
+                        .collect::<Vec<_>>();
+                    return Err(invalid(format!(
+                        "expect_delay requires at least one of {}",
+                        names.join(", ")
+                    )));
+                }
+                for (name, value) in expect_delay {
+                    let metric = Metric::Delay {
+                        metric: yaml_serde::from_value(name).map_err(invalid)?,
+                    };
+                    let rule: Rule = yaml_serde::from_value(value).map_err(invalid)?;
+                    // The selector is the excited input; both outputs contribute to the reading.
+                    for assertion in rule.expand(metric, settings.layout)? {
+                        let index = usize::from(assertion.channel == "right");
+                        points[index].assertions.push(assertion);
+                    }
+                }
+                Ok(Case::Delay {
+                    id,
+                    points: Box::new(points),
+                })
+            }
             TestProbe::Response {
                 frequencies_hz,
                 level_dbfs_peak,
@@ -306,7 +354,7 @@ fn curve(
             levels_dbfs_peak, ..
         } => (Curve::Transfer, levels_dbfs_peak),
         Measurement::Distortion(args) => (Curve::Distortion, args.levels_dbfs_peak),
-        Measurement::Single(_) => unreachable!(),
+        Measurement::Single(_) | Measurement::Delay(_) => unreachable!(),
     };
     for (i, value) in grid.iter().enumerate() {
         if grid[..i].contains(value) {

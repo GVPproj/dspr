@@ -24,6 +24,10 @@ pub struct Tap {
     pub kind: Kind,
     pub gain: f64,
     pub ambiguous: bool,
+    /// First through last threshold crossing, in input time. A filtered echo
+    /// can move its peak without moving the start of this interval.
+    #[serde(skip)]
+    pub(crate) active: std::ops::Range<usize>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -83,6 +87,7 @@ impl Tap {
             kind,
             gain: f64::from(marker.amplitude) / f64::from(input),
             ambiguous: false,
+            active: marker.frame..marker.frame + 1,
         }
     }
 
@@ -90,6 +95,7 @@ impl Tap {
         // The first crossing identifies the cluster; report its strongest
         // sample (earliest on ties), even when it isn't the first crossing.
         self.ambiguous = true;
+        self.active.end = marker.frame + 1;
         if marker.amplitude.abs() > self.marker.amplitude.abs() {
             self.marker = marker;
             self.gain = f64::from(marker.amplitude) / f64::from(input);
@@ -185,10 +191,10 @@ impl Echoes {
 // sum(x²) = n(n²-1)/3. Keep the common denominator until after the inclusive
 // half-frame check: even an exactly representable residual can round up if
 // computed from a rounded slope. The render budget bounds n and lag by 2,880,000.
-fn spacing(taps: &[Tap]) -> Result<(f64, f64), Reason> {
+pub(crate) fn spacing<T>(taps: &[T], lag: impl Fn(&T) -> i64) -> Result<(f64, f64), Reason> {
     let n = taps.len() as i128;
     let x = |i: usize| 2 * i as i128 - (n - 1);
-    let lag = |t: &Tap| i128::from(t.marker.delay_frames);
+    let lag = |t: &T| i128::from(lag(t));
     let sum: i128 = taps.iter().map(lag).sum();
     let xy: i128 = taps.iter().enumerate().map(|(i, t)| x(i) * lag(t)).sum();
     let denominator = n * (n * n - 1);
@@ -229,7 +235,7 @@ fn decay(taps: &[Tap]) -> (f64, f64, f64) {
 }
 
 fn fit(taps: &[Tap], rate: u32) -> Result<RepeatFit, Reason> {
-    let (spacing_frames, max_error_frames) = spacing(taps)?;
+    let (spacing_frames, max_error_frames) = spacing(taps, |t| t.marker.delay_frames)?;
     let polarity = |a: &Tap, b: &Tap| a.gain.signum() * b.gain.signum();
     let sign = polarity(&taps[0], &taps[1]);
     let (first_gain_db, decay_db_per_repeat, max_error_db) = decay(taps);

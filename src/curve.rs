@@ -61,6 +61,17 @@ pub struct Distortion {
 pub enum Measurement {
     #[command(flatten)]
     Single(probe::Single),
+    /// Trace stereo echo routes and low/high band changes per repeat.
+    ///
+    /// Send an impulse left, then right, with a silent opposite input and
+    /// a fresh instance each time. Allow at least three isolated, decaying
+    /// returns, with 1 ms quiet on either side. Fit the merged timeline, not
+    /// the dry path or every other echo. An alternating route is consistent
+    /// with ping-pong; it doesn't prove a feedback loop.
+    #[command(
+        after_help = "Example: dspr measure ./Delay.vst3 delay --measure-ms 1600 --threshold 0.00001 --artifacts paths --json"
+    )]
+    Delay(crate::delay::Delay),
     /// Fit fundamental gain at a fixed peak level, one fresh tone per frequency.
     ///
     /// Use --frequencies-hz or all three logarithmic grid options. At most 256
@@ -127,6 +138,7 @@ impl Measurement {
         };
         let plans = match self {
             Self::Single(single) => vec![single.clone().plan(options)?],
+            Self::Delay(pulse) => pulse.plans(settings)?.into(),
             Self::Response(Response {
                 frequencies_hz,
                 from_hz,
@@ -399,7 +411,9 @@ pub fn run_with_artifacts(
         Measurement::Response(_) => (Curve::Response, Some(FLOOR_DBFS_PEAK)),
         Measurement::Transfer { .. } => (Curve::Transfer, None),
         Measurement::Distortion(_) => (Curve::Distortion, None),
-        Measurement::Single(_) => return Err(Diagnostic::invalid("usage", "expected a curve")),
+        Measurement::Single(_) | Measurement::Delay(_) => {
+            return Err(Diagnostic::invalid("usage", "expected a curve"));
+        }
     };
     let mut report = Report {
         curve,

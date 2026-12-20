@@ -18,6 +18,7 @@
 - [Check a filter with noise](noise.md)
 - [Sweep fixed EQ settings](grid.md)
 - [Find a delay with an impulse](impulse.md)
+- [Trace stereo echoes and feedback colour](delay.md)
 - [Recover an impulse and read group delay](sweep.md)
 - [Measure settling and compressor timing](dynamics.md)
 - [Separate harmonics from residual noise](distortion.md)

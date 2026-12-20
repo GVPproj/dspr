@@ -3,6 +3,8 @@
   "title": "dspr test v1 YAML suite",
   "type": "object", "additionalProperties": false,
   "required": ["version", "plugin", "tests"],
+  "if": { "properties": { "tests": { "contains": { "required": ["expect_delay"] } } } },
+  "then": { "properties": { "layout": { "const": "stereo" } } },
   "properties": {
     "version": { "const": 1 },
     "plugin": { "type": "string", "minLength": 1 },
@@ -28,7 +30,7 @@
     "case": {
       "type": "object", "unevaluatedProperties": false,
       "required": ["id"],
-      "oneOf": [{ "$ref": "#/$defs/named_case" }, { "$ref": "#/$defs/distortion_case" }, { "$ref": "#/$defs/signal_case" }],
+      "oneOf": [{ "$ref": "#/$defs/named_case" }, { "$ref": "#/$defs/distortion_case" }, { "$ref": "#/$defs/delay_case" }, { "$ref": "#/$defs/signal_case" }],
       "properties": {
         "id": { "type": "string", "pattern": "\\S" },
         "settle_ms": { "type": "number", "minimum": 0, "default": 500 },
@@ -109,6 +111,24 @@
       "then": { "required": ["order"] },
       "else": { "properties": { "order": false } }
     },
+    "delay_case": {
+      "required": ["probe", "expect_delay"],
+      "properties": {
+        "probe": { "const": "delay" }, "expect": false,
+        "offset_frames": { "type": "integer", "minimum": 0, "exclusiveMaximum": 2880000 },
+        "amplitude": { "type": "number", "minimum": -1, "maximum": 1, "not": { "const": 0 } },
+        "threshold": { "type": "number", "exclusiveMinimum": 0 },
+        "expect_delay": {
+          "type": "object", "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/delay_metric" },
+          "additionalProperties": {
+            "$comment": "The channel selects the excited input, not an output.",
+            "$ref": "#/$defs/rule", "properties": { "channel": { "enum": ["left", "right"] } }
+          }
+        }
+      }
+    },
+    "delay_metric": { "enum": ["alternating", "first_crossed", "delay_spacing_frames", "low_db_per_repeat", "high_db_per_repeat"] },
     "signal_case": {
       "required": ["signal", "analyze"],
       "anyOf": [{ "required": ["expect"] }, { "required": ["expect_bins"] }, { "required": ["expect_transitions"] }],

@@ -187,8 +187,10 @@ Even one NaN or infinity during settling invalidates that channel. Check
 
 ## What gets measured?
 
-For generated probes, both channels default to the same signal at 48 kHz in blocks of up to
-512 frames. After 500 ms of settling, dspr measures frames `[24000, 48000)`
+Generated probes default to 48 kHz in blocks of up to 512 frames.
+Both channels receive the same signal except for [stereo delay](delay.md),
+which excites one input at a time. After 500 ms of settling, dspr measures
+frames `[24000, 48000)`
 (end excluded). Low tones get at least ten cycles. The readings already
 account for declared latency.
 

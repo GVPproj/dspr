@@ -13,8 +13,8 @@ macro_rules! metrics {
             $(#[serde(rename = $name)] $variant),+
         }
         impl $kind {
-            const ALL: &'static [Self] = &[$(Self::$variant),+];
-            fn name(self) -> &'static str {
+            pub(super) const ALL: &'static [Self] = &[$(Self::$variant),+];
+            pub(super) fn name(self) -> &'static str {
                 match self { $(Self::$variant => $name),+ }
             }
         }
@@ -37,6 +37,13 @@ metrics!(Scalar {
     Change => "change",
     Overshoot => "overshoot",
     SettlingFrames => "settling_frames",
+});
+metrics!(DelayMetric {
+    Alternating => "alternating",
+    FirstCrossed => "first_crossed",
+    DelaySpacingFrames => "delay_spacing_frames",
+    LowDbPerRepeat => "low_db_per_repeat",
+    HighDbPerRepeat => "high_db_per_repeat",
 });
 metrics!(BinMetric { ResponseGainDb => "response_gain_db", Coherence => "coherence" });
 metrics!(TimingMetric { DurationMs => "duration_ms", OvershootDb => "overshoot_db" });
@@ -164,6 +171,9 @@ pub(super) enum Metric {
     Scalar {
         metric: Scalar,
     },
+    Delay {
+        metric: DelayMetric,
+    },
     Bin {
         metric: BinMetric,
         frequency_hz: f64,
@@ -227,6 +237,7 @@ impl Display for Metric {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Scalar { metric } => metric.name(),
+            Self::Delay { metric } => metric.name(),
             Self::Bin { metric, .. } => metric.name(),
             Self::Timing { metric, .. } => metric.name(),
             Self::Distortion(metric) => return metric.fmt(f),
@@ -250,7 +261,7 @@ impl Metric {
                 transition,
                 ..
             } => print!(" {transition:?} (repetition {repetition})"),
-            Self::Scalar { .. } => {}
+            Self::Scalar { .. } | Self::Delay { .. } => {}
         }
     }
 
@@ -274,16 +285,25 @@ impl Metric {
                 ..
             }
             | Self::Scalar { metric: GainDb } => ("dB", "dB"),
-            Self::Scalar {
+            Self::Delay {
+                metric: DelayMetric::LowDbPerRepeat | DelayMetric::HighDbPerRepeat,
+            }
+            | Self::Scalar {
                 metric: DecayDbPerRepeat,
             } => ("dB/repeat", "dB/repeat"),
-            Self::Scalar {
+            Self::Delay {
+                metric: DelayMetric::DelaySpacingFrames,
+            }
+            | Self::Scalar {
                 metric: RepeatSpacingFrames,
             } => ("frames", "frames"),
             Self::Scalar {
                 metric: RmsDbfs | PeakDbfs,
             } => ("dBFS", "dB"),
-            Self::Scalar {
+            Self::Delay {
+                metric: DelayMetric::Alternating | DelayMetric::FirstCrossed,
+            }
+            | Self::Scalar {
                 metric: ResidualDelayFrames | TailDurationFrames | SettlingFrames,
             } => return print!(" {actual} (error {delta:+})"),
             _ => return print!(" {actual:.6e} (error {delta:+.6e})"),
@@ -300,6 +320,20 @@ impl Metric {
     ) -> Option<f64> {
         match self {
             Self::Scalar { metric } => metric.read(channel, analysis, fits, expected),
+            Self::Delay { metric } => {
+                let delay = analysis
+                    .delay
+                    .as_ref()
+                    .filter(|d| d.input.name() == channel.channel)?;
+                let fit = delay.fit.as_ref()?;
+                match metric {
+                    DelayMetric::Alternating => Some(f64::from(fit.alternating)),
+                    DelayMetric::FirstCrossed => Some(f64::from(fit.first_crossed)),
+                    DelayMetric::DelaySpacingFrames => Some(fit.spacing_frames),
+                    DelayMetric::LowDbPerRepeat => fit.low_db_per_repeat,
+                    DelayMetric::HighDbPerRepeat => fit.high_db_per_repeat,
+                }
+            }
             Self::Bin { metric, bin, .. } => {
                 let output = analysis
                     .spectrum

@@ -1,0 +1,194 @@
+use super::*;
+
+fn fixture(name: &str) -> String {
+    format!("target/fixtures/{name}/plughost-test-delay.vst3")
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn stereo_delay_records_one_timeline_and_plot_per_excitation() {
+    for (name, alternating, low, high) in [
+        ("ping-pong", true, -4.45545671, -7.63939524),
+        ("independent", false, -4.45545671, -7.63939524),
+        ("output-eq", true, -4.43697499, -4.43697499),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cmd = Command::new(DSPR);
+        cmd.args([
+            "measure",
+            &fixture(name),
+            "delay",
+            "--offset-frames",
+            "511",
+            "--settle-ms",
+            "0",
+            "--measure-ms",
+            "1600",
+            "--block-frames",
+            "127",
+        ]);
+        let text = run(&mut cmd, 0);
+        assert_eq!(text.contains("consistent with ping-pong"), alternating);
+        let (doc, settings) = artifacts::capture(&mut cmd, dir.path(), 0, measure::MEASURE_SCHEMA);
+        let sides = ["left", "right"];
+        for (index, input) in sides.into_iter().enumerate() {
+            let c = &doc["captures"][index];
+            let d = &c["delay"];
+            assert_eq!(c["probe"]["input"], input);
+            assert_eq!(c["channels"][index]["input"]["silent"], false);
+            assert_eq!(c["channels"][1 - index]["input"]["silent"], true);
+            let point = &settings["points"][index];
+            for field in [
+                "probe",
+                "settings",
+                "measurement",
+                "parameters",
+                "plugin",
+                "latency_frames",
+            ] {
+                assert_eq!(point[field], c[field]);
+            }
+            assert_eq!(point["point_index"], index + 1);
+            assert_eq!(d["removed_frames"], 37);
+            assert_eq!(d["stimulus_frame"], 511);
+            assert_eq!(d["fit"]["spacing_frames"], 12000.);
+            assert_eq!(d["fit"]["alternating"], alternating);
+            assert_eq!(d["fit"]["first_crossed"], false);
+            assert_eq!(
+                d["outputs"][1 - index]["status"],
+                if alternating { "detected" } else { "absent" }
+            );
+            let file = format!("case-1-delay-{input}.svg");
+            assert_eq!(doc["artifacts"]["plots"][index]["svg"], file);
+            let svg = std::fs::read_to_string(dir.path().join(file)).unwrap();
+            let plot = roxmltree::Document::parse(&svg).unwrap();
+            assert_eq!(plot.root_element().attribute("data-input"), Some(input));
+            for series in ["return", "peak", "low", "high"] {
+                assert_eq!(
+                    plot.descendants()
+                        .filter(|n| n.attribute("class") == Some(series))
+                        .count(),
+                    6
+                );
+            }
+            assert_eq!(d["returns"].as_array().unwrap().len(), 6);
+            for n in 0..6 {
+                let r = &d["returns"][n];
+                let output = sides[index ^ if alternating { n % 2 } else { 0 }];
+                assert_eq!(r["channel"], output);
+                let frame = 511 + 12000 * (n + 1);
+                assert_eq!(r["onset_frame"], frame);
+                assert!(
+                    plot.descendants()
+                        .any(|node| node.attribute("data-onset-frame")
+                            == Some(frame.to_string().as_str())
+                            && node.parent().unwrap().attribute("data-channel") == Some(output))
+                );
+                for (band, expected) in [("low", low), ("high", high)] {
+                    let delta = &r[format!("{band}_change_db")];
+                    if n == 0 {
+                        assert!(delta.is_null());
+                    } else {
+                        assert!(
+                            (delta.as_f64().unwrap() - expected).abs() < 1e-5,
+                            "{delta} vs {expected}"
+                        );
+                    }
+                }
+            }
+        }
+        for (pointer, value) in [
+            ("/captures/1/probe/input", json!("left")),
+            ("/captures/0/channels/1/input/silent", json!(false)),
+            ("/captures/0/delay/returns/0/gate", Value::Null),
+            ("/captures/0/delay/returns/0/low_change_db", json!(-6.)),
+            ("/captures/0/delay/returns/1/high_db", Value::Null),
+            ("/captures/1/delay/returns/3/low_change_db", Value::Null),
+            ("/captures/0/delay/fit/alternating", json!(!alternating)),
+            ("/captures/0/delay/fit/max_error_frames", json!(0.51)),
+            ("/artifacts/plots/1/svg", json!("case-1-delay-left.svg")),
+        ] {
+            let mut bad = doc.clone();
+            *bad.pointer_mut(pointer).unwrap() = value;
+            assert!(!measure::MEASURE.is_valid(&bad), "{pointer}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn delay_suite_detects_a_route_or_loss_change_and_never_passes_missing_evidence() {
+    for (name, exit, failures) in [
+        ("ping-pong", 0, vec![]),
+        ("independent", 1, vec!["alternating"]),
+        (
+            "output-eq",
+            1,
+            vec!["low_db_per_repeat", "high_db_per_repeat"],
+        ),
+        ("zero", 2, vec![]),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cmd = Command::new(DSPR);
+        cmd.args(["test", "examples/delay.yaml", "--plugin", &fixture(name)]);
+        let (doc, settings) = artifacts::capture(&mut cmd, dir.path(), exit, artifacts::TEST);
+        assert_eq!(doc["exit_code"], exit);
+        assert_eq!(settings["points"].as_array().unwrap().len(), 2);
+        assert_eq!(doc["artifacts"]["plots"].as_array().unwrap().len(), 2);
+        if exit == 1 {
+            assert_eq!(doc["artifacts"]["audio"].as_array().unwrap().len(), 2);
+        }
+        for (i, side) in ["left", "right"].into_iter().enumerate() {
+            let checks = doc["results"][0]["captures"][i]["assertions"]
+                .as_array()
+                .unwrap();
+            assert_eq!(checks.len(), 5);
+            for check in checks {
+                assert_eq!(check["channel"], side);
+                if exit == 2 {
+                    assert_eq!(check["status"], "unavailable");
+                    assert!(check["actual"].is_null());
+                } else if failures.contains(&check["metric"].as_str().unwrap()) {
+                    assert_eq!(check["status"], "fail");
+                } else {
+                    assert_eq!(check["status"], "pass");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn delay_keeps_missing_and_non_finite_observations_distinct_from_host_errors() {
+    for (name, exit) in [("ping-pong", 0), ("nonfinite", 1), ("no-such-plugin", 2)] {
+        let mut cmd = Command::new(DSPR);
+        cmd.args([
+            "measure",
+            &fixture(name),
+            "delay",
+            "--measure-ms",
+            "600",
+            "--json",
+        ]);
+        let doc: Value = serde_json::from_str(&run(&mut cmd, exit)).unwrap();
+        measure::MEASURE.validate(&doc).unwrap();
+        assert!(doc.get("artifacts").is_none());
+        if exit == 2 {
+            assert!(doc["error"].is_object());
+        } else {
+            for capture in doc["captures"].as_array().unwrap() {
+                assert_eq!(capture["first_non_finite"].is_object(), exit == 1);
+                assert!(capture["delay"]["fit"].is_null());
+                assert_eq!(
+                    capture["delay"]["unavailable"],
+                    if exit == 1 {
+                        "invalid_audio"
+                    } else {
+                        "insufficient_repeats"
+                    }
+                );
+            }
+        }
+    }
+}

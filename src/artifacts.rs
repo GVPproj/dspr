@@ -1,6 +1,7 @@
 //! Optional run evidence. Paths in the manifest are relative to the requested
 //! directory. Only one-based ordinals, never plugin or suite text, form names.
 
+mod delay;
 mod distortion;
 mod envelope;
 mod impulse;
@@ -233,6 +234,13 @@ impl Artifacts {
                 if let Some(capture) = &analysis.sweep {
                     self.save_plot(case_index, "sweep", |writer| {
                         sweep::write(writer, case_index, name, probe, capture)
+                    });
+                }
+            }
+            Probe::Delay { input, .. } => {
+                if let Some(capture) = &analysis.delay {
+                    self.save_plot(case_index, format!("delay-{input}"), |writer| {
+                        delay::write(writer, case_index, report, capture)
                     });
                 }
             }

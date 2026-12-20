@@ -73,6 +73,9 @@ it applies to all channels; add `channel: left` inside a rule to narrow it.
   can fail a maximum or satisfy a minimum-only check, not prove an upper bound.
   [Repeat spacing, signed gain and decay](impulse.md#catch-a-delay-regression)
   require a fit on the asserted channel.
+- [Stereo delay](delay.md#catch-a-routing-or-colour-change) uses
+  `probe: delay` and `expect_delay`. Check the route, spacing and low/high
+  band changes per repeat. Here `channel` selects the excited **input**.
 - [Step and envelope](dynamics.md): step levels are linear. For timing, use
   `burst: false` and select each 1-based `repetition` and `transition`
   (`attack` or `release`) pair once. Silent gaps have no gain reference.
