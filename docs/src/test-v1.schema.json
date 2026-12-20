@@ -226,7 +226,7 @@
       "allOf": [
         {
           "if": { "properties": { "assertions": { "contains": { "properties": {
-            "metric": { "enum": ["residual_delay_frames", "tail_duration_frames"] }
+            "metric": { "anyOf": [{ "enum": ["residual_delay_frames", "tail_duration_frames"] }, { "$ref": "#/$defs/repeat_metric" }] }
           } } } } },
           "then": { "$ref": "#/$defs/timing_evidence" }
         },
@@ -282,6 +282,22 @@
     "scored_duration": {
       "properties": { "metric": { "const": "tail_duration_frames" }, "status": { "enum": ["pass", "fail"] } }
     },
+    "repeat_metric": { "enum": ["repeat_spacing_frames", "repeat_gain", "decay_db_per_repeat"] },
+    "scored_repeat": {
+      "properties": { "metric": { "$ref": "#/$defs/repeat_metric" }, "status": { "enum": ["pass", "fail"] } }
+    },
+    "fitted": { "required": ["echoes"], "properties": { "echoes": { "type": "object", "properties": { "fit": { "type": "object" } } } } },
+    "passed_ceiling": {
+      "properties": {
+        "metric": { "const": "tail_duration_frames" }, "status": { "const": "pass" },
+        "expected": { "anyOf": [{ "required": ["target"] }, { "required": ["max"] }] }
+      }
+    },
+    "unlimited_duration": {
+      "properties": { "echoes": { "not": { "properties": {
+        "capture_limited": { "const": true }, "events": { "minItems": 2 }
+      } } } }
+    },
     "detected": { "properties": { "status": { "const": "detected" } } },
     "complete": { "properties": { "tail": { "type": "object", "required": ["duration_frames"] } } },
     "timing_evidence": {
@@ -291,6 +307,24 @@
       } },
       "$comment": "A scored check needs evidence on its own channel. A truncated tail still supports delay, but not duration.",
       "allOf": [
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_repeat", "properties": { "channel": { "const": "mono" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "impulse": { "properties": { "outputs": { "contains": {
+            "$ref": "#/$defs/fitted", "properties": { "channel": { "const": "mono" } }
+          } } } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_repeat", "properties": { "channel": { "const": "left" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "impulse": { "properties": { "outputs": { "contains": {
+            "$ref": "#/$defs/fitted", "properties": { "channel": { "const": "left" } }
+          } } } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_repeat", "properties": { "channel": { "const": "right" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "impulse": { "properties": { "outputs": { "contains": {
+            "$ref": "#/$defs/fitted", "properties": { "channel": { "const": "right" } }
+          } } } } } } } }
+        },
         {
           "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_delay", "properties": { "channel": { "const": "mono" } } } } } },
           "then": { "properties": { "observation": { "properties": { "impulse": { "properties": { "outputs": { "contains": {
@@ -307,6 +341,24 @@
           "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_delay", "properties": { "channel": { "const": "right" } } } } } },
           "then": { "properties": { "observation": { "properties": { "impulse": { "properties": { "outputs": { "contains": {
             "$ref": "#/$defs/detected", "properties": { "channel": { "const": "right" } }
+          } } } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/passed_ceiling", "properties": { "channel": { "const": "mono" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "impulse": { "properties": { "outputs": { "contains": {
+            "$ref": "#/$defs/unlimited_duration", "properties": { "channel": { "const": "mono" } }
+          } } } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/passed_ceiling", "properties": { "channel": { "const": "left" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "impulse": { "properties": { "outputs": { "contains": {
+            "$ref": "#/$defs/unlimited_duration", "properties": { "channel": { "const": "left" } }
+          } } } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/passed_ceiling", "properties": { "channel": { "const": "right" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "impulse": { "properties": { "outputs": { "contains": {
+            "$ref": "#/$defs/unlimited_duration", "properties": { "channel": { "const": "right" } }
           } } } } } } } }
         },
         {

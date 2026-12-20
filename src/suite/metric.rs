@@ -1,3 +1,4 @@
+use super::Expected;
 use crate::curve::Fundamental;
 use crate::envelope::Edge;
 use crate::probe::{Analysis, Analyzer, Channel, Probe};
@@ -29,6 +30,9 @@ metrics!(Scalar {
     DcOffset => "dc_offset",
     ResidualDelayFrames => "residual_delay_frames",
     TailDurationFrames => "tail_duration_frames",
+    RepeatSpacingFrames => "repeat_spacing_frames",
+    RepeatGain => "repeat_gain",
+    DecayDbPerRepeat => "decay_db_per_repeat",
     Steady => "steady",
     Change => "change",
     Overshoot => "overshoot",
@@ -44,7 +48,11 @@ impl Scalar {
             Self::Rms | Self::RmsDbfs => Analyzer::Rms,
             Self::Peak | Self::PeakDbfs => Analyzer::Peak,
             Self::DcOffset => Analyzer::Dc,
-            Self::ResidualDelayFrames | Self::TailDurationFrames => Analyzer::Impulse,
+            Self::ResidualDelayFrames
+            | Self::TailDurationFrames
+            | Self::RepeatSpacingFrames
+            | Self::RepeatGain
+            | Self::DecayDbPerRepeat => Analyzer::Impulse,
             Self::Steady | Self::Change | Self::Overshoot | Self::SettlingFrames => Analyzer::Step,
         })
     }
@@ -54,9 +62,11 @@ impl Scalar {
         channel: &Channel,
         analysis: &Analysis,
         fits: Option<&[Fundamental]>,
+        expected: Expected,
     ) -> Option<f64> {
         let levels = channel.output?;
         let impulse = || analysis.impulse.as_ref()?.output(channel.channel);
+        let repeat = || impulse()?.repeat_fit();
         let step = || analysis.step.as_ref()?.output(channel.channel);
         let value = match self {
             Self::GainDb => match fits {
@@ -73,7 +83,17 @@ impl Scalar {
             Self::Peak => levels.peak,
             Self::DcOffset => levels.dc_offset,
             Self::ResidualDelayFrames => impulse()?.arrival?.delay_frames as f64,
-            Self::TailDurationFrames => impulse()?.completed_duration_frames()? as f64,
+            Self::TailDurationFrames => {
+                let output = impulse()?;
+                let duration = output.completed_duration_frames()? as f64;
+                if output.tail_may_repeat() && !expected.decided_by_lower_bound(duration) {
+                    return None;
+                }
+                duration
+            }
+            Self::RepeatSpacingFrames => repeat()?.spacing_frames,
+            Self::RepeatGain => repeat()?.repeat_gain,
+            Self::DecayDbPerRepeat => repeat()?.decay_db_per_repeat,
             Self::SettlingFrames => step()?.settling_frames? as f64,
             Self::Overshoot => step()?.overshoot?,
             Self::Change => step()?.change?,
@@ -255,6 +275,12 @@ impl Metric {
             }
             | Self::Scalar { metric: GainDb } => ("dB", "dB"),
             Self::Scalar {
+                metric: DecayDbPerRepeat,
+            } => ("dB/repeat", "dB/repeat"),
+            Self::Scalar {
+                metric: RepeatSpacingFrames,
+            } => ("frames", "frames"),
+            Self::Scalar {
                 metric: RmsDbfs | PeakDbfs,
             } => ("dBFS", "dB"),
             Self::Scalar {
@@ -270,9 +296,10 @@ impl Metric {
         channel: &Channel,
         analysis: &Analysis,
         fits: Option<&[Fundamental]>,
+        expected: Expected,
     ) -> Option<f64> {
         match self {
-            Self::Scalar { metric } => metric.read(channel, analysis, fits),
+            Self::Scalar { metric } => metric.read(channel, analysis, fits, expected),
             Self::Bin { metric, bin, .. } => {
                 let output = analysis
                     .spectrum

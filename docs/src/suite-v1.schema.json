@@ -165,7 +165,7 @@
         }
       ]
     },
-    "no_timing": { "properties": { "residual_delay_frames": false, "tail_duration_frames": false } },
+    "no_timing": { "properties": { "residual_delay_frames": false, "tail_duration_frames": false, "repeat_spacing_frames": false, "repeat_gain": false, "decay_db_per_repeat": false } },
     "no_step": { "properties": { "settling_frames": false, "overshoot": false, "change": false, "steady": false } },
     "signal": {
       "oneOf": [
@@ -279,7 +279,7 @@
         "gain_db": { "$ref": "#/$defs/rule" }
       }
     },
-    "metric": { "enum": ["gain_db", "peak", "rms", "peak_dbfs", "rms_dbfs", "dc_offset", "residual_delay_frames", "tail_duration_frames", "settling_frames", "overshoot", "change", "steady"] },
+    "metric": { "enum": ["gain_db", "peak", "rms", "peak_dbfs", "rms_dbfs", "dc_offset", "residual_delay_frames", "tail_duration_frames", "repeat_spacing_frames", "repeat_gain", "decay_db_per_repeat", "settling_frames", "overshoot", "change", "steady"] },
     "channel": { "enum": ["mono", "left", "right"] },
     "rule": {
       "type": "object", "additionalProperties": false,

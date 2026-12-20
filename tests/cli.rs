@@ -460,7 +460,13 @@ fn sweep_validates_the_source_capture_and_inverse_before_loading() {
 #[test]
 fn impulse_settings_are_checked_before_loading() {
     let help = run(&["measure", "local.vst3", "impulse", "--help"], 0);
-    for flag in ["--offset-frames", "--amplitude", "--threshold"] {
+    for flag in [
+        "--offset-frames",
+        "--amplitude",
+        "--threshold",
+        "feedback",
+        "three delayed returns",
+    ] {
         assert!(help.contains(flag));
     }
     for (flag, value, kind) in [

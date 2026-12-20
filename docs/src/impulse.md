@@ -43,6 +43,79 @@ The signed plot uses the same capture as the JSON. One impulse fully
 describes only a **linear, time-invariant** system with a sufficiently
 long capture. For a compressor, the response can depend on level and history.
 
+## Separate echoes from ringing
+
+A dry path can be louder than every echo. The next loudest sample can be
+ringing. Look at the **signed taps** in the same capture instead:
+
+```sh
+out=$(mktemp -d)
+plugin=target/fixtures/echo/plughost-test-delay.vst3
+dspr measure "$plugin" impulse --settle-ms 0 --offset-frames 511 \
+  --measure-ms 1600 --threshold 0.001 --artifacts "$out/run" --json > "$out/report.json"
+jq '.impulse.outputs[] | {channel, echoes}' "$out/report.json"
+open "$out/run/case-1-impulse.svg"
+```
+
+At 48 kHz, the fixture declares 37 frames of latency. After that correction,
+both channels have a **prompt** +0.5 at lag zero and six **returns**.
+The first arrives 12,000 frames (250 ms) later with amplitude +0.25.
+Its `gain` is +0.25 / +0.5 = **+0.5** relative to the stimulus. The next
+is +0.15: the **repeat gain** is +0.6, not +0.5. The fitted slope is
+20 log₁₀(0.6) ≈ **−4.437 dB per repeat**. The dots show observed gain
+magnitudes and the line shows the fit. Use the signed stems above to
+distinguish alternating polarity from an ordinary decay. With more than
+720 events, each pixel shows the strongest tap of each polarity. The JSON
+still lists every event.
+
+### When to trust the fit
+
+- Set `--threshold` above the output noise floor measured with silence.
+  The threshold is absolute and inclusive. There’s no automatic noise
+  subtraction. Too low can merge echoes; too high can lose quiet returns.
+- A new tap needs at least **1 ms of consecutive quiet samples** since
+  the last crossing (rounded up, `tap_separation_frames`). Within a
+  cluster, keep the strongest sample, earliest on ties. Two or more
+  samples at or above threshold mark it `ambiguous`. The first crossing
+  determines the kind: before the stimulus is `early`, at it is `prompt`,
+  later is `return`. Early activity or an ambiguous **return** prevents a
+  fit. Ringing confined to the prompt stays marked but does not disqualify
+  later, isolated returns. The low-pass filter below makes only one cluster.
+- Fit **all** delayed returns, never the prompt. Require at least three,
+  a quiet separation after the last, decreasing magnitudes and a consistent
+  polarity pattern (always same or always alternating). Fit lag in frames
+  and gain magnitude in dB separately against return number by least squares.
+  The slopes give spacing and decay. Maximum absolute residuals must be
+  ≤0.5 frame and ≤0.25 dB. Inspect `fit.observations`, `max_error_frames`
+  and `max_error_db`. A regular train is **consistent with feedback**;
+  a programmed set of taps could produce the same samples.
+- `capture_limited` means the final cluster lacks its quiet separation or
+  the remaining silence is shorter than the last return interval (the lag
+  for a single return). The six resolved returns above support a fit, but
+  the window ends before a seventh could arrive. Try `--measure-ms 600`:
+  only two returns fit. `events` remains available, `fit` is null and
+  `unavailable` is `insufficient_repeats`. Even a completed threshold hold
+  does **not** prove there are no later echoes.
+
+### Catch a delay regression
+
+```yaml
+{{#include ../../examples/echo.yaml}}
+```
+
+```sh
+dspr test examples/echo.yaml
+dspr test examples/echo.yaml --plugin target/fixtures/echo-shifted/plughost-test-delay.vst3
+dspr test examples/echo.yaml --plugin target/fixtures/echo-inverted/plughost-test-delay.vst3
+dspr test examples/echo.yaml --plugin target/fixtures/multitap/plughost-test-delay.vst3
+```
+
+The original passes (exit 0). The shifted build spaces returns **12,001**
+frames apart. The inverted build alternates polarity (**−0.6**) without
+changing the dB slope. Each fails one metric on both channels (exit 1).
+The multitap returns at 100, 230 and 410 ms: `irregular_spacing` leaves
+all three checks unavailable (exit 2), not zero or a pass.
+
 ## Did the tail end?
 
 Keep the stimulus, threshold and hold fixed. Give the example low-pass
@@ -77,6 +150,19 @@ on frame 512. Frame 527 is still active; frame 528 is the first below
 threshold. `decay_db` compares the **last active magnitude** with the peak:
 20 log₁₀(0.75¹⁶) = −39.98 dB, not a decay rate. Open each
 `case-1-impulse.svg` to compare the signed traces and observation limits.
+
+### Check a tail between echoes
+
+For a single cluster, `tail_duration_frames` uses the completed hold as
+before. With multiple events and `capture_limited: true`, a completed hold
+only establishes a lower bound for assertions. It can already exceed a
+maximum or satisfy a minimum-only check. Otherwise the check is unavailable
+(exit 2). A truncated hold remains unavailable for all duration checks.
+
+For example, with the echo fixture above, a 600 ms capture sees two
+returns. The observed duration is 24,001 frames, but a maximum of 25,000
+cannot pass: another echo could arrive. At 1,600 ms the observed duration
+is 72,001 frames, enough to fail that same maximum (exit 1).
 
 ## Test for a one-sample response
 

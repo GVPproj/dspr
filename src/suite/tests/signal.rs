@@ -81,6 +81,140 @@ fn one_impulse_drives_timing_assertions_and_the_plot_even_when_a_channel_is_sile
 }
 
 #[test]
+fn repeat_assertions_and_signed_plot_share_one_render_and_require_channel_evidence() {
+    let source = include_str!("../../../examples/echo.yaml");
+    let schema = jsonschema::validator_for(&serde_json::from_str(SUITE_SCHEMA).unwrap()).unwrap();
+    schema
+        .validate(&yaml_serde::from_str(source).unwrap())
+        .unwrap();
+    let wrong = source.replace("[impulse]", "[peak]");
+    assert!(!schema.is_valid(&yaml_serde::from_str(&wrong).unwrap()));
+    assert!(Suite::parse(&wrong, Path::new("."), None).is_err());
+    for layout in ["mono", "stereo"] {
+        let yaml = format!("layout: {layout}\n{source}");
+        let dir = tempfile::tempdir().unwrap();
+        let mut calls = 0;
+        let report = parse(&yaml).execute(
+            |_, _, plan, _| {
+                calls += 1;
+                Ok(synthetic_with(plan, |channels| {
+                    for y in channels {
+                        y[512] = -0.4; // prompt ringing is not a delayed return
+                        for (i, amplitude) in [-0.25, -0.15, -0.09, -0.054, -0.0324, -0.01944]
+                            .into_iter()
+                            .enumerate()
+                        {
+                            y[511 + (i + 1) * 12000] = amplitude;
+                        }
+                    }
+                }))
+            },
+            &mut Artifacts::new(dir.path().into()),
+        );
+        assert_eq!(calls, 1);
+        let doc = document(report, 0);
+        let channels = if layout == "mono" { 1 } else { 2 };
+        let svg = std::fs::read_to_string(dir.path().join("case-1-impulse.svg")).unwrap();
+        roxmltree::Document::parse(&svg).unwrap();
+        assert_eq!(svg.matches("class=\"tap\"").count(), 7 * channels);
+        assert_eq!(svg.matches("class=\"decay-fit\"").count(), channels);
+        assert_eq!(svg.matches("class=\"return-db\"").count(), 6 * channels);
+        assert!(svg.contains("M241.2906 80V120.00")); // negative first return
+        let dry = document(parse(&yaml).simulate(|plan| Ok(synthetic(plan, 1.0))), 2);
+        for check in dry["results"][0]["assertions"].as_array().unwrap() {
+            assert_eq!(check["status"], "unavailable");
+            assert!(check["actual"].is_null());
+        }
+        let mut legacy = doc.clone();
+        strip_tap_fields(&mut legacy);
+        assert!(!REPORT.is_valid(&legacy), "scored a fit without tap data");
+        for i in 0..channels {
+            let path = format!("/results/0/observation/impulse/outputs/{i}/echoes");
+            let one = &doc.pointer(&path).unwrap()["events"][1];
+            for (field, value) in [
+                ("", dry.pointer(&path).unwrap().clone()),
+                ("/events", json!([one, one, one])),
+                ("/fit/observations", json!(2)),
+                ("/fit/max_error_db", json!(0.26)),
+                ("/events/1/ambiguous", json!(true)),
+                ("/fit/repeat_gain", Value::Null),
+            ] {
+                let mut bad = doc.clone();
+                *bad.pointer_mut(&format!("{path}{field}")).unwrap() = value;
+                assert!(!REPORT.is_valid(&bad), "accepted {path}{field}");
+            }
+        }
+    }
+}
+
+fn strip_tap_fields(doc: &mut Value) {
+    let capture = &mut doc["results"][0]["observation"]["impulse"];
+    capture
+        .as_object_mut()
+        .unwrap()
+        .remove("tap_separation_frames");
+    for output in capture["outputs"].as_array_mut().unwrap() {
+        output.as_object_mut().unwrap().remove("echoes");
+    }
+}
+
+#[test]
+fn v1_readers_accept_legacy_impulses_but_not_partial_tap_data() {
+    let mut doc = document(parse(IMPULSE).simulate(|plan| Ok(synthetic(plan, 1.0))), 0);
+    let capture = &mut doc["results"][0]["observation"]["impulse"];
+    capture["outputs"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("echoes");
+    assert!(!REPORT.is_valid(&doc));
+    strip_tap_fields(&mut doc);
+    assert!(REPORT.is_valid(&doc));
+}
+
+#[test]
+fn a_quiet_hold_between_returns_cannot_establish_a_tail_upper_bound() {
+    for (rule, exit) in [
+        ("max: 25000", 2),
+        ("target: 24001, tolerance: 0", 2),
+        ("min: 25000", 2),
+        ("min: 24001", 0),
+        ("max: 24000", 1),
+    ] {
+        let source = IMPULSE
+            .replace("measure_ms: 12", "measure_ms: 600")
+            .replace("max: 1", rule);
+        let report = parse(&source).simulate(|plan| {
+            Ok(synthetic_with(plan, |channels| {
+                for y in channels {
+                    y[511 + 12000] = 0.25;
+                    y[511 + 24000] = 0.15;
+                }
+            }))
+        });
+        let doc = document(report, exit);
+        let case = &doc["results"][0];
+        let left = &case["observation"]["impulse"]["outputs"][0];
+        assert_eq!(left["tail"]["duration_frames"], 24001);
+        assert_eq!(left["echoes"]["capture_limited"], true);
+        let check = &case["assertions"][2];
+        if exit == 2 {
+            assert_eq!(check["status"], "unavailable");
+            assert!(check["actual"].is_null());
+        } else {
+            assert_eq!(check["actual"], 24001.0);
+        }
+        if exit == 0 {
+            // A valid minimum-only pass is not evidence for a maximum.
+            for i in [2, 3] {
+                let mut bad = doc.clone();
+                bad["results"][0]["assertions"][i]["expected"] = json!({"max": 25000});
+                assert!(!REPORT.is_valid(&bad));
+            }
+        }
+    }
+}
+
+#[test]
 fn lower_bound_cannot_pass_an_exact_or_maximum_tail_duration() {
     // The impulse is the last active sample, but 64/65 quiet frames cannot confirm it.
     let short = IMPULSE.replace("hold_frames: 16", "hold_frames: 65");
@@ -124,7 +258,7 @@ fn scored_timing_checks_require_evidence_on_the_same_channel() {
             let mut missing = truncated.clone();
             missing["results"][0]["observation"]["impulse"]["outputs"][i] = json!({
                 "channel": output["channel"], "status": "below_threshold",
-                "arrival": null, "peak": null, "tail": null
+                "arrival": null, "peak": null, "tail": null, "echoes": null
             });
             assert!(
                 !REPORT.is_valid(&missing),
