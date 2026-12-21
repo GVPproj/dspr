@@ -144,6 +144,7 @@ pub enum Probe {
     Step(crate::step::Step),
     Envelope(crate::envelope::Envelope),
     Modulation(crate::modulation::Modulation),
+    Motion(crate::motion::Motion),
 }
 
 #[derive(Args, Clone, Copy, Debug)]
@@ -228,6 +229,17 @@ pub enum Single {
         after_help = "Example: dspr measure ./Tremolo.vst3 modulation --measure-ms 8000 --artifacts trace --json"
     )]
     Modulation(crate::modulation::Modulation),
+    /// Track delay paths, spectral notches and peaks on one render of spaced pulses.
+    ///
+    /// Each pulse measures a local response, not a static transfer function.
+    /// Allow returns to die away within three quarters of a window after
+    /// each pulse. Longer windows improve frequency resolution but sample motion
+    /// less often. Allow more than three cycles for a fit. Use --json for
+    /// time-stamped paths, gains and gaps, or --artifacts for heatmaps.
+    #[command(
+        after_help = "Example: dspr measure ./Chorus.vst3 motion --measure-ms 8000 --artifacts trace --json"
+    )]
+    Motion(crate::motion::Motion),
     /// Identify selected two-tone intermodulation products (not a standards test).
     ///
     /// Use one coherent rectangular FFT (even, ≤65536 frames). Report
@@ -305,6 +317,7 @@ impl Single {
             Self::Step(step) => Plan::new(settings, Probe::Step(step)),
             Self::Envelope(envelope) => Plan::new(settings, Probe::Envelope(envelope)),
             Self::Modulation(p) => Plan::new(settings, Probe::Modulation(p)),
+            Self::Motion(p) => Plan::new(settings, Probe::Motion(p)),
             Self::Spectrum { tone, fft } => sine(tone)?.with_fft(fft),
             Self::Noise { noise, fft } => Plan::new(settings, Probe::Noise(noise))?.with_fft(fft),
         }
@@ -321,6 +334,7 @@ pub enum Analyzer {
     Step,
     Envelope,
     Modulation,
+    Motion,
     Response,
 }
 
@@ -397,7 +411,10 @@ impl Plan {
             probe,
             source: None,
             prepared: None,
-            strict_controls: matches!(probe, Probe::Delay { .. } | Probe::Modulation(_)),
+            strict_controls: matches!(
+                probe,
+                Probe::Delay { .. } | Probe::Modulation(_) | Probe::Motion(_)
+            ),
             settling: 0..measurement.start,
             measurement,
             fft: None,
@@ -425,6 +442,7 @@ impl Plan {
             | Probe::Step(_)
             | Probe::Imd(_)
             | Probe::Foldback(_)
+            | Probe::Motion(_)
             | Probe::Modulation(_)
             | Probe::Envelope(_) => 1.0,
             Probe::Tone {
@@ -471,6 +489,7 @@ impl Plan {
                 }
                 pulse.impulse().validate(plan.measurement.len())?;
             }
+            Probe::Motion(p) => p.validate(plan.measurement.len())?,
             Probe::Modulation(p) => p.validate(plan.measurement.len(), settings.sample_rate_hz)?,
             Probe::Step(step) => step.validate((end - start) as usize)?,
             Probe::Envelope(envelope) => {
@@ -594,6 +613,7 @@ impl Plan {
                 samples[self.measurement.start + pulse.offset_frames] = pulse.sample();
                 Ok(samples)
             }
+            Probe::Motion(p) => Ok(p.generate(self.measurement.clone())),
             Probe::Noise(noise) => noise.generate(frames, self.settings.sample_rate_hz),
             Probe::Modulation(crate::modulation::Modulation {
                 frequency_hz,
@@ -762,6 +782,8 @@ pub struct Analysis {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub modulation: Option<crate::modulation::Capture>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub motion: Option<crate::motion::Capture>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub stimulus: Option<crate::noise::Stimulus>,
 }
 
@@ -780,6 +802,9 @@ impl Analysis {
             capture.print();
         }
         if let Some(capture) = &self.modulation {
+            capture.print();
+        }
+        if let Some(capture) = &self.motion {
             capture.print();
         }
         if let Some(capture) = &self.envelope {
@@ -933,6 +958,7 @@ pub fn analyze_channels(
     let (mut impulse, mut step, mut envelope, mut sweep) = (None, None, None, None);
     let mut delay = None;
     let mut modulation = None;
+    let mut motion = None;
     match plan.probe {
         Probe::Sweep(p) => {
             sweep = Some(p.analyze(frames.start, rate, latency, stimulus, aligned()))
@@ -946,6 +972,9 @@ pub fn analyze_channels(
                 latency,
                 std::array::from_fn(aligned_channel),
             ));
+        }
+        Probe::Motion(p) => {
+            motion = Some(p.analyze(frames.start, rate, latency, stimulus, aligned()))
         }
         Probe::Modulation(p) => {
             modulation = Some(p.analyze(frames.start, rate, latency, stimulus, aligned()))
@@ -985,6 +1014,7 @@ pub fn analyze_channels(
         step,
         envelope,
         modulation,
+        motion,
         stimulus: noise,
     })
 }

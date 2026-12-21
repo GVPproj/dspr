@@ -267,6 +267,7 @@ fn print_measurement(report: &dspr::probe::Report) {
         ),
         dspr::probe::Probe::Step(step) => println!("{step}"),
         dspr::probe::Probe::Modulation(p) => println!("{p}"),
+        dspr::probe::Probe::Motion(p) => println!("{p}"),
         dspr::probe::Probe::Envelope(envelope) => println!("{envelope}"),
         dspr::probe::Probe::Noise(n) => println!(
             "{:?} noise {}–{} Hz seed {} at {} dBFS RMS",

@@ -7,6 +7,7 @@ mod envelope;
 mod impulse;
 mod lines;
 mod modulation;
+mod motion;
 pub(crate) mod plot;
 mod spectrum;
 mod step;
@@ -263,6 +264,21 @@ impl Artifacts {
                 if let Some(capture) = &analysis.envelope {
                     self.save_plot(case_index, "envelope", |writer| {
                         envelope::write(writer, case_index, name, probe, capture)
+                    });
+                }
+            }
+            Probe::Motion(probe) => {
+                if let Some(capture) = &analysis.motion {
+                    self.save_plot(case_index, "motion", |writer| {
+                        motion::write(
+                            writer,
+                            case_index,
+                            name,
+                            probe,
+                            capture,
+                            &report.plan,
+                            &samples(),
+                        )
                     });
                 }
             }

@@ -8,7 +8,7 @@
     "artifacts": {
       "$ref": "measure-v1.schema.json#/$defs/artifacts",
       "properties": { "plots": { "items": { "properties": {
-        "svg": { "pattern": "-(response|transfer|distortion|spectrum|impulse|delay-(left|right)|step|envelope|modulation)[.]svg$" }
+        "svg": { "pattern": "-(response|transfer|distortion|spectrum|impulse|delay-(left|right)|step|envelope|modulation|motion)[.]svg$" }
       } } } }
     },
     "error": { "$ref": "measure-v1.schema.json#/properties/error" },
@@ -35,6 +35,14 @@
       "if": { "properties": { "results": { "contains": { "required": ["observation"], "properties": { "observation": { "required": ["modulation"] } } } } } },
       "else": { "properties": { "artifacts": { "properties": { "plots": { "items": {
         "properties": { "svg": { "not": { "pattern": "-modulation[.]svg$" } } }
+      } } } } } }
+    },
+    {
+      "if": { "properties": { "results": { "contains": {
+        "required": ["observation"], "properties": { "observation": { "$ref": "measure-v1.schema.json#/$defs/motion_plot_source" } }
+      } } } },
+      "else": { "properties": { "artifacts": { "properties": { "plots": { "items": {
+        "properties": { "svg": { "not": { "pattern": "-motion[.]svg$" } } }
       } } } } } }
     },
     {
@@ -326,6 +334,12 @@
           "then": { "$ref": "#/$defs/modulation_evidence" }
         },
         {
+          "if": { "properties": { "assertions": { "contains": { "properties": {
+            "metric": { "$ref": "suite-v1.schema.json#/$defs/motion_metric" }
+          } } } } },
+          "then": { "$ref": "#/$defs/motion_evidence" }
+        },
+        {
           "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/transition_check" } } } },
           "then": { "properties": { "observation": {
             "if": { "required": ["channels"] },
@@ -533,6 +547,73 @@
         }
       ]
     },
+    "scored_motion_delay": { "$ref": "#/$defs/scored", "properties": { "metric": { "$ref": "suite-v1.schema.json#/$defs/motion_delay_metric" } } },
+    "scored_motion_sweep": { "$ref": "#/$defs/scored", "properties": { "metric": { "$ref": "suite-v1.schema.json#/$defs/motion_sweep_metric" } } },
+    "one_delay": { "properties": {
+      "rows": { "items": { "properties": { "paths": { "contains": { "properties": {
+        "prompt": { "const": false }, "track": { "type": "integer" }
+      } } } } } },
+      "delays": {
+        "minItems": 1, "maxItems": 1, "items": { "properties": { "complete": { "const": true } } }
+      }
+    } },
+    "one_notch": { "properties": {
+      "rows": { "items": { "properties": { "features": { "contains": { "properties": {
+        "kind": { "const": "notch" }, "track": { "type": "integer" }
+      } } } } } },
+      "sweeps": {
+        "contains": { "properties": { "kind": { "const": "notch" } } }, "maxContains": 1,
+        "items": {
+          "if": { "properties": { "kind": { "const": "notch" } } },
+          "then": { "properties": { "complete": { "const": true } } }
+        }
+      }
+    } },
+    "motion_evidence": {
+      "properties": { "observation": {
+        "if": { "required": ["channels"] },
+        "then": { "required": ["motion", "analyze"], "properties": { "analyze": { "contains": { "const": "motion" } } } }
+      } },
+      "$comment": "Only the selected output must have a unique fit. Peak sweeps do not count as notches.",
+      "allOf": [
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_motion_delay", "properties": { "channel": { "const": "mono" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "motion": { "properties": { "outputs": { "contains": {
+            "$ref": "#/$defs/one_delay", "properties": { "channel": { "const": "mono" } }
+          } } } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_motion_delay", "properties": { "channel": { "const": "left" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "motion": { "properties": { "outputs": { "contains": {
+            "$ref": "#/$defs/one_delay", "properties": { "channel": { "const": "left" } }
+          } } } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_motion_delay", "properties": { "channel": { "const": "right" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "motion": { "properties": { "outputs": { "contains": {
+            "$ref": "#/$defs/one_delay", "properties": { "channel": { "const": "right" } }
+          } } } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_motion_sweep", "properties": { "channel": { "const": "mono" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "motion": { "properties": { "outputs": { "contains": {
+            "$ref": "#/$defs/one_notch", "properties": { "channel": { "const": "mono" } }
+          } } } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_motion_sweep", "properties": { "channel": { "const": "left" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "motion": { "properties": { "outputs": { "contains": {
+            "$ref": "#/$defs/one_notch", "properties": { "channel": { "const": "left" } }
+          } } } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_motion_sweep", "properties": { "channel": { "const": "right" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "motion": { "properties": { "outputs": { "contains": {
+            "$ref": "#/$defs/one_notch", "properties": { "channel": { "const": "right" } }
+          } } } } } } } }
+        }
+      ]
+    },
     "transition_check": {
       "$ref": "suite-v1.schema.json#/$defs/transition_selector",
       "properties": { "metric": { "enum": ["duration_ms", "overshoot_db"] } }
@@ -570,10 +651,12 @@
       "oneOf": [
         {
           "properties": { "metric": { "$ref": "suite-v1.schema.json#/$defs/metric" } },
-          "if": { "properties": { "metric": { "$ref": "suite-v1.schema.json#/$defs/modulation_metric" } } },
+          "if": { "properties": { "metric": { "anyOf": [
+            { "$ref": "suite-v1.schema.json#/$defs/modulation_metric" }, { "$ref": "suite-v1.schema.json#/$defs/motion_metric" }
+          ] } } },
           "then": {
             "properties": { "actual": { "exclusiveMinimum": 0 } },
-            "if": { "properties": { "metric": { "enum": ["amplitude_rate_hz", "frequency_rate_hz", "phase_rate_hz"] } } },
+            "if": { "properties": { "metric": { "enum": ["amplitude_rate_hz", "frequency_rate_hz", "phase_rate_hz", "delay_rate_hz", "sweep_rate_hz"] } } },
             "then": { "properties": { "actual": { "maximum": 20 } } },
             "else": {
               "if": { "properties": { "metric": { "const": "amplitude_depth_percent" } } },

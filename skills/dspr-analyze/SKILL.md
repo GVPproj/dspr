@@ -128,6 +128,16 @@ dspr measure "$plugin" tone --class-id "$class_id" --json
   observed and periodicity.
   `modulation.stereo` is right minus left modulation phase, not carrier phase.
   Never substitute zero for a missing fit or infer a waveform from a short trace.
+- **Chorus, phaser or flanger:** use
+  `dspr measure "$plugin" motion --window-frames 2048 --measure-ms 8000 --json`
+  with approved controls. Inspect `motion.outputs[].rows` by pulse frame.
+  Multiply lag frames by `lag_step_ms`; latency is already removed. Distinguish
+  prompt and moving paths. Local gain bins are spaced by `bin_hz`, not a
+  static response. Preserve gaps, nulls and track changes. Never count tracks
+  as voices. Check a second window length for aliasing or overlapping tails.
+  Compare `delays` (excursion from center) and `sweeps` (full range)
+  only for supported cycles. Scalar checks need a unique, complete return
+  or notch fit. Pulse offsets vary; use actual timestamps, not nominal hops.
 - **Distortion:** match `distortion_plan`, exact drive, channel and order.
   Distinguish dBFS peak from dBc relative to the output fundamental. Unresolved
   lines still contribute to THD+N; excess residual alone doesn’t prove noise.

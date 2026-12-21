@@ -22,6 +22,7 @@
 - [Recover an impulse and read group delay](sweep.md)
 - [Measure settling and compressor timing](dynamics.md)
 - [Track tremolo, autopan and vibrato](modulation.md)
+- [Follow delay paths and moving notches](motion.md)
 - [Separate harmonics from residual noise](distortion.md)
 - [Check two-tone products and foldback](lines.md)
 - [Ask an agent](agent.md)

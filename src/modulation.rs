@@ -2,7 +2,7 @@
 //! A phase track can cross the branch cut, but never a dropout. One carrier
 //! gives no information about the unknown number of whole turns of delay.
 
-mod cycle;
+pub(crate) mod cycle;
 pub use cycle::{Cycle, Unit};
 
 use crate::host::Diagnostic;

@@ -39,6 +39,11 @@ metrics!(Scalar {
     FrequencyDepthHz => "frequency_depth_hz",
     PhaseRateHz => "phase_rate_hz",
     PhaseDepthRad => "phase_depth_rad",
+    DelayCenterMs => "delay_center_ms",
+    DelayExcursionMs => "delay_excursion_ms",
+    DelayRateHz => "delay_rate_hz",
+    SweepRangeHz => "sweep_range_hz",
+    SweepRateHz => "sweep_rate_hz",
     Steady => "steady",
     Change => "change",
     Overshoot => "overshoot",
@@ -72,6 +77,11 @@ impl Scalar {
             | Self::FrequencyDepthHz
             | Self::PhaseRateHz
             | Self::PhaseDepthRad => Analyzer::Modulation,
+            Self::DelayCenterMs
+            | Self::DelayExcursionMs
+            | Self::DelayRateHz
+            | Self::SweepRangeHz
+            | Self::SweepRateHz => Analyzer::Motion,
             Self::Steady | Self::Change | Self::Overshoot | Self::SettlingFrames => Analyzer::Step,
         })
     }
@@ -87,6 +97,9 @@ impl Scalar {
         let impulse = || analysis.impulse.as_ref()?.output(channel.channel);
         let repeat = || impulse()?.repeat_fit();
         let modulation = || analysis.modulation.as_ref()?.output(channel.channel);
+        let motion = || analysis.motion.as_ref()?.output(channel.channel);
+        let delay = || motion()?.single_delay();
+        let sweep = || motion()?.single_notch();
         let step = || analysis.step.as_ref()?.output(channel.channel);
         let value = match self {
             Self::GainDb => match fits {
@@ -120,6 +133,11 @@ impl Scalar {
             Self::FrequencyDepthHz => modulation()?.frequency.as_ref()?.depth,
             Self::PhaseRateHz => modulation()?.phase.as_ref()?.rate_hz,
             Self::PhaseDepthRad => modulation()?.phase.as_ref()?.depth,
+            Self::DelayCenterMs => delay()?.center_ms,
+            Self::DelayExcursionMs => delay()?.excursion_ms,
+            Self::DelayRateHz => delay()?.cycle.rate_hz,
+            Self::SweepRateHz => sweep()?.cycle.rate_hz,
+            Self::SweepRangeHz => sweep()?.range_hz,
             Self::SettlingFrames => step()?.settling_frames? as f64,
             Self::Overshoot => step()?.overshoot?,
             Self::Change => step()?.change?,
@@ -136,6 +154,7 @@ pub enum RequiredSignal {
     Step,
     Envelope,
     Modulation,
+    Motion,
     Noise,
 }
 
@@ -146,6 +165,7 @@ impl RequiredSignal {
             (Self::Impulse, Probe::Impulse(_))
                 | (Self::Step, Probe::Step(_))
                 | (Self::Modulation, Probe::Modulation(_))
+                | (Self::Motion, Probe::Motion(_))
                 | (Self::Envelope, Probe::Envelope(_))
                 | (Self::Noise, Probe::Noise(_))
         )
@@ -159,6 +179,7 @@ impl Analyzer {
             Self::Impulse => Some(RequiredSignal::Impulse),
             Self::Step => Some(RequiredSignal::Step),
             Self::Modulation => Some(RequiredSignal::Modulation),
+            Self::Motion => Some(RequiredSignal::Motion),
             Self::Envelope => Some(RequiredSignal::Envelope),
             Self::Response => Some(RequiredSignal::Noise),
         }
@@ -298,12 +319,17 @@ impl Metric {
                 metric: AmplitudeDepthPercent,
             } => ("%", "percentage points"),
             Self::Scalar {
-                metric: AmplitudeRateHz | FrequencyRateHz | PhaseRateHz | FrequencyDepthHz,
+                metric:
+                    AmplitudeRateHz | FrequencyRateHz | PhaseRateHz | FrequencyDepthHz | DelayRateHz
+                    | SweepRateHz | SweepRangeHz,
             } => ("Hz", "Hz"),
             Self::Scalar {
                 metric: PhaseDepthRad,
             } => ("rad", "rad"),
-            Self::Timing {
+            Self::Scalar {
+                metric: DelayCenterMs | DelayExcursionMs,
+            }
+            | Self::Timing {
                 metric: TimingMetric::DurationMs,
                 ..
             } => ("ms", "ms"),

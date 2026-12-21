@@ -33,6 +33,7 @@ enum Signal {
     Step(crate::step::Step),
     Envelope(crate::envelope::Envelope),
     Modulation(crate::modulation::Modulation),
+    Motion(crate::motion::Motion),
 }
 
 #[derive(Deserialize)]
@@ -74,6 +75,7 @@ pub(super) fn prepare(id: String, settings: Settings, fields: Mapping) -> Result
         Signal::Impulse(pulse) => Probe::Impulse(pulse),
         Signal::Step(step) => Probe::Step(step),
         Signal::Modulation(p) => Probe::Modulation(p),
+        Signal::Motion(p) => Probe::Motion(p),
         Signal::Envelope(envelope) => Probe::Envelope(envelope),
     };
     let mut plan = Plan::new(settings, probe)?;

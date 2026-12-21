@@ -663,6 +663,7 @@ impl Reading {
                     Probe::Delay { input, .. } => print!("  delay · {input} input only"),
                     Probe::Step(step) => print!("  {step}"),
                     Probe::Modulation(p) => print!("  {p}"),
+                    Probe::Motion(p) => print!("  {p}"),
                     Probe::Envelope(envelope) => print!("  {envelope}"),
                     Probe::Noise(n) => print!(
                         "  {:?} noise seed {} at {} dBFS RMS",

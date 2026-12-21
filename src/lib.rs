@@ -15,6 +15,7 @@ pub mod impulse;
 pub mod lines;
 pub mod measurement;
 pub mod modulation;
+pub mod motion;
 pub mod noise;
 pub mod phase;
 pub mod probe;

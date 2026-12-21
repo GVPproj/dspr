@@ -90,7 +90,8 @@ for variant in delay crash-in-process crash-on-destroy hang-in-process hang-on-s
 done
 for DSPR_DELAY in zero right-half delay37 hidden37 noise infinity drift nonfinite multi instrument mixed \
     gain level rounded unreadable level-drift level-display-drift level-readonly level-units level-gated \
-    lowpass eq compressor timing slow tremolo autopan vibrato cubic cubic-strong cubic-noise \
+    lowpass eq compressor timing slow tremolo autopan vibrato \
+    chorus chorus-shallow flanger phaser phaser-fast cubic cubic-strong cubic-noise \
     echo echo-inverted echo-shifted multitap ping-pong independent output-eq output-eq-right; do
     build delay
     bundle delay "$DSPR_DELAY"
