@@ -223,3 +223,23 @@ fn bad_files_and_requests_fail_before_loading_a_plugin() {
         .unwrap();
     reject(&path, &[], "frame_budget");
 }
+
+#[test]
+fn rejects_unsupported_float_metadata_with_the_chunk_id_and_offset() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("float.wav");
+    float(&path, 1, &[0.1; 48]);
+    let mut bytes = fs::read(&path).unwrap();
+    let at = bytes.windows(4).position(|c| c == b"data").unwrap();
+    bytes.splice(at..at, *b"fact\x04\0\0\0\x30\0\0\0");
+    let size = (bytes.len() - 8) as u32;
+    bytes[4..8].copy_from_slice(&size.to_le_bytes());
+    fs::write(&path, bytes).unwrap();
+    let err = Plan::wav(&path, OPTIONS).unwrap_err();
+    assert_eq!(err.kind, "invalid_wav");
+    assert!(
+        err.message.contains("fact") && err.message.contains(&at.to_string()),
+        "{}",
+        err.message
+    );
+}

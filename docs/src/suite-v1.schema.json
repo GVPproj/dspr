@@ -3,7 +3,10 @@
   "title": "dspr test v1 YAML suite",
   "type": "object", "additionalProperties": false,
   "required": ["version", "plugin", "tests"],
-  "if": { "properties": { "tests": { "contains": { "required": ["expect_delay"] } } } },
+  "if": { "properties": { "tests": { "contains": { "anyOf": [
+    { "required": ["expect_delay"] },
+    { "required": ["signal"], "properties": { "signal": { "required": ["input"], "properties": { "type": { "const": "motion" } } } } }
+  ] } } } },
   "then": { "properties": { "layout": { "const": "stereo" } } },
   "properties": {
     "version": { "const": 1 },
@@ -26,6 +29,26 @@
     },
     "tests": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/case" } }
   },
+  "allOf": [{
+    "if": { "required": ["layout"], "properties": { "layout": { "const": "mono" } } },
+    "then": { "properties": { "tests": { "items": { "properties": {
+      "trajectory": { "properties": { "input": { "const": "mono" }, "output": { "const": "mono" } } },
+      "expect": { "patternProperties": { "^trajectory_": { "properties": { "channel": { "const": "mono" } } } } }
+    } } } } },
+    "else": { "properties": { "tests": { "items": {
+      "if": { "required": ["trajectory"] },
+      "then": {
+        "properties": {
+          "trajectory": { "properties": { "input": { "enum": ["left", "right"] }, "output": { "enum": ["left", "right"] } } },
+          "fft": false,
+          "expect": { "patternProperties": { "^trajectory_": { "required": ["channel"] } } }
+        },
+        "if": { "properties": { "trajectory": { "required": ["output"], "properties": { "output": { "const": "right" } } } } },
+        "then": { "properties": { "expect": { "patternProperties": { "^trajectory_": { "properties": { "channel": { "const": "right" } } } } } } },
+        "else": { "properties": { "expect": { "patternProperties": { "^trajectory_": { "properties": { "channel": { "const": "left" } } } } } } }
+      }
+    } } } }
+  }],
   "$defs": {
     "case": {
       "type": "object", "unevaluatedProperties": false,
@@ -45,7 +68,7 @@
     "named_case": {
       "required": ["probe"],
       "properties": {
-        "expect": { "allOf": [{ "$ref": "#/$defs/no_timing" }, { "$ref": "#/$defs/no_step" }, { "$ref": "#/$defs/no_modulation" }, { "$ref": "#/$defs/no_motion" }] },
+        "expect": { "allOf": [{ "$ref": "#/$defs/no_timing" }, { "$ref": "#/$defs/no_step" }, { "$ref": "#/$defs/no_modulation" }, { "$ref": "#/$defs/no_motion" }, { "$ref": "#/$defs/no_trajectory" }] },
         "probe": { "enum": ["tone", "silence", "response", "transfer"] },
         "frequency_hz": { "$ref": "#/$defs/frequency", "default": 1000 },
         "level_dbfs_peak": { "$ref": "#/$defs/level", "default": -18 },
@@ -118,6 +141,7 @@
         "offset_frames": { "type": "integer", "minimum": 0, "exclusiveMaximum": 2880000 },
         "amplitude": { "type": "number", "minimum": -1, "maximum": 1, "not": { "const": 0 } },
         "threshold": { "type": "number", "exclusiveMinimum": 0 },
+        "preview_thresholds": { "type": "array", "maxItems": 4, "uniqueItems": true, "items": { "type": "number", "exclusiveMinimum": 0 } },
         "expect_delay": {
           "type": "object", "minProperties": 1,
           "propertyNames": { "$ref": "#/$defs/delay_metric" },
@@ -128,15 +152,15 @@
         }
       }
     },
-    "delay_metric": { "enum": ["alternating", "first_crossed", "delay_spacing_frames", "low_db_per_repeat", "high_db_per_repeat"] },
+    "delay_metric": { "enum": ["same_returns", "cross_returns", "alternating", "first_crossed", "delay_spacing_frames", "low_db_per_repeat", "high_db_per_repeat"] },
     "signal_case": {
       "required": ["signal", "analyze"],
-      "anyOf": [{ "required": ["expect"] }, { "required": ["expect_bins"] }, { "required": ["expect_transitions"] }],
+      "anyOf": [{ "required": ["expect"] }, { "required": ["expect_bins"] }, { "required": ["expect_steps"] }, { "required": ["expect_transitions"] }],
       "properties": {
         "signal": { "$ref": "#/$defs/signal" },
         "analyze": {
           "type": "array", "minItems": 1, "uniqueItems": true,
-          "items": { "enum": ["rms", "peak", "dc", "response", "impulse", "step", "envelope", "modulation", "motion"] }
+          "items": { "enum": ["rms", "peak", "dc", "trajectory", "response", "impulse", "step", "steps", "envelope", "modulation", "motion"] }
         },
         "expect": { "properties": { "gain_db": false } }
       },
@@ -151,9 +175,32 @@
       },
       "allOf": [
         {
+          "if": { "properties": { "analyze": { "contains": { "const": "trajectory" } } } },
+          "then": { "required": ["trajectory"], "properties": {
+            "signal": { "properties": { "type": { "const": "noise" } } },
+            "trajectory": { "type": "object", "additionalProperties": false,
+      "properties": {
+        "input": { "enum": ["mono", "left", "right"] }, "output": { "enum": ["mono", "left", "right"] },
+        "window_frames": { "type": "integer", "minimum": 256, "maximum": 8192 },
+        "hop_frames": { "type": "integer", "minimum": 1, "maximum": 8192 },
+        "min_lag_frames": { "type": "integer", "minimum": 0, "maximum": 32768 },
+        "max_lag_frames": { "type": "integer", "minimum": 1, "maximum": 32768 },
+        "candidates": { "type": "integer", "minimum": 1, "maximum": 8 }
+      } }
+          } },
+          "else": { "properties": { "expect": { "$ref": "#/$defs/no_trajectory" } } }
+        },
+        {
           "if": { "properties": { "analyze": { "contains": { "const": "impulse" } } } },
           "then": { "properties": { "signal": { "properties": { "type": { "const": "impulse" } } } } },
           "else": { "properties": { "expect": { "$ref": "#/$defs/no_timing" } } }
+        },
+        {
+          "if": { "properties": { "analyze": { "contains": { "const": "steps" } } } },
+          "then": { "properties": {
+            "signal": { "properties": { "type": { "const": "steps" } } },
+            "expect_steps": { "type": "array", "minItems": 1, "maxItems": 256, "uniqueItems": true, "items": { "$ref": "#/$defs/steps_rule" } }
+          } }
         },
         {
           "if": { "properties": { "analyze": { "contains": { "const": "step" } } } },
@@ -198,6 +245,8 @@
     "no_timing": { "properties": { "residual_delay_frames": false, "tail_duration_frames": false, "repeat_spacing_frames": false, "repeat_gain": false, "decay_db_per_repeat": false } },
     "no_step": { "properties": { "settling_frames": false, "overshoot": false, "change": false, "steady": false } },
     "no_modulation": { "propertyNames": { "not": { "$ref": "#/$defs/modulation_metric" } } },
+    "trajectory_metric": { "enum": ["trajectory_ratio", "trajectory_jump_frames"] },
+    "no_trajectory": { "propertyNames": { "not": { "$ref": "#/$defs/trajectory_metric" } } },
     "no_motion": { "propertyNames": { "not": { "$ref": "#/$defs/motion_metric" } } },
     "signal": {
       "oneOf": [
@@ -210,6 +259,16 @@
             "amplitude": { "type": "number", "minimum": -1, "maximum": 1, "not": { "const": 0 } },
             "threshold": { "type": "number", "exclusiveMinimum": 0 },
             "hold_frames": { "type": "integer", "minimum": 1 }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["type", "frequencies_hz", "level_dbfs_peak", "discard_frames"],
+          "properties": {
+            "type": { "const": "steps" },
+            "frequencies_hz": { "type": "array", "minItems": 2, "maxItems": 256, "items": { "$ref": "#/$defs/frequency" } },
+            "level_dbfs_peak": { "type": "number", "exclusiveMinimum": -120, "maximum": 0 },
+            "discard_frames": { "type": "integer", "minimum": 0, "exclusiveMaximum": 1440000 }
           }
         },
         {
@@ -251,6 +310,7 @@
           "required": ["type", "window_frames", "level_dbfs_peak"],
           "properties": {
             "type": { "const": "motion" },
+            "input": { "enum": ["left", "right"] },
             "window_frames": { "type": "integer", "minimum": 256, "maximum": 16384, "multipleOf": 2 },
             "level_dbfs_peak": { "type": "number", "exclusiveMinimum": -100, "maximum": 0 }
           }
@@ -300,6 +360,16 @@
         "coherence": { "$ref": "#/$defs/rule" }
       }
     },
+    "steps_rule": {
+      "type": "object", "additionalProperties": false,
+      "required": ["step"],
+      "anyOf": [{ "required": ["rms_gain_db"] }, { "required": ["fundamental_gain_db"] }],
+      "properties": {
+        "step": { "type": "integer", "minimum": 1, "maximum": 256 },
+        "rms_gain_db": { "$ref": "#/$defs/rule" },
+        "fundamental_gain_db": { "$ref": "#/$defs/rule" }
+      }
+    },
     "transition_selector": {
       "required": ["repetition", "transition"],
       "properties": {
@@ -331,12 +401,13 @@
     },
     "metric": { "anyOf": [
       { "enum": ["gain_db", "peak", "rms", "peak_dbfs", "rms_dbfs", "dc_offset", "residual_delay_frames", "tail_duration_frames", "repeat_spacing_frames", "repeat_gain", "decay_db_per_repeat", "settling_frames", "overshoot", "change", "steady"] },
-      { "$ref": "#/$defs/modulation_metric" }, { "$ref": "#/$defs/motion_metric" }
+      { "$ref": "#/$defs/trajectory_metric" }, { "$ref": "#/$defs/modulation_metric" }, { "$ref": "#/$defs/motion_metric" }
     ] },
-    "motion_metric": { "anyOf": [{ "$ref": "#/$defs/motion_delay_metric" }, { "$ref": "#/$defs/motion_sweep_metric" }] },
+    "motion_metric": { "anyOf": [{ "$ref": "#/$defs/motion_delay_metric" }, { "$ref": "#/$defs/motion_sweep_metric" }, { "$ref": "#/$defs/motion_route_metric" }] },
+    "motion_route_metric": { "enum": ["motion_prompt_gain", "motion_return_fraction"] },
     "motion_delay_metric": { "enum": ["delay_center_ms", "delay_excursion_ms", "delay_rate_hz"] },
     "motion_sweep_metric": { "enum": ["sweep_range_hz", "sweep_rate_hz"] },
-    "modulation_metric": { "enum": ["amplitude_rate_hz", "amplitude_depth_percent", "frequency_rate_hz", "frequency_depth_hz", "phase_rate_hz", "phase_depth_rad"] },
+    "modulation_metric": { "enum": ["amplitude_rate_hz", "amplitude_depth_percent", "frequency_rate_hz", "frequency_depth_hz", "phase_rate_hz", "phase_depth_rad", "pitch_hz", "pitch_cents"] },
     "channel": { "enum": ["mono", "left", "right"] },
     "rule": {
       "type": "object", "additionalProperties": false,

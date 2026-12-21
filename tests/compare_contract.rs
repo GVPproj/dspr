@@ -124,6 +124,43 @@ fn stereo_null_requires_complete_observations_and_ordered_results() {
     }
 }
 
+#[test]
+fn window_contract_preserves_stereo_nulls_and_forbids_spurious_crossings() {
+    let mut doc = tone();
+    let silent = &doc["channels"][0]["residual"];
+    let levels = &doc["reference"]["channels"][0]["output"];
+    let summary = |channel| json!({"channel":channel,"first_above_frame":null,"worst_frame":24000,"worst_rms":0});
+    let channel =
+        |name| json!({"channel":name,"reference":levels,"candidate":levels,"residual":silent});
+    let mid = json!({"mid":levels,"side":silent,"side_mid_ratio":0,"unavailable":null});
+    doc["windows"] = json!({
+        "window_frames":24000,"hop_frames":24000,"residual_threshold_dbfs":-60,"stereo_unavailable":null,
+        "channels":[summary("left"),summary("right")],
+        "rows":[{"frames":doc["reference"]["measurement"],"partial":false,
+            "channels":[channel("left"),channel("right")],
+            "stereo":{"reference":mid,"candidate":mid,
+                "residual":{"mid":silent,"side":silent,"side_mid_ratio":null,"unavailable":"silent_mid"}}
+        }]
+    });
+    COMPARE.validate(&doc).unwrap();
+    reject_mutations(
+        &doc,
+        &[
+            ("/windows/channels/0/first_above_frame", json!(24000)),
+            ("/windows/rows/0/stereo", Value::Null),
+            ("/windows/rows/0/stereo/reference/side_mid_ratio", json!(1)),
+            ("/windows/rows/0/channels/1/channel", json!("left")),
+        ],
+    );
+    reject_missing(
+        &doc,
+        &[
+            "/windows/rows/0/partial",
+            "/windows/rows/0/stereo/residual/unavailable",
+        ],
+    );
+}
+
 fn gain_endpoint() -> Value {
     json!({"mode":"normalized", "request":"Gain=1", "id":0, "units":"units"})
 }

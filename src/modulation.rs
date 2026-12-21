@@ -3,7 +3,9 @@
 //! gives no information about the unknown number of whole turns of delay.
 
 pub(crate) mod cycle;
+mod pitch;
 pub use cycle::{Cycle, Unit};
+pub use pitch::{Pitch, PitchUnavailable, Shift};
 
 use crate::host::Diagnostic;
 use crate::phase::principal;
@@ -55,7 +57,11 @@ pub struct Stereo {
 #[derive(Debug, Serialize)]
 pub struct Output {
     pub channel: &'static str,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub compact: bool,
     pub points: Vec<Point>,
+    #[serde(skip_serializing_if = "Pitch::implicit")]
+    pub pitch: Pitch,
     pub amplitude: Option<Cycle>,
     pub frequency: Option<Cycle>,
     pub phase: Option<Cycle>,
@@ -131,7 +137,7 @@ impl Modulation {
                     })
                     .collect();
                 unwrap_phase_and_differentiate(&mut points, point_rate);
-                Output::new(channel, points, point_rate)
+                Output::new(channel, points, point_rate, self.frequency_hz)
             })
             .collect();
         let stereo = match outputs.as_slice() {
@@ -257,7 +263,7 @@ fn unwrap_phase_and_differentiate(points: &mut [Point], point_rate: f64) {
 }
 
 impl Output {
-    fn new(channel: &'static str, points: Vec<Point>, rate: f64) -> Self {
+    fn new(channel: &'static str, points: Vec<Point>, rate: f64, carrier_hz: f64) -> Self {
         // A fit must cover the whole trajectory. The centered derivative has
         // no samples at either edge even for a perfectly continuous carrier.
         let fit = |slice: &[Point], read: fn(&Point) -> Option<f64>, unit| {
@@ -275,6 +281,8 @@ impl Output {
             .and_then(|inner| fit(inner, |p| p.deviation_hz, Unit::Hz));
         Self {
             channel,
+            compact: false,
+            pitch: Pitch::estimate(&points, carrier_hz, rate),
             points,
             amplitude,
             frequency,
@@ -300,6 +308,20 @@ impl Capture {
                 o.points.len(),
                 o.points.iter().filter(|p| p.phase_rad.is_some()).count()
             );
+            let pitch = &o.pitch;
+            print!(
+                "    pitch: {}/{} valid, longest run {} points",
+                pitch.valid_points, pitch.total_points, pitch.longest_run_points
+            );
+            if let (Some(hz), Some(cents), Some(mad)) =
+                (pitch.median_hz, pitch.median_cents, pitch.mad_hz)
+            {
+                print!(", median {hz:+.5} Hz ({cents:+.5} cents), MAD {mad:.5} Hz");
+            }
+            match pitch.unavailable {
+                None => println!(", stable"),
+                Some(reason) => println!(", no stable shift ({reason})"),
+            }
             for (name, fit) in [
                 ("amplitude", &o.amplitude),
                 ("frequency", &o.frequency),

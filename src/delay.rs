@@ -1,6 +1,10 @@
 //! Stereo delay: one independent observation per input, one timeline per
 //! observation. Measure compact packets, not the peak of an assumed dry path.
 
+mod details;
+pub use details::{Details, Options, Preview, PreviewReturn, Request};
+mod cluster;
+pub use cluster::Cluster;
 mod run;
 pub use run::Report;
 
@@ -12,7 +16,7 @@ use serde::Serialize;
 use std::fmt;
 use std::ops::Range;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, serde::Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum Side {
     Left,
@@ -75,6 +79,8 @@ pub struct Capture {
     pub input: Side,
     pub stimulus_frame: usize,
     pub removed_frames: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<Box<Details>>,
     pub tap_separation_frames: usize,
     pub low_hz: [f64; 2],
     pub high_hz: [f64; 2],
@@ -87,6 +93,12 @@ pub struct Capture {
 #[derive(Serialize)]
 pub struct Path {
     pub channel: Side,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt_gain: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<Cluster>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<Reason>,
     pub status: Status,
     pub returns: usize,
 }
@@ -94,6 +106,8 @@ pub struct Path {
 #[derive(Serialize)]
 pub struct Return {
     pub channel: Side,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cluster: Option<Box<Cluster>>,
     pub onset_frame: usize,
     pub delay_frames: usize,
     pub peak: Marker,
@@ -226,8 +240,9 @@ impl Return {
 }
 
 impl Delay {
-    pub(crate) fn analyze(
+    fn detect(
         self,
+        details: bool,
         input: Side,
         window: Range<usize>,
         rate: u32,
@@ -244,6 +259,11 @@ impl Delay {
         let invalid_audio = samples.contains(&None);
         let mut outputs = Side::BOTH.map(|channel| Path {
             channel,
+            prompt: None,
+            prompt_gain: samples[channel as usize].filter(|_| details).map(|audio| {
+                f64::from(audio[self.offset_frames]) / f64::from(self.impulse().sample())
+            }),
+            unavailable: None,
             status: Status::Absent,
             returns: 0,
         });
@@ -254,6 +274,7 @@ impl Delay {
             let Some(echoes) = output.echoes else {
                 if output.status == impulse::Status::InvalidAudio {
                     outputs[index].status = Status::InvalidAudio;
+                    outputs[index].unavailable = details.then_some(Reason::InvalidAudio);
                 }
                 continue;
             };
@@ -265,10 +286,19 @@ impl Delay {
                     early |= tap.kind == Kind::Early;
                     // A prompt and a second spike inside one cluster are
                     // not evidence of an absent path.
-                    if tap.kind == Kind::Early
-                        || !self.compact(&tap, samples[index].unwrap(), window.start, separation)
-                    {
+                    let audio = samples[index].unwrap();
+                    let compact = self.compact(&tap, audio, window.start, separation);
+                    if details && tap.kind == Kind::Prompt {
+                        outputs[index].prompt = Some(cluster(&tap, audio, window.start, !compact));
+                    }
+                    if tap.kind == Kind::Early || !compact {
                         outputs[index].status = Status::Unresolved;
+                        outputs[index].unavailable =
+                            details.then_some(if tap.kind == Kind::Early {
+                                Reason::EarlyActivity
+                            } else {
+                                Reason::AmbiguousCluster
+                            });
                     }
                 }
             }
@@ -287,11 +317,12 @@ impl Delay {
                     .is_some_and(|(_, next)| next.active.start < end + separation);
             previous_end = previous_end.max(end);
             let audio = samples[*index].expect("detected output has samples");
+            let compact = self.compact(tap, audio, window.start, separation);
             let gate = if overlap {
                 Err(Reason::Overlap)
             } else if onset < window.start + separation || end + separation > window.end {
                 Err(Reason::CaptureLimit)
-            } else if !self.compact(tap, audio, window.start, separation) {
+            } else if !compact {
                 Err(Reason::AmbiguousCluster)
             } else if tap.marker.amplitude.abs() < 4. * self.threshold {
                 Err(Reason::Weak)
@@ -301,6 +332,7 @@ impl Delay {
             };
             let mut event = Return {
                 channel: path.channel,
+                cluster: details.then(|| Box::new(cluster(tap, audio, window.start, !compact))),
                 onset_frame: onset,
                 delay_frames: onset - stimulus_frame,
                 peak: tap.marker,
@@ -316,6 +348,9 @@ impl Delay {
             match gate {
                 Err(reason) => {
                     path.status = Status::Unresolved;
+                    if details {
+                        path.unavailable.get_or_insert(reason);
+                    }
                     event.unavailable = Some(reason);
                 }
                 Ok(range) => {
@@ -341,6 +376,7 @@ impl Delay {
         };
         Capture {
             input,
+            details: None,
             stimulus_frame,
             removed_frames,
             tap_separation_frames: separation,
@@ -365,6 +401,16 @@ impl Delay {
             && active[..=peak].windows(2).all(|s| s[0].abs() <= s[1].abs())
             && active[peak..].windows(2).all(|s| s[0].abs() >= s[1].abs())
     }
+}
+
+fn cluster(tap: &Tap, audio: &[f32], start: usize, ambiguous: bool) -> Cluster {
+    Cluster::measure(
+        tap.active.start,
+        &audio[tap.active.start - start..tap.active.end - start],
+        tap.marker.frame,
+        tap.gain,
+        ambiguous,
+    )
 }
 
 fn fit(input: Side, events: &[Return], rate: u32) -> Result<Fit, Reason> {
@@ -432,6 +478,31 @@ impl Capture {
                 "  {input} → {}: {} · {} returns",
                 path.channel, path.status, path.returns
             );
+            if let Some(gain) = path.prompt_gain {
+                println!("    prompt {gain:+.6} linear");
+            }
+        }
+        if let Some(details) = &self.details {
+            if let Some([lo, hi]) = details.supported_lag_frames {
+                println!(
+                    "  isolated lag {lo}–{hi} frames · {} overlapping returns",
+                    details.overlap
+                );
+            }
+            if let Some(ms) = details.suggested_measure_ms {
+                println!(
+                    "  capture ended inside a guard; try --measure-ms {}",
+                    ms.ceil()
+                );
+            }
+            for p in &details.previews {
+                for o in &p.outputs {
+                    println!(
+                        "  preview {} · {input} → {}: {} · {} returns",
+                        p.threshold, o.channel, o.status, o.returns
+                    );
+                }
+            }
         }
         let db = |v: Option<f64>| v.map_or_else(|| "—".into(), |x| format!("{x:+.4}"));
         println!(
@@ -443,6 +514,12 @@ impl Capture {
                 "    +{} frames → {} · peak {:+.4} dB",
                 event.delay_frames, event.channel, event.peak_gain_db
             );
+            if let Some(cluster) = &event.cluster {
+                print!(
+                    " · {:+.6} linear · frames {}..{}",
+                    cluster.strength, cluster.gate.start, cluster.gate.end
+                );
+            }
             if let Some(reason) = event.unavailable {
                 println!(" · {reason}");
             } else {

@@ -28,6 +28,8 @@ metrics!(Scalar {
     Peak => "peak",
     PeakDbfs => "peak_dbfs",
     DcOffset => "dc_offset",
+    TrajectoryRatio => "trajectory_ratio",
+    TrajectoryJumpFrames => "trajectory_jump_frames",
     ResidualDelayFrames => "residual_delay_frames",
     TailDurationFrames => "tail_duration_frames",
     RepeatSpacingFrames => "repeat_spacing_frames",
@@ -39,6 +41,10 @@ metrics!(Scalar {
     FrequencyDepthHz => "frequency_depth_hz",
     PhaseRateHz => "phase_rate_hz",
     PhaseDepthRad => "phase_depth_rad",
+    PitchHz => "pitch_hz",
+    PitchCents => "pitch_cents",
+    MotionPromptGain => "motion_prompt_gain",
+    MotionReturnFraction => "motion_return_fraction",
     DelayCenterMs => "delay_center_ms",
     DelayExcursionMs => "delay_excursion_ms",
     DelayRateHz => "delay_rate_hz",
@@ -50,6 +56,8 @@ metrics!(Scalar {
     SettlingFrames => "settling_frames",
 });
 metrics!(DelayMetric {
+    SameReturns => "same_returns",
+    CrossReturns => "cross_returns",
     Alternating => "alternating",
     FirstCrossed => "first_crossed",
     DelaySpacingFrames => "delay_spacing_frames",
@@ -57,6 +65,7 @@ metrics!(DelayMetric {
     HighDbPerRepeat => "high_db_per_repeat",
 });
 metrics!(BinMetric { ResponseGainDb => "response_gain_db", Coherence => "coherence" });
+metrics!(StepsMetric { Rms => "rms_gain_db", Fundamental => "fundamental_gain_db" });
 metrics!(TimingMetric { DurationMs => "duration_ms", OvershootDb => "overshoot_db" });
 
 impl Scalar {
@@ -66,6 +75,7 @@ impl Scalar {
             Self::Rms | Self::RmsDbfs => Analyzer::Rms,
             Self::Peak | Self::PeakDbfs => Analyzer::Peak,
             Self::DcOffset => Analyzer::Dc,
+            Self::TrajectoryRatio | Self::TrajectoryJumpFrames => Analyzer::Trajectory,
             Self::ResidualDelayFrames
             | Self::TailDurationFrames
             | Self::RepeatSpacingFrames
@@ -76,8 +86,12 @@ impl Scalar {
             | Self::FrequencyRateHz
             | Self::FrequencyDepthHz
             | Self::PhaseRateHz
-            | Self::PhaseDepthRad => Analyzer::Modulation,
-            Self::DelayCenterMs
+            | Self::PhaseDepthRad
+            | Self::PitchHz
+            | Self::PitchCents => Analyzer::Modulation,
+            Self::MotionPromptGain
+            | Self::MotionReturnFraction
+            | Self::DelayCenterMs
             | Self::DelayExcursionMs
             | Self::DelayRateHz
             | Self::SweepRangeHz
@@ -115,6 +129,16 @@ impl Scalar {
             Self::Rms => levels.rms,
             Self::Peak => levels.peak,
             Self::DcOffset => levels.dc_offset,
+            Self::TrajectoryRatio | Self::TrajectoryJumpFrames => {
+                let capture = analysis
+                    .trajectory
+                    .as_ref()
+                    .filter(|c| c.output == channel.channel)?;
+                match self {
+                    Self::TrajectoryRatio => capture.single_ratio()?,
+                    _ => capture.single_jump_frames()?,
+                }
+            }
             Self::ResidualDelayFrames => impulse()?.arrival?.delay_frames as f64,
             Self::TailDurationFrames => {
                 let output = impulse()?;
@@ -133,6 +157,10 @@ impl Scalar {
             Self::FrequencyDepthHz => modulation()?.frequency.as_ref()?.depth,
             Self::PhaseRateHz => modulation()?.phase.as_ref()?.rate_hz,
             Self::PhaseDepthRad => modulation()?.phase.as_ref()?.depth,
+            Self::PitchHz => modulation()?.pitch.stable?.hz,
+            Self::PitchCents => modulation()?.pitch.stable?.cents,
+            Self::MotionPromptGain => motion()?.prompt_gain()?,
+            Self::MotionReturnFraction => motion()?.return_fraction()?,
             Self::DelayCenterMs => delay()?.center_ms,
             Self::DelayExcursionMs => delay()?.excursion_ms,
             Self::DelayRateHz => delay()?.cycle.rate_hz,
@@ -152,6 +180,7 @@ impl Scalar {
 pub enum RequiredSignal {
     Impulse,
     Step,
+    Steps,
     Envelope,
     Modulation,
     Motion,
@@ -164,6 +193,7 @@ impl RequiredSignal {
             (self, probe),
             (Self::Impulse, Probe::Impulse(_))
                 | (Self::Step, Probe::Step(_))
+                | (Self::Steps, Probe::Steps)
                 | (Self::Modulation, Probe::Modulation(_))
                 | (Self::Motion, Probe::Motion(_))
                 | (Self::Envelope, Probe::Envelope(_))
@@ -178,10 +208,11 @@ impl Analyzer {
             Self::Rms | Self::Peak | Self::Dc => None,
             Self::Impulse => Some(RequiredSignal::Impulse),
             Self::Step => Some(RequiredSignal::Step),
+            Self::Steps => Some(RequiredSignal::Steps),
             Self::Modulation => Some(RequiredSignal::Modulation),
             Self::Motion => Some(RequiredSignal::Motion),
             Self::Envelope => Some(RequiredSignal::Envelope),
-            Self::Response => Some(RequiredSignal::Noise),
+            Self::Response | Self::Trajectory => Some(RequiredSignal::Noise),
         }
     }
 
@@ -191,6 +222,10 @@ impl Analyzer {
             Self::Response => (
                 "expect_bins",
                 BinMetric::ALL.iter().map(|m| m.name()).collect(),
+            ),
+            Self::Steps => (
+                "expect_steps",
+                StepsMetric::ALL.iter().map(|m| m.name()).collect(),
             ),
             Self::Envelope => (
                 "expect_transitions",
@@ -221,6 +256,10 @@ pub(super) enum Metric {
         metric: BinMetric,
         frequency_hz: f64,
         bin: usize,
+    },
+    Steps {
+        metric: StepsMetric,
+        step: usize,
     },
     Timing {
         metric: TimingMetric,
@@ -283,6 +322,7 @@ impl Display for Metric {
             Self::Delay { metric } => metric.name(),
             Self::Bin { metric, .. } => metric.name(),
             Self::Timing { metric, .. } => metric.name(),
+            Self::Steps { metric, .. } => metric.name(),
             Self::Distortion(metric) => return metric.fmt(f),
         })
     }
@@ -304,8 +344,20 @@ impl Metric {
                 transition,
                 ..
             } => print!(" {transition:?} (repetition {repetition})"),
+            Self::Steps { step, .. } => print!(" at step {step}"),
             Self::Scalar { .. } | Self::Delay { .. } => {}
         }
+    }
+
+    pub(super) fn needs_pulse_details(self) -> bool {
+        matches!(
+            self,
+            Self::Scalar {
+                metric: Scalar::MotionPromptGain | Scalar::MotionReturnFraction
+            } | Self::Delay {
+                metric: DelayMetric::SameReturns | DelayMetric::CrossReturns
+            }
+        )
     }
 
     pub(super) fn print_value(self, actual: f64, delta: f64) {
@@ -321,8 +373,9 @@ impl Metric {
             Self::Scalar {
                 metric:
                     AmplitudeRateHz | FrequencyRateHz | PhaseRateHz | FrequencyDepthHz | DelayRateHz
-                    | SweepRateHz | SweepRangeHz,
+                    | SweepRateHz | SweepRangeHz | PitchHz,
             } => ("Hz", "Hz"),
+            Self::Scalar { metric: PitchCents } => ("cents", "cents"),
             Self::Scalar {
                 metric: PhaseDepthRad,
             } => ("rad", "rad"),
@@ -341,6 +394,7 @@ impl Metric {
                 metric: BinMetric::ResponseGainDb,
                 ..
             }
+            | Self::Steps { .. }
             | Self::Scalar { metric: GainDb } => ("dB", "dB"),
             Self::Delay {
                 metric: DelayMetric::LowDbPerRepeat | DelayMetric::HighDbPerRepeat,
@@ -382,13 +436,17 @@ impl Metric {
                     .delay
                     .as_ref()
                     .filter(|d| d.input.name() == channel.channel)?;
-                let fit = delay.fit.as_ref()?;
+                let fit = delay.fit.as_ref();
                 match metric {
-                    DelayMetric::Alternating => Some(f64::from(fit.alternating)),
-                    DelayMetric::FirstCrossed => Some(f64::from(fit.first_crossed)),
-                    DelayMetric::DelaySpacingFrames => Some(fit.spacing_frames),
-                    DelayMetric::LowDbPerRepeat => fit.low_db_per_repeat,
-                    DelayMetric::HighDbPerRepeat => fit.high_db_per_repeat,
+                    DelayMetric::SameReturns | DelayMetric::CrossReturns => {
+                        let cross = metric == DelayMetric::CrossReturns;
+                        delay.return_count(cross).map(|n| n as f64)
+                    }
+                    DelayMetric::Alternating => Some(f64::from(fit?.alternating)),
+                    DelayMetric::FirstCrossed => Some(f64::from(fit?.first_crossed)),
+                    DelayMetric::DelaySpacingFrames => Some(fit?.spacing_frames),
+                    DelayMetric::LowDbPerRepeat => fit?.low_db_per_repeat,
+                    DelayMetric::HighDbPerRepeat => fit?.high_db_per_repeat,
                 }
             }
             Self::Bin { metric, bin, .. } => {
@@ -418,6 +476,14 @@ impl Metric {
                 match metric {
                     TimingMetric::DurationMs => timing.duration_ms,
                     TimingMetric::OvershootDb => timing.overshoot_db,
+                }
+            }
+            Self::Steps { metric, step } => {
+                let row = analysis.steps.as_ref()?.rows.get(step - 1)?;
+                let output = row.outputs.iter().find(|o| o.channel == channel.channel)?;
+                match metric {
+                    StepsMetric::Rms => output.rms_gain_db,
+                    StepsMetric::Fundamental => output.fundamental_gain_db,
                 }
             }
             Self::Distortion(metric) => metric.read(channel.channel, analysis),

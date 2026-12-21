@@ -228,6 +228,27 @@ fn rows_have_fixed_coordinates_and_nullable_transfer_only_for_known_gaps() {
 }
 
 #[test]
+fn scalar_grids_preflight_the_carrier_and_reject_noise_or_fft_options() {
+    for (flags, kind) in [
+        ("--scalar pitch-hz --frequency-hz 10", "invalid_frequency"),
+        ("--scalar pitch-hz,pitch-hz", "invalid_grid"),
+        ("--scalar gain-db --fft-length 4800", "usage"),
+        ("--scalar pitch-cents --seed 42", "usage"),
+        ("--level-dbfs-peak -18", "usage"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_dspr"))
+            .args(["grid", "--json", "missing.vst3", "--axis", "Gain=1"])
+            .args(flags.split_whitespace())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["error"]["kind"], kind, "{flags}");
+        GRID.validate(&report).unwrap();
+    }
+}
+
+#[test]
 fn invalid_axis_fails_before_loading_and_has_no_grid() {
     let output = Command::new(env!("CARGO_BIN_EXE_dspr"))
         .args(["grid", "--json", "missing.vst3", "--axis", "Gain"])

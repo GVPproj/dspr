@@ -1,0 +1,10 @@
+version: 1
+plugin: ../target/fixtures/chorus/plughost-test-delay.vst3
+tests:
+  - id: right-return
+    measure_ms: 250
+    signal: {type: motion, input: right, window_frames: 2048, level_dbfs_peak: -12}
+    analyze: [motion]
+    expect:
+      motion_prompt_gain: {channel: right, target: 0.5, tolerance: 0.0001}
+      motion_return_fraction: {channel: right, min: 1}

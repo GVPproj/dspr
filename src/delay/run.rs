@@ -29,6 +29,23 @@ impl Delay {
         controls: Overrides,
         artifacts: &mut Artifacts,
     ) -> Result<Report, Diagnostic> {
+        super::Request {
+            pulse: self,
+            options: Default::default(),
+        }
+        .run(path, class_id, settings, controls, artifacts)
+    }
+}
+
+impl super::Request {
+    pub fn run(
+        self,
+        path: &Path,
+        class_id: Option<&str>,
+        settings: Settings,
+        controls: Overrides,
+        artifacts: &mut Artifacts,
+    ) -> Result<Report, Diagnostic> {
         let requests = controls.requests()?;
         let mut report = Report {
             captures: Vec::new(),

@@ -25,7 +25,9 @@ installed interface. If missing or `no_host`, ask for a hosting build or a repor
   with 1–32 independent `--set` or `--set-normalized` requests. Compare
   `resolved_display`, `initial`, `first_mismatch` and `final_readback`.
   Frame 0 precedes audio. A repeated display needn’t mean equal normalized
-  positions. Check each sample’s `channels` and `first_non_finite`. Verify the
+  positions. Add `--suggest-retry` for a rounded position; a missing
+  `retry.verified_sample` means no normalized probe verified it.
+  Check each sample’s `channels` and `first_non_finite`. Verify the
   intended setting with `measure` before relying on it.
 
 For gain, start with a steady tone in the relevant band, with headroom and
@@ -117,6 +119,15 @@ dspr measure "$plugin" tone --class-id "$class_id" --json
   repetition and `attack` boolean. Report crossings, interval, overshoot and
   resolution. Silent gaps have no gain reference. A longer observation or
   different detector is a separate experiment, not a reason to relax limits.
+- **Steady detune:** use `modulation --pitch --json`. Check
+  `modulation.outputs[].pitch` for signed Hz and
+  cents, MAD, valid fraction and longest run. A median without `stable`
+  isn't a stable offset. No cycle doesn't mean no shift. For fixed settings,
+  `grid --axis normalized:Detune=1,0.95,0.8 --scalar pitch-hz,pitch-cents`
+  requires a verified control; compare effective positions and missing reasons.
+- **Continuous stepped tones:** `measure "$plugin" steps --frequencies-hz 500,1000,500 --discard-frames 480`
+  keeps history. Match discard and measurement ranges, and distinguish total
+  RMS gain from fundamental gain.
 - **Tremolo, autopan and vibrato:** run
   `dspr measure "$plugin" modulation --measure-ms 8000 --json` with the
   approved settings. Allow more than three cycles at up to 20 Hz. Treat
@@ -136,8 +147,20 @@ dspr measure "$plugin" tone --class-id "$class_id" --json
   static response. Preserve gaps, nulls and track changes. Never count tracks
   as voices. Check a second window length for aliasing or overlapping tails.
   Compare `delays` (excursion from center) and `sweeps` (full range)
-  only for supported cycles. Scalar checks need a unique, complete return
+  only for supported cycles. Cycle checks need a unique, complete return
   or notch fit. Pulse offsets vary; use actual timestamps, not nominal hops.
+  Use `motion --input left` then `--input right` in fresh renders. Check
+  signed prompts, gates, overlap and clusters before interpreting routing.
+  Prompt and return-fraction checks need all rows usable, not a cycle.
+  An unresolved return is not an absence.
+  With `delay --preview-thresholds 0.001,0.00001`, report sensitivity
+  separately; don't silently pick the threshold that shows more taps.
+- **Between pulses:** `dspr measure "$plugin" trajectory --seed 42 --input left --output right --json`
+  excites only left. Replace the seed with `--wav "$input"` to keep both
+  channels. Check the lag gate, window and hop, gaps and competing peaks.
+  Report measured rows separately from fitted slopes, ratios and bounded
+  resets. Coexistence doesn't prove crossfading. For summaries only, add
+  `--compact` to modulation, motion or trajectory with `--json`.
 - **Distortion:** match `distortion_plan`, exact drive, channel and order.
   Distinguish dBFS peak from dBc relative to the output fundamental. Unresolved
   lines still contribute to THD+N; excess residual alone doesn’t prove noise.

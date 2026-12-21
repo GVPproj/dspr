@@ -71,7 +71,7 @@ pub enum Measurement {
     #[command(
         after_help = "Example: dspr measure ./Delay.vst3 delay --measure-ms 1600 --threshold 0.00001 --artifacts paths --json"
     )]
-    Delay(crate::delay::Delay),
+    Delay(crate::delay::Request),
     /// Fit fundamental gain at a fixed peak level, one fresh tone per frequency.
     ///
     /// Use --frequencies-hz or all three logarithmic grid options. At most 256

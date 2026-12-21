@@ -1,0 +1,12 @@
+version: 1
+plugin: ../target/fixtures/ramp/plughost-test-delay.vst3
+sample_rate_hz: 48000
+tests:
+  - id: single-reset
+    settle_ms: 3750
+    measure_ms: 500
+    signal: {type: noise, color: white, seed: 42, from_hz: 20, to_hz: 23040, level_dbfs_rms: -18}
+    analyze: [trajectory]
+    trajectory: {input: left, output: left, window_frames: 1024, hop_frames: 256, min_lag_frames: 1, max_lag_frames: 2048, candidates: 3}
+    expect:
+      trajectory_jump_frames: {channel: left, target: -960, tolerance: 2}

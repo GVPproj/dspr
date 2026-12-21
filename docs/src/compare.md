@@ -52,6 +52,89 @@ to this input, window and setup. Randomized effects can differ even between
 fresh instances of the same build. Repeat each build against itself before
 attributing a residual to a code change.
 
+## Find the first changed window
+
+Does the candidate stay close throughout, or diverge late? Start with the
+`invert-late` example. It reverses both channels at frame 96,000 without
+changing their RMS. Use 100 ms windows at 48 kHz:
+
+```sh
+bundle=plughost-test-delay.vst3
+ref=target/fixtures/zero/$bundle
+out=$(mktemp -d)
+dspr compare "$ref" "target/fixtures/invert-late/$bundle" tone \
+  --settle-ms 0 --measure-ms 2500 --window-frames 4800 \
+  --residual-threshold-dbfs -40 --artifacts "$out/late"
+```
+
+On both channels the first **20** windows cancel exactly; the first residual
+above −40 dBFS RMS starts at **96,000**. The final five windows have twice
+the reference RMS (about 0.178 linear). See `case-1-compare-time.svg` in the
+artifact directory. The right panels plot RMS **after subtraction**, not
+the difference in output levels. No files are written without `--artifacts`.
+
+- Add `--window-frames N` to `tone` or `wav FILE` for the same analysis.
+  In `--json`, `channels` still gives the global null. `windows.rows` gives
+  the reference, candidate and residual peak, RMS and signed DC, by channel.
+  Window starts are absolute input frames, including settling. The end is
+  exclusive. `--hop-frames` defaults to N; choose 1 through N. Every start
+  inside the measurement counts, including `partial` ends without padding.
+  Increase the hop if you exceed 8,192 rows or the 28,800,000 frame work
+  budget per channel (row count × the smaller of N and measurement length).
+- `windows.channels[].first_above_frame` is the **window start**, not an
+  exact sample of divergence. The test is strictly above the selected RMS
+  threshold (default −60 dBFS); `null` means none crossed. `worst_frame`
+  is the earliest maximum RMS, including partial windows. Neither is a
+  pass/fail limit. An exact null has `silent: true`, linear zero and null dBFS.
+- `stereo` reports M = (L+R)/2 and S = (L−R)/2 on both builds and their
+  residual. `side_mid_ratio` is linear RMS(S)/RMS(M): zero for pure mid,
+  unavailable (`silent_mid`) for pure side or silence. Mono has no stereo
+  readings (`windows.stereo_unavailable: "mono"`).
+
+## Compare pitch and delay in input time
+
+Use the same strict controls or [explicit map](#pair-controls-on-different-plugins)
+as for a null. Each command renders once per build. Try these from the repo root:
+
+```sh
+bundle=plughost-test-delay.vst3
+ref=target/fixtures/zero/$bundle
+late=target/fixtures/hidden37/$bundle
+dspr compare "$ref" "target/fixtures/delay37/$bundle" modulation --frequency-hz 1000
+dspr compare "$ref" "$late" motion --window-frames 4096 --measure-ms 1000
+dspr compare "$late" "$late" trajectory --seed 73 --input right --output right \
+  --max-lag-frames 96 --window-frames 1024 --hop-frames 256 --residual
+```
+
+1. Declared latency cancels. Expect zero differences in signed pitch
+   deviation (Hz), peak amplitude and phase (shortest signed angle in radians).
+   No cycle fit is necessary. Only supported phases contribute; the centered
+   derivative also needs neighbors. A carrier cannot give absolute delay.
+2. The **pulse peak only** moves +37 frames. `motion_peak_lag_frames`
+   compares the strongest absolute reported peak (including prompt) at each
+   identical pulse frame. Another path at least 1/√2 as strong makes the row
+   unavailable. This does **not** establish a continuous voice, even if every
+   row matches. Inspect each side’s paths for polarity, prompt or changing
+   competitors. Use `--input left` or `--input right` for isolated excitation.
+3. Expect a supported lag near 37 frames on each build and an exact self-null.
+   Replace `--seed 73` with `--wav phrase.wav` for a broadband stereo recording.
+   `--residual` adds the same level and stereo windows without a second render.
+   The trajectory uses complete windows timestamped at their centers; residuals
+   use starts and retain partial ends. A prompt alone or an ambiguous crossing
+   is **not** a supported delayed reading.
+
+Add `--json` for [compare v1](compare-v1.schema.json). `traces` joins each
+input, output `channel` and exact `frame`, never track IDs. Each `reading`
+keeps both values, signed candidate-minus-reference `delta` and missing
+reasons. `total` counts the union of timestamps. `eligible` excludes only
+common derivative endpoints or truncated lag history; missing timestamps,
+weak evidence and ambiguity still count against coverage. `matched` counts
+paired readings. `errors` describes their absolute differences: median,
+nearest-rank p95 and earliest worst frame. No matches means null errors.
+If **any** trace has no matches or less than 95% eligible coverage, dspr
+keeps partial evidence but exits **2** (`low_coverage`). Don’t score these
+runs as successes. `--artifacts DIR` plots the same readings and gaps.
+
 ## Try a custom signal
 
 A centered tone can’t expose a channel swap. Make a four-frame stereo

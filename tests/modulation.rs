@@ -57,6 +57,57 @@ fn near(actual: f64, target: f64, tolerance: f64) {
 }
 
 #[test]
+fn opposite_steady_shifts_need_no_periodic_fit() {
+    let c = capture_at(48000, 8000., 500., 1000., |ch, t| {
+        (0.125, TAU * [5., -5.][ch] * t)
+    });
+    for (o, (hz, cents)) in c.outputs.iter().zip([(5., 8.6346), (-5., -8.678)]) {
+        assert!(o.frequency.is_none() && o.phase.is_none());
+        assert_eq!(o.points[0].frame, 24240);
+        let p = &o.pitch;
+        assert_eq!(p.carrier_hz, 1000.);
+        assert_eq!(
+            (p.valid_points, p.total_points, p.longest_run_points),
+            (3993, 3995, 3993)
+        );
+        near(p.valid_fraction.unwrap(), 3993. / 3995., 1e-12);
+        near(p.median_hz.unwrap(), hz, 0.01);
+        near(p.median_cents.unwrap(), cents, 0.02);
+        near(p.mad_hz.unwrap(), 0., 0.01);
+        let shift = p.stable.unwrap();
+        near(shift.hz, hz, 0.01);
+        near(shift.cents, cents, 0.02);
+    }
+}
+
+#[test]
+fn stable_shift_requires_coverage_continuity_and_bounded_drift() {
+    // Unity vs a 0.2 Hz/s linear drift: low MAD alone is not enough.
+    let c = capture_at(96000, 1000., 0., 1000., |ch, t| {
+        (0.4, TAU * ch as f64 * 0.1 * t * t)
+    });
+    near(c.outputs[0].pitch.stable.unwrap().hz, 0., 0.001);
+    let drift = &c.outputs[1].pitch;
+    near(drift.median_hz.unwrap(), 0.1, 0.002);
+    assert!(drift.stable.is_none());
+
+    let c = capture_at(48000, 500., 0., 1000., |ch, t| {
+        // Both tracks shift +5 Hz, one has a 100 ms dropout, one is continuous.
+        let silent = ch == 0 && (0.2..0.3).contains(&t);
+        (if silent { 0. } else { 0.4 }, TAU * 5. * t)
+    });
+    let gap = &c.outputs[0].pitch;
+    near(gap.median_hz.unwrap(), 5., 0.01);
+    near(gap.valid_fraction.unwrap(), 0.78, 0.02);
+    assert!(gap.longest_run_points < 100 && gap.stable.is_none());
+    assert!(c.outputs[1].pitch.stable.is_some());
+
+    let short = capture(44100, 105., |_, _| (0.4, 0.));
+    let p = &short.outputs[0].pitch;
+    assert!(p.valid_fraction.unwrap() > 0.95 && p.stable.is_none());
+}
+
+#[test]
 fn slow_opposing_amplitude_away_from_spectrum_bins() {
     let motion = |ch: usize, t: f64| {
         (
@@ -106,6 +157,7 @@ fn vibrato_unwraps_multiple_turns_without_spurious_amplitude_cycles() {
         let fm = o.frequency.as_ref().unwrap();
         near(fm.rate_hz, hz, 0.0001);
         near(fm.depth, 18.5, 0.02);
+        assert!(o.pitch.mad_hz.unwrap() > 10. && o.pitch.stable.is_none());
         let pm = o.phase.as_ref().unwrap();
         near(pm.rate_hz, hz, 0.0001);
         near(pm.depth, 5., 0.004);
@@ -252,6 +304,9 @@ fn weak_and_out_of_band_carriers_have_no_phase_or_derivative() {
                 .all(|p| p.phase_rad.is_none() && p.deviation_hz.is_none())
         );
         assert!(o.frequency.is_none() && o.phase.is_none());
+        assert_eq!(o.pitch.valid_points, 0);
+        assert_eq!(o.pitch.valid_fraction, Some(0.));
+        assert!(o.pitch.median_hz.is_none() && o.pitch.stable.is_none());
     }
 }
 

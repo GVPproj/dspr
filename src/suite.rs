@@ -27,7 +27,7 @@ struct Suite {
 enum Case {
     Single {
         id: String,
-        point: Point,
+        point: Box<Point>,
     },
     Delay {
         id: String,
@@ -334,6 +334,16 @@ impl Point {
         };
         if curve.is_some() || data.plan.strict_controls {
             data.verify_point(first);
+        }
+        if !self.assertions.iter().any(|a| {
+            matches!(
+                a.metric,
+                Metric::Scalar {
+                    metric: Scalar::PitchHz | Scalar::PitchCents
+                }
+            )
+        }) {
+            data.omit_pitch_json();
         }
         let analysis = data.analysis.as_ref();
         let fundamental = match (curve, &audio, analysis) {
@@ -662,6 +672,7 @@ impl Reading {
                     Probe::Impulse(pulse) => print!("  {pulse}"),
                     Probe::Delay { input, .. } => print!("  delay · {input} input only"),
                     Probe::Step(step) => print!("  {step}"),
+                    Probe::Steps => print!("  continuous stepped tones"),
                     Probe::Modulation(p) => print!("  {p}"),
                     Probe::Motion(p) => print!("  {p}"),
                     Probe::Envelope(envelope) => print!("  {envelope}"),

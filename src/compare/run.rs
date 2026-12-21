@@ -3,8 +3,8 @@
 
 use super::mapping::{self, Mapping, Role, Row};
 use super::{
-    Channel, ChannelComparison, Observation, Response, compare, distortion, plot, response,
-    validate_pair,
+    Channel, ChannelComparison, Observation, Response, WindowSpec, Windows, compare, distortion,
+    plot, response, validate_pair, window,
 };
 use crate::artifacts::{Artifacts, Resolved};
 use crate::controls::Overrides;
@@ -40,6 +40,30 @@ pub struct Comparison {
     input: Input,
 }
 
+#[derive(Args)]
+#[group(skip)]
+struct WindowArgs {
+    /// Also report residuals, both levels and stereo M/S by input window (up to 8192 windows; retain partial ends).
+    #[arg(long)]
+    window_frames: Option<usize>,
+    /// Window start spacing in frames, at most the window length (default: nonoverlapping).
+    #[arg(long, requires = "window_frames")]
+    hop_frames: Option<usize>,
+    /// Locate the first residual RMS strictly above this dBFS value (default: -60). Not a pass/fail limit.
+    #[arg(long, requires = "window_frames", allow_hyphen_values = true)]
+    residual_threshold_dbfs: Option<f64>,
+}
+
+impl WindowArgs {
+    fn spec(&self) -> Option<WindowSpec> {
+        self.window_frames.map(|window_frames| WindowSpec {
+            window_frames,
+            hop_frames: self.hop_frames.unwrap_or(window_frames),
+            residual_threshold_dbfs: self.residual_threshold_dbfs.unwrap_or(-60.),
+        })
+    }
+}
+
 #[derive(Subcommand)]
 enum Input {
     /// Share one phase-zero sine, measuring at least ten cycles.
@@ -47,6 +71,8 @@ enum Input {
     Tone {
         #[command(flatten)]
         tone: probe::Tone,
+        #[command(flatten)]
+        windows: WindowArgs,
         #[command(flatten)]
         mapping: Mapping,
     },
@@ -57,6 +83,42 @@ enum Input {
     /// output with --artifacts saves a copy of the input audio.
     Wav {
         path: PathBuf,
+        #[command(flatten)]
+        windows: WindowArgs,
+        #[command(flatten)]
+        mapping: Mapping,
+    },
+    /// Compare signed pitch deviation, amplitude and wrapped phase at the same carrier timestamps.
+    /// Up to 60 seconds. Below 95% matched eligible rows on any trace, keep partial evidence and exit 2.
+    #[group(id = "ComparisonModulation")]
+    Modulation {
+        #[command(flatten)]
+        modulation: crate::modulation::Modulation,
+        #[command(flatten)]
+        mapping: Mapping,
+    },
+    /// Compare dominant absolute pulse peak lags (including prompt), not track IDs.
+    /// Near-ties are gaps. Less than 95% coverage on any output exits 2.
+    #[group(id = "ComparisonMotion")]
+    Motion {
+        #[command(flatten)]
+        motion: crate::motion::Motion,
+        #[command(flatten)]
+        options: crate::motion::Options,
+        #[command(flatten)]
+        mapping: Mapping,
+    },
+    /// Compare supported delay lags at identical timestamps on seeded noise or --wav.
+    /// Ambiguous rows remain gaps. Below 95% eligible coverage, exit 2.
+    Trajectory {
+        #[command(flatten)]
+        request: crate::trajectory::Request,
+        /// Also compare residual and stereo levels with the same window and hop, retaining partial ends.
+        #[arg(long)]
+        residual: bool,
+        /// Locate the first residual RMS strictly above this dBFS value (default: -60).
+        #[arg(long, requires = "residual", allow_hyphen_values = true)]
+        residual_threshold_dbfs: Option<f64>,
         #[command(flatten)]
         mapping: Mapping,
     },
@@ -137,6 +199,10 @@ pub(super) struct Point {
     control_map: Vec<Row>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     channels: Vec<ChannelComparison>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    windows: Option<Windows>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    traces: Vec<super::Trace>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub response: Vec<Response>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -182,13 +248,51 @@ fn both<A, B>(a: Result<A, Diagnostic>, b: Result<B, Diagnostic>) -> Result<(A, 
 
 impl Comparison {
     pub fn run(self, artifacts: &mut Artifacts) -> Result<Report, Diagnostic> {
+        let windows = match &self.input {
+            Input::Tone { windows, .. } | Input::Wav { windows, .. } => windows.spec(),
+            Input::Trajectory {
+                request,
+                residual: true,
+                residual_threshold_dbfs,
+                ..
+            } => Some(WindowSpec {
+                window_frames: request.options.window_frames,
+                hop_frames: request.options.hop_frames,
+                residual_threshold_dbfs: residual_threshold_dbfs.unwrap_or(-60.),
+            }),
+            _ => None,
+        };
         let (kind, measurement, mapping) = match self.input {
-            Input::Tone { tone, mapping } => {
+            Input::Tone { tone, mapping, .. } => {
                 (None, Measurement::Single(Single::Tone(tone)), mapping)
             }
-            Input::Wav { path, mapping } => {
+            Input::Wav { path, mapping, .. } => {
                 (None, Measurement::Single(Single::Wav { path }), mapping)
             }
+            Input::Modulation {
+                modulation,
+                mapping,
+            } => (
+                None,
+                Measurement::Single(Single::Modulation(modulation)),
+                mapping,
+            ),
+            Input::Motion {
+                motion,
+                options,
+                mapping,
+            } => (
+                None,
+                Measurement::Single(Single::Motion { motion, options }),
+                mapping,
+            ),
+            Input::Trajectory {
+                request, mapping, ..
+            } => (
+                None,
+                Measurement::Single(Single::Trajectory(request)),
+                mapping,
+            ),
             Input::Noise {
                 noise,
                 fft,
@@ -211,6 +315,17 @@ impl Comparison {
             measurement.plans(self.settings),
             self.mapping.prepare(mapping, self.controls),
         )?;
+        if matches!(plans[0].probe, probe::Probe::Modulation(_))
+            && plans[0].measurement.len() > 60 * plans[0].settings.sample_rate_hz as usize
+        {
+            return Err(Diagnostic::invalid(
+                "frame_budget",
+                "compare modulation supports up to 60 seconds of measurements",
+            ));
+        }
+        if let Some(spec) = windows {
+            spec.validate(plans[0].measurement.len())?;
+        }
         let mut summary = match kind {
             Some(Kind::Response | Kind::Noise) => response::grid(&plans),
             _ => vec![],
@@ -267,6 +382,8 @@ impl Comparison {
                 candidate: candidate.side,
                 control_map,
                 channels: vec![],
+                windows: None,
+                traces: vec![],
                 response: vec![],
                 distortion: vec![],
                 error: None,
@@ -283,12 +400,14 @@ impl Comparison {
             point.error = point
                 .analyze(
                     kind,
+                    windows,
                     &points,
                     reference.audio.as_ref(),
                     candidate.audio.as_ref(),
                 )
                 .err();
             if kind.is_none() {
+                plot::time(artifacts, &point.traces, point.windows.as_ref());
                 return Ok(Report(Results::Samples(Box::new(point))));
             }
             points.push(point);
@@ -310,6 +429,7 @@ impl Point {
     fn analyze(
         &mut self,
         kind: Option<Kind>,
+        windows: Option<WindowSpec>,
         previous: &[Point],
         first: Option<&probe::Audio>,
         second: Option<&probe::Audio>,
@@ -332,6 +452,22 @@ impl Point {
         let (left, right) = (&reference.observation, &candidate.observation);
         let Some(kind) = kind else {
             self.channels = compare(left, right)?;
+            self.windows = windows.map(|spec| window::measure_valid_pair(left, right, spec));
+            self.traces =
+                super::compare_traces(a.analysis.as_ref().unwrap(), b.analysis.as_ref().unwrap())?;
+            if let Some(t) = self.traces.iter().find(|t| !t.coverage_ok) {
+                return Err(Diagnostic::invalid(
+                    "low_coverage",
+                    format!(
+                        "{} → {} {}: matched {}/{} eligible timestamps; require at least one and 95% coverage",
+                        t.input,
+                        t.channel,
+                        t.metric.label(),
+                        t.matched,
+                        t.eligible
+                    ),
+                ));
+            }
             return Ok(());
         };
 
@@ -668,6 +804,50 @@ impl Point {
         }
         if let Some(error) = &self.error {
             eprintln!("{}: {}", error.kind, error.message);
+        }
+        for t in &self.traces {
+            println!(
+                "{} → {} {}: {} matched / {} eligible / {} total",
+                t.input,
+                t.channel,
+                t.metric.label(),
+                t.matched,
+                t.eligible,
+                t.total
+            );
+            if let Some(e) = &t.errors {
+                println!(
+                    "  absolute error: median {:.6} · p95 {:.6} · worst {:.6} at frame {}",
+                    e.median_abs, e.p95_abs, e.worst_abs, e.worst_frame
+                );
+                if let Some(row) = t.rows.iter().find(|r| r.frame == e.worst_frame)
+                    && let super::Reading {
+                        reference: Some(a),
+                        candidate: Some(b),
+                        delta: Some(delta),
+                        ..
+                    } = row.reading
+                {
+                    println!(
+                        "  at worst frame: reference {a:.6} · candidate {b:.6} · Δ {delta:+.6}"
+                    );
+                }
+            }
+        }
+        if let Some(windows) = &self.windows {
+            for c in &windows.channels {
+                let first = c
+                    .first_above_frame
+                    .map_or_else(|| "none".into(), |f| f.to_string());
+                println!(
+                    "{}: first residual RMS above {} dBFS: {} · worst {:.6e} at input frame {}",
+                    c.channel,
+                    windows.spec.residual_threshold_dbfs,
+                    first,
+                    c.worst_rms,
+                    c.worst_frame
+                );
+            }
         }
         for row in &self.response {
             row.print();

@@ -7,6 +7,11 @@ mod mapping;
 mod plot;
 mod response;
 mod run;
+mod trace;
+mod window;
+
+pub use trace::*;
+pub use window::*;
 
 use response::Response;
 pub use run::{Comparison, Report};
@@ -21,12 +26,12 @@ use std::ops::Range;
 /// A signed metric difference in the readings' own scale. Keep the missing
 /// side and its reason even when the other measurement succeeded.
 #[derive(Clone, Copy, Debug, Serialize)]
-struct Reading {
-    reference: Option<f64>,
-    candidate: Option<f64>,
-    delta: Option<f64>,
-    reference_unavailable: Option<&'static str>,
-    candidate_unavailable: Option<&'static str>,
+pub struct Reading {
+    pub reference: Option<f64>,
+    pub candidate: Option<f64>,
+    pub delta: Option<f64>,
+    pub reference_unavailable: Option<&'static str>,
+    pub candidate_unavailable: Option<&'static str>,
 }
 
 impl Reading {

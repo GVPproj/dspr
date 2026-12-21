@@ -108,8 +108,20 @@ impl Plan {
 
 fn decode(bytes: &[u8], options: Options) -> Result<Plan, Diagnostic> {
     let malformed = || invalid("expected complete RIFF/WAVE with one fmt and one data chunk");
-    if bytes.len() < 44 || &bytes[..4] != b"RIFF" || &bytes[8..16] != b"WAVEfmt " {
+    if bytes.len() < 44 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Err(malformed());
+    }
+    let unexpected = |offset: usize| {
+        let Some(id) = bytes.get(offset..offset + 4) else {
+            return malformed();
+        };
+        let name = String::from_utf8_lossy(id);
+        invalid(format!(
+            "unexpected RIFF chunk {name:?} at byte {offset}; expected only fmt then data"
+        ))
+    };
+    if &bytes[12..16] != b"fmt " {
+        return Err(unexpected(12));
     }
     let word = |i| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap()) as usize;
     let fmt_len = word(16);
@@ -118,10 +130,19 @@ fn decode(bytes: &[u8], options: Options) -> Result<Plan, Diagnostic> {
         || bytes.len() < 28 + fmt_len
         || (fmt_len == 40 && bytes[20..22] != 0xfffe_u16.to_le_bytes())
         || (fmt_len == 18 && bytes[36..38] != [0, 0])
-        || &bytes[20 + fmt_len..24 + fmt_len] != b"data"
-        || word(24 + fmt_len) != bytes.len() - (28 + fmt_len)
     {
         return Err(malformed());
+    }
+    if &bytes[20 + fmt_len..24 + fmt_len] != b"data" {
+        return Err(unexpected(20 + fmt_len));
+    }
+    let end = 28 + fmt_len + word(24 + fmt_len);
+    if end != bytes.len() {
+        return Err(if end + 8 <= bytes.len() {
+            unexpected(end)
+        } else {
+            malformed()
+        });
     }
     let mut reader = WavReader::new(bytes).map_err(|e| invalid(e.to_string()))?;
     let spec = reader.spec();

@@ -48,6 +48,41 @@ fn motion_retains_valid_output_and_rejects_moving_controls() {
     }
 }
 
+#[test]
+#[ignore = "requires native fixtures"]
+fn isolated_motion_preserves_input_and_cluster_evidence() {
+    for (side, input) in ["left", "right"].into_iter().enumerate() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cmd = motion("chorus", "250");
+        cmd.args(["--input", input]);
+        let (doc, settings) = artifacts::capture(&mut cmd, dir.path(), 0, measure::MEASURE_SCHEMA);
+        assert_eq!(settings["points"][0]["motion_options"]["input"], input);
+        assert_eq!(doc["motion"]["input"], input);
+        assert_eq!(doc["channels"][1 - side]["input"]["silent"], true);
+        let o = &doc["motion"]["outputs"][side];
+        assert_eq!(o["coverage"]["delayed_detected"], 5);
+        let row = &o["rows"][0];
+        assert_eq!(row["routing"]["delayed"], "detected");
+        let wet = &row["paths"][1];
+        let cluster = &wet["observation"]["cluster"];
+        assert_eq!(
+            cluster["peak_frame"],
+            row["frame"].as_u64().unwrap() + wet["lag_frames"].as_u64().unwrap()
+        );
+        let mut forged = doc.clone();
+        forged["motion"]["outputs"][side]["rows"][0]["paths"][1]["observation"]["cluster"]["energy"] =
+            json!(-1);
+        assert!(!measure::MEASURE.is_valid(&forged));
+        let svg = std::fs::read_to_string(dir.path().join("case-1-motion.svg")).unwrap();
+        let plot = roxmltree::Document::parse(&svg).unwrap();
+        assert_eq!(plot.root_element().attribute("data-input"), Some(input));
+        assert!(
+            plot.descendants()
+                .any(|n| n.attribute("class") == Some("cluster"))
+        );
+    }
+}
+
 fn close(actual: &Value, expected: f64, tolerance: f64) {
     assert!(
         (actual.as_f64().unwrap() - expected).abs() <= tolerance,

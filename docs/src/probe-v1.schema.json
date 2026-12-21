@@ -58,6 +58,13 @@
         },
         "first_non_finite": { "$ref": "measure-v1.schema.json#first_non_finite" },
         "diagnostics": { "type": "array", "items": { "type": "string" } },
+        "retry": {
+          "type": "object", "required": ["normalized", "verified_sample"], "additionalProperties": false,
+          "properties": {
+            "normalized": { "type": "number", "minimum": 0, "maximum": 1 },
+            "verified_sample": { "type": ["integer", "null"], "minimum": 1, "maximum": 32 }
+          }
+        },
         "same_initial_as": { "type": ["integer", "null"], "minimum": 1, "maximum": 31 },
         "same_display_as": { "type": ["integer", "null"], "minimum": 1, "maximum": 31 },
         "linear_reference": { "type": ["number", "null"] }

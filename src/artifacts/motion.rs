@@ -31,13 +31,14 @@ pub(super) fn write(
     let height = top + 2 * PANEL_HEIGHT * capture.outputs.len();
     let name = label(plugin);
     let rate = plan.settings.sample_rate_hz;
+    let input = capture.input.map_or("shared", crate::delay::Side::name);
     let pulse = f64::from(crate::signal::amplitude(probe.level_dbfs_peak) as f32);
     writeln!(
         out,
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 {height}" font-family="system-ui, sans-serif" font-size="14" fill="#19334b">
+        r##"<svg xmlns="http://www.w3.org/2000/svg" data-input="{input}" viewBox="0 0 900 {height}" font-family="system-ui, sans-serif" font-size="14" fill="#19334b">
 <title>Motion · case {case} · {name}</title>
 <rect width="100%" height="100%" fill="white"/>
-<text x="28" y="32" font-size="20" font-weight="bold">Motion · case {case}</text>
+<text x="28" y="32" font-size="20" font-weight="bold">Motion · case {case} · {input} input</text>
 <text x="28" y="55">{name}</text>
 <text x="28" y="78">Pulses: {} dBFS peak · {rate} Hz sample rate · latency removed: {} frames</text>
 <text x="28" y="101">Window: {} frames · hop: {} frames · {:.2} Hz/bin · colors: nearest level · gaps: unavailable</text>"##,
@@ -120,6 +121,29 @@ pub(super) fn write(
             }
             writeln!(out, "</g>")?;
 
+            if class == "lag-heatmap" && output.coverage.is_some() {
+                // Separate marks, never joined segments, even when a track exists.
+                let clusters = output.rows.iter().flat_map(|r| {
+                    r.paths.iter().filter_map(move |p| {
+                        p.observation.as_ref().map(|obs| (r.frame, &obs.cluster))
+                    })
+                });
+                if clusters.clone().count() <= 2048 {
+                    for (frame, c) in clusters {
+                        let px = x((frame - start) as f64);
+                        let y = scale.y((c.centroid_frame - frame as f64) * capture.lag_step_ms);
+                        writeln!(
+                            out,
+                            r##"<circle class="cluster" cx="{px:.3}" cy="{y:.3}" r="3" fill="none" stroke="#19334b"><title>Pulse {frame} · gate {}..{} · signed peak {:+.5} · centroid {:.2} frames · ambiguous: {}</title></circle>"##,
+                            c.gate.start,
+                            c.gate.end,
+                            c.strength,
+                            c.centroid_frame - frame as f64,
+                            c.ambiguous
+                        )?;
+                    }
+                }
+            }
             // A white casing keeps tracks legible on both ends of the ramp.
             writeln!(
                 out,

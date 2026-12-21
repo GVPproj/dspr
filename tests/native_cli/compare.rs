@@ -122,6 +122,278 @@ fn one_tone_distinguishes_gain_and_undeclared_delay_from_declared_latency() {
     }
 }
 
+#[test]
+#[ignore = "requires native fixtures"]
+fn windowed_wav_removes_latency_once_and_retains_partial_nulls() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pulses.wav");
+    pcm(&path, 2, &PULSES);
+    let doc = read(
+        pair("delay37")
+            .arg("wav")
+            .arg(&path)
+            .args(["--window-frames", "3"]),
+        0,
+    );
+    assert_eq!(doc["channels"][1]["residual"]["silent"], true);
+    let windows = &doc["windows"];
+    assert_eq!(windows["hop_frames"], 3);
+    assert_eq!(windows["channels"][1]["first_above_frame"], Value::Null);
+    let last = &windows["rows"][1];
+    assert_eq!(last["frames"], json!({"start":3, "end":4}));
+    assert_eq!(last["partial"], true);
+    assert_eq!(last["stereo"]["reference"]["side_mid_ratio"], 1.);
+    assert_eq!(last["stereo"]["residual"]["unavailable"], "silent_mid");
+    assert_eq!(last["channels"][1]["residual"]["rms"], 0.);
+    let mut bad = doc.clone();
+    bad["windows"]["rows"][1]["stereo"]["residual"]["side_mid_ratio"] = json!(0);
+    assert!(!COMPARE.is_valid(&bad));
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn mapped_modulation_preserves_derivative_edges_and_rejects_low_coverage() {
+    let doc = read(
+        builds("gain", "level")
+            .arg("modulation")
+            .args(PAIR)
+            .args(HALF),
+        0,
+    );
+    let traces = doc["traces"].as_array().unwrap();
+    assert_eq!(traces.len(), 6);
+    assert_eq!(traces[0]["metric"], "deviation_hz");
+    assert_eq!(traces[0]["rows"][0]["eligible"], false);
+    assert_eq!(traces[0]["matched"], traces[0]["eligible"]);
+    close(&traces[1]["rows"][1]["reading"]["delta"], -0.03147, 0.00001);
+    assert_eq!(traces[2]["metric"], "phase_rad");
+    let unavailable = validated(
+        pair("delay37").args(["modulation", "--set-normalized", "Gain=0"]),
+        2,
+    );
+    assert_eq!(unavailable["error"]["kind"], "low_coverage");
+    let t = &unavailable["traces"][0];
+    assert_eq!(t["coverage_ok"], false);
+    assert_eq!(t["matched"], 0);
+    assert_eq!(t["errors"], Value::Null);
+    assert_eq!(
+        t["rows"][1]["reading"]["reference_unavailable"],
+        "unsupported_phase"
+    );
+    let mut invalid = unavailable.clone();
+    invalid.as_object_mut().unwrap().remove("error");
+    assert!(!COMPARE.is_valid(&invalid));
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn motion_compares_peak_only_and_does_not_pass_a_silent_route() {
+    let doc = read(pair("hidden37").args(["motion", "--measure-ms", "100"]), 0);
+    for t in doc["traces"].as_array().unwrap() {
+        assert_eq!(t["metric"], "motion_peak_lag_frames");
+        assert_eq!(t["matched"], 2);
+        assert_eq!(t["errors"]["median_abs"], 37.);
+        assert_eq!(t["errors"]["worst_frame"], 24256);
+    }
+    let partial = validated(
+        pair("hidden37").args(["motion", "--measure-ms", "100", "--input", "right"]),
+        2,
+    );
+    assert_eq!(
+        partial["traces"][0]["rows"][0]["reading"]["reference_unavailable"],
+        "silent"
+    );
+    assert_eq!(partial["traces"][1]["input"], "right");
+    assert_eq!(partial["traces"][1]["matched"], 2);
+    let human = run(
+        builds("hidden37", "zero").args(["motion", "--measure-ms", "100"]),
+        0,
+    );
+    assert!(human.contains("Δ -37.000000"), "{human}");
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn trajectory_uses_one_shared_input_and_never_scores_prompt_as_delayed() {
+    let args = [
+        "trajectory",
+        "--seed",
+        "73",
+        "--input",
+        "right",
+        "--output",
+        "right",
+        "--max-lag-frames",
+        "96",
+        "--residual",
+        "--measure-ms",
+        "100",
+    ];
+    let doc = read(builds("hidden37", "hidden37").args(args), 0);
+    let t = &doc["traces"][0];
+    assert_eq!(t["metric"], "trajectory_lag_frames");
+    assert_eq!(t["channel"], "right");
+    assert_eq!(t["matched"], 15);
+    assert_eq!(t["errors"]["worst_abs"], 0.);
+    close(&t["rows"][0]["reading"]["reference"], 37., 1.);
+    assert_eq!(
+        doc["reference"]["sample_sha256"],
+        doc["candidate"]["sample_sha256"]
+    );
+    assert_eq!(
+        doc["windows"]["rows"][0]["channels"][1]["residual"]["silent"],
+        true
+    );
+    let missing = validated(pair("hidden37").args(args), 2);
+    assert_eq!(missing["error"]["kind"], "low_coverage");
+    assert_eq!(
+        missing["traces"][0]["rows"][0]["reading"]["reference_unavailable"],
+        "prompt_only"
+    );
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn late_inversion_and_trace_plots_use_measured_rows() {
+    let temp = tempfile::tempdir().unwrap();
+    let capture = |cmd: &mut Command, name: &str| {
+        let dir = temp.path().join(name);
+        let (doc, settings) = artifacts::capture(cmd, &dir, 0, SCHEMA);
+        assert_eq!(settings["points"].as_array().unwrap().len(), 2);
+        let svg = std::fs::read_to_string(dir.join("case-1-compare-time.svg")).unwrap();
+        let xml = roxmltree::Document::parse(&svg).unwrap();
+        let dots = xml
+            .descendants()
+            .filter(|n| n.attribute("class") == Some("delta"))
+            .map(|n| n.attribute("d").unwrap().matches('M').count())
+            .collect::<Vec<_>>();
+        (doc, dots)
+    };
+    let (doc, counts) = capture(
+        pair("invert-late").args([
+            "tone",
+            "--settle-ms",
+            "0",
+            "--measure-ms",
+            "2500",
+            "--window-frames",
+            "4800",
+            "--residual-threshold-dbfs",
+            "-40",
+        ]),
+        "late",
+    );
+    assert_eq!(counts, [25, 25, 25, 25]); // L, R, mid, side
+    let w = &doc["windows"];
+    assert_eq!(w["channels"][0]["first_above_frame"], 96000);
+    for (i, row) in w["rows"].as_array().unwrap().iter().enumerate() {
+        let c = &row["channels"][0];
+        if i < 20 {
+            assert_eq!(c["residual"]["silent"], true);
+        } else {
+            close(
+                &c["residual"]["rms"],
+                2. * c["reference"]["rms"].as_f64().unwrap(),
+                1e-10,
+            );
+        }
+    }
+    let (_, counts) = capture(
+        pair("delay37").args(["modulation", "--measure-ms", "100"]),
+        "pitch",
+    );
+    assert_eq!(counts, [43, 45, 45, 43, 45, 45]); // no deviation dots at the edges
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn rejected_time_plans_never_host_and_bad_pairs_never_get_deltas() {
+    let temp = tempfile::tempdir().unwrap();
+    let sentinel = temp.path().join("loaded");
+    for flags in [
+        &["tone", "--window-frames", "0"][..],
+        &["tone", "--window-frames", "48", "--hop-frames", "49"],
+        &["tone", "--window-frames", "128", "--hop-frames", "1"],
+        // At the row limit, 8192 × 524288 is exactly 2^32, not zero work.
+        &[
+            "tone",
+            "--sample-rate-hz",
+            "65536",
+            "--measure-ms",
+            "8000",
+            "--window-frames",
+            "524288",
+            "--hop-frames",
+            "64",
+        ],
+        &[
+            "tone",
+            "--window-frames",
+            "128",
+            "--residual-threshold-dbfs",
+            "NaN",
+        ],
+        &["trajectory", "--window-frames", "128"],
+    ] {
+        let doc = validated(
+            pair("zero")
+                .env("DSPR_LOAD_SENTINEL", &sentinel)
+                .args(flags),
+            2,
+        );
+        assert!(doc.get("reference").is_none());
+        assert!(!sentinel.exists());
+    }
+    let drift = validated(
+        builds("gain", "level-drift")
+            .arg("modulation")
+            .args(PAIR)
+            .args(UNITY),
+        2,
+    );
+    assert_eq!(drift["error"]["kind"], "readback_mismatch");
+    assert!(drift.get("traces").is_none());
+    let bad = validated(
+        pair("infinity").args(["tone", "--window-frames", "4800"]),
+        1,
+    );
+    assert_eq!(bad["error"]["kind"], "invalid_audio");
+    assert!(bad.get("windows").is_none());
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn wav_trajectory_keeps_unsupported_history_separate_from_residual_windows() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("noise.wav");
+    let mut state = 0x32A9_u32;
+    let samples: Vec<i16> = (0..9600)
+        .map(|_| {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            (state >> 16) as i16
+        })
+        .collect();
+    pcm(&path, 2, &samples);
+    let doc = read(
+        builds("hidden37", "hidden37")
+            .args(["trajectory", "--wav"])
+            .arg(&path)
+            .args(["--residual", "--max-lag-frames", "96"]),
+        0,
+    );
+    assert_eq!(doc["reference"]["source"], doc["candidate"]["source"]);
+    let t = &doc["traces"][0];
+    assert_eq!(t["total"], 15);
+    assert_eq!(t["eligible"], 14);
+    assert_eq!(t["matched"], 14);
+    assert_eq!(
+        t["rows"][0]["reading"]["reference_unavailable"],
+        "truncated"
+    );
+    assert_eq!(doc["windows"]["rows"][0]["frames"]["start"], 0);
+    assert_eq!(doc["windows"]["rows"][18]["partial"], true);
+}
+
 const PAIR: [&str; 3] = ["--map", "Gain=25 units", "Level=25 units"];
 const UNITY: [&str; 3] = ["--map", "-", "normalized:Output Trim=1"];
 const HALF: [&str; 3] = ["--map", "-", "normalized:Output Trim=0.5"];

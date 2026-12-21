@@ -11,7 +11,9 @@ mod motion;
 pub(crate) mod plot;
 mod spectrum;
 mod step;
+mod steps;
 mod sweep;
+mod trajectory;
 
 use crate::curve::Curve;
 use crate::host::Diagnostic;
@@ -221,6 +223,12 @@ impl Artifacts {
             });
             return;
         }
+        if let Some(capture) = &analysis.trajectory {
+            self.save_plot(case_index, "trajectory", |writer| {
+                trajectory::write(writer, case_index, report, capture)
+            });
+            return;
+        }
         use crate::probe::Probe;
         let name = &report.plugin.name;
         let samples = || {
@@ -250,6 +258,13 @@ impl Artifacts {
                 if let Some(capture) = &analysis.impulse {
                     self.save_plot(case_index, "impulse", |writer| {
                         impulse::write(writer, case_index, name, probe, capture, &samples())
+                    });
+                }
+            }
+            Probe::Steps => {
+                if let Some(capture) = &analysis.steps {
+                    self.save_plot(case_index, "steps", |writer| {
+                        steps::write(writer, case_index, report, capture)
                     });
                 }
             }

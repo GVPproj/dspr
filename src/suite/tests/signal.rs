@@ -15,6 +15,7 @@ fn analyzer_reference_matches_accepted_suite_keys_and_signals() {
         include_str!("../../../examples/modulation.yaml"),
         include_str!("../../../examples/chorus.yaml"),
         include_str!("../../../examples/step.yaml"),
+        include_str!("../../../examples/steps.yaml"),
         include_str!("../../../examples/timing.yaml"),
         include_str!("../../../examples/noise.yaml"),
     ] {
@@ -30,8 +31,13 @@ fn analyzer_reference_matches_accepted_suite_keys_and_signals() {
             if section == "expect_bins" {
                 case["fft"] = json!({"fft_length":4800, "window":"hann", "overlap_frames":0});
                 case[section] = json!([{"frequency_hz":1000}]);
+            } else if section == "expect_steps" {
+                case[section] = json!([{"step":1}]);
             } else if section == "expect_transitions" {
                 case[section] = json!([{"repetition":1, "transition":"attack"}]);
+            }
+            if *analyzer == probe::Analyzer::Trajectory {
+                case["trajectory"] = json!({"input":"left","output":"left"});
             }
             let checks = if section == "expect" {
                 &mut case[section]
@@ -40,6 +46,9 @@ fn analyzer_reference_matches_accepted_suite_keys_and_signals() {
             };
             for key in &keys {
                 checks[*key] = json!({"max":1});
+                if *analyzer == probe::Analyzer::Trajectory {
+                    checks[*key]["channel"] = json!("left");
+                }
             }
             let suite = json!({"version":1,"plugin":"unused.vst3","tests":[case]});
             let allowed = required.is_null() || required == signal["type"];
@@ -49,6 +58,108 @@ fn analyzer_reference_matches_accepted_suite_keys_and_signals() {
                 allowed,
                 "{suite}"
             );
+        }
+    }
+}
+
+#[test]
+fn trajectory_ratio_requires_a_covered_ramp_on_the_selected_output() {
+    // A fixed, undeclared 37-frame lag gives slope zero, ratio one.
+    let source = "version: 1
+plugin: delay.vst3
+tests:
+  - id: ratio
+    settle_ms: 5
+    measure_ms: 80
+    signal: {type: noise, color: white, seed: 42, from_hz: 20, to_hz: 23040, level_dbfs_rms: -18}
+    analyze: [trajectory]
+    trajectory: {input: left, output: right, window_frames: 512, hop_frames: 256, max_lag_frames: 96}
+    expect:
+      trajectory_ratio: {channel: right, target: 1, tolerance: 0.0001}
+";
+    for (target, exit) in [(1., 0), (1.01, 1), (1., 2)] {
+        let suite = parse(&source.replace("target: 1", &format!("target: {target}")));
+        let report = suite.simulate(|plan| {
+            let end = plan.measurement.end;
+            Ok(synthetic_with(plan, |y| {
+                let [x, output] = y else { unreachable!() };
+                output[37..].copy_from_slice(&x[..end - 37]);
+                if exit == 2 {
+                    output[end - 1024..].fill(0.);
+                }
+            }))
+        });
+        let mut doc = document(report, exit);
+        let result = &mut doc["results"][0];
+        let trace = &result["observation"]["trajectory"];
+        assert_eq!(trace["ramps"].as_array().unwrap().len(), 1);
+        let check = &mut result["assertions"][0];
+        assert_eq!(check["actual"].is_null(), exit == 2);
+        if exit == 0 {
+            check["channel"] = json!("left");
+            assert!(
+                !REPORT.is_valid(&doc),
+                "a right-output fit cannot support a left assertion"
+            );
+        }
+    }
+}
+
+#[test]
+fn routing_example_requires_usable_rows_on_the_scored_output() {
+    let source = include_str!("../../../examples/routing.yaml");
+    let report = parse(source).simulate(|plan| {
+        Ok(synthetic_with(plan, |y| {
+            for i in (0..y[1].len() - 100).rev() {
+                let v = y[1][i];
+                if v != 0. {
+                    y[1][i] = v * 0.5;
+                    y[1][i + 100] = v * 0.5;
+                }
+            }
+        }))
+    });
+    let doc = document(report, 0);
+    for (field, value) in [("ok", 0), ("delayed_unresolved", 1)] {
+        let mut forged = doc.clone();
+        forged["results"][0]["observation"]["motion"]["outputs"][1]["coverage"][field] =
+            json!(value);
+        assert!(!REPORT.is_valid(&forged), "{field}");
+    }
+}
+
+#[test]
+fn isolated_motion_scores_signed_prompts_and_presence_only_on_complete_evidence() {
+    let source = "version: 1
+plugin: Chorus.vst3
+tests:
+  - id: signed
+    measure_ms: 130
+    signal: {type: motion, input: right, window_frames: 2048, level_dbfs_peak: -12}
+    analyze: [motion]
+    expect:
+      motion_prompt_gain: {channel: left, target: -0.5, tolerance: 0}
+      motion_return_fraction: {channel: left, min: 1}
+";
+    for (sign, exit) in [(-0.5, 0), (0.5, 1), (0., 2)] {
+        let report = parse(source).simulate(|plan| {
+            Ok(synthetic_with(plan, |y| {
+                for i in 0..y[1].len() {
+                    if y[1][i] != 0. {
+                        y[0][i] = sign * y[1][i];
+                        y[0][i + 100] = y[1][i];
+                        if sign == 0. {
+                            y[0][i + 110] = y[1][i];
+                        }
+                    }
+                }
+            }))
+        });
+        let doc = document(report, exit);
+        let checks = &doc["results"][0]["assertions"];
+        assert_eq!(checks[0]["actual"], sign);
+        if exit == 2 {
+            assert!(checks[1]["actual"].is_null());
         }
     }
 }

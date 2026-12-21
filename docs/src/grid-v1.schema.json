@@ -8,10 +8,10 @@
     "error": { "$ref": "measure-v1.schema.json#/properties/error" },
     "experiment": { "$ref": "#/$defs/experiment" },
     "points": { "type": "array", "minItems": 1, "maxItems": 256, "items": { "$ref": "#/$defs/point" } },
-    "columns": { "const": ["point_index", "channel", "bin", "frequency_hz", "real", "imaginary", "gain_db", "coherence", "unavailable"] },
+    "columns": { "type": "array" },
     "rows": {
       "description": "Join point_index to the one-based index in points. Only points with exit_code 0 have rows.",
-      "type": "array", "maxItems": 1000000, "items": { "$ref": "#/$defs/row" }
+      "type": "array", "maxItems": 1000000
     },
     "exit_code": { "enum": [0, 1, 2, 3] }
   },
@@ -39,6 +39,24 @@
       "else": { "properties": { "rows": { "const": [] } } }
     },
     "experiment": {
+      "allOf": [{
+        "if": { "properties": { "experiment": { "required": ["scalars"] } } },
+        "then": { "properties": {
+          "columns": { "const": ["point_index", "channel", "metric", "value", "unavailable", "effective_normalized"] },
+          "rows": { "maxItems": 1536, "items": { "$ref": "#/$defs/scalar_row" } },
+          "points": { "items": { "properties": { "observation": { "properties": {
+            "estimator": false, "channels": { "items": { "$ref": "#/$defs/scalar_channel" } }
+          } } } } }
+        } },
+        "else": { "properties": {
+          "columns": { "const": ["point_index", "channel", "bin", "frequency_hz", "real", "imaginary", "gain_db", "coherence", "unavailable"] },
+          "rows": { "items": { "$ref": "#/$defs/row" } },
+          "points": { "items": { "properties": { "observation": {
+            "dependentRequired": { "channels": ["estimator"] },
+            "properties": { "channels": { "items": { "$ref": "measure-v1.schema.json#/$defs/channel" } } }
+          } } } }
+        } }
+      }],
       "if": { "properties": { "experiment": { "properties": { "settings": { "properties": { "layout": { "const": "mono" } } } } } } },
       "then": { "properties": {
         "experiment": { "properties": { "stimulus": { "properties": { "channels": { "const": ["mono"] } } } } },
@@ -63,7 +81,7 @@
     "parameters": { "type": "array", "items": { "$ref": "measure-v1.schema.json#/$defs/parameter" } },
     "experiment": {
       "type": "object", "additionalProperties": false,
-      "required": ["tool_version", "tool_sha256", "host_version", "os", "cpu", "plugin", "starting_parameters", "sample_format", "settings", "probe", "settling", "measurement", "fft", "stimulus"],
+      "required": ["tool_version", "tool_sha256", "host_version", "os", "cpu", "plugin", "starting_parameters", "sample_format", "settings", "probe", "settling", "measurement", "stimulus"],
       "properties": {
         "tool_version": { "type": "string" }, "tool_sha256": { "$ref": "#/$defs/sha256" },
         "host_version": { "type": "string" }, "os": { "type": "string" }, "cpu": { "type": "string" },
@@ -71,12 +89,25 @@
         "starting_parameters": { "description": "Editable parameters before applying requests.", "$ref": "#/$defs/parameters" },
         "sample_format": { "const": "float32" },
         "settings": { "$ref": "measure-v1.schema.json#settings" },
-        "probe": { "$ref": "measure-v1.schema.json#/$defs/noise" },
+        "probe": true,
+        "scalars": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/scalar" } },
         "settling": { "$ref": "measure-v1.schema.json#/$defs/window" },
         "measurement": { "$ref": "measure-v1.schema.json#/$defs/window" },
         "fft": { "$ref": "measure-v1.schema.json#/$defs/fft" },
+        "stimulus": true
+      },
+      "if": { "required": ["scalars"] },
+      "then": { "properties": {
+        "fft": false, "probe": { "$ref": "measure-v1.schema.json#/$defs/modulation" },
+        "stimulus": {
+          "type": "object", "additionalProperties": false, "required": ["channels", "sample_sha256"],
+          "properties": { "channels": true, "sample_sha256": { "$ref": "#/$defs/sha256" } }
+        }
+      } },
+      "else": { "required": ["fft"], "properties": {
+        "probe": { "$ref": "measure-v1.schema.json#/$defs/noise" },
         "stimulus": { "$ref": "measure-v1.schema.json#/$defs/stimulus" }
-      }
+      } }
     },
     "index": { "type": "integer", "minimum": 1, "maximum": 256 },
     "point": {
@@ -145,13 +176,13 @@
       "type": "object", "additionalProperties": false,
       "required": ["parameters", "latency_frames", "diagnostics"],
       "dependentRequired": {
-        "channels": ["first_non_finite", "estimator"], "first_non_finite": ["channels"], "estimator": ["channels"]
+        "channels": ["first_non_finite"], "first_non_finite": ["channels"], "estimator": ["channels"]
       },
       "properties": {
         "parameters": { "type": "array", "items": { "$ref": "#/$defs/readback" } },
         "latency_frames": { "type": "integer", "minimum": 0 },
         "diagnostics": { "type": "array", "items": { "type": "string" } },
-        "channels": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "measure-v1.schema.json#/$defs/channel" } },
+        "channels": { "type": "array", "minItems": 1, "maxItems": 2 },
         "first_non_finite": { "$ref": "measure-v1.schema.json#first_non_finite" },
         "estimator": { "$ref": "measure-v1.schema.json#/$defs/spectrum/properties/estimator" }
       },
@@ -162,6 +193,32 @@
         "then": { "properties": { "channels": { "prefixItems": [true, { "not": { "$ref": "measure-v1.schema.json#/$defs/finite_channel" } }] } } },
         "else": { "properties": { "channels": { "prefixItems": [{ "not": { "$ref": "measure-v1.schema.json#/$defs/finite_channel" } }] } } }
       }
+    },
+    "scalar": { "enum": ["pitch_hz", "pitch_cents", "gain_db"] },
+    "scalar_channel": {
+      "type": "object", "additionalProperties": false,
+      "required": ["channel", "input", "output", "gain_db", "non_finite_count", "pitch"],
+      "properties": {
+        "channel": { "$ref": "measure-v1.schema.json#/$defs/channel/properties/channel" },
+        "input": { "$ref": "measure-v1.schema.json#/$defs/levels" }, "output": true,
+        "gain_db": { "type": ["number", "null"] }, "non_finite_count": { "type": "integer", "minimum": 0 },
+        "pitch": { "$ref": "measure-v1.schema.json#/$defs/pitch" }
+      },
+      "if": { "$ref": "measure-v1.schema.json#/$defs/finite_channel" },
+      "then": { "$ref": "measure-v1.schema.json#/$defs/channel/then", "properties": { "pitch": { "properties": { "total_points": { "minimum": 1 } } } } },
+      "else": { "$ref": "measure-v1.schema.json#/$defs/channel/else", "properties": { "pitch": { "properties": { "total_points": { "const": 0 } } } } }
+    },
+    "scalar_row": {
+      "type": "array", "minItems": 6, "items": false,
+      "prefixItems": [
+        { "$ref": "#/$defs/index" }, true, { "$ref": "#/$defs/scalar" }, true, true,
+        { "type": "array", "minItems": 1, "maxItems": 16, "items": { "type": "number", "minimum": 0, "maximum": 1 } }
+      ],
+      "anyOf": [
+        { "prefixItems": [true, true, true, { "type": "number" }, { "type": "null" }] },
+        { "prefixItems": [true, true, { "const": "gain_db" }, { "type": "null" }, { "const": "silent_output" }] },
+        { "prefixItems": [true, true, { "enum": ["pitch_hz", "pitch_cents"] }, { "type": "null" }, { "enum": ["no_deviation", "low_coverage", "short_run", "excess_variation"] }] }
+      ]
     },
     "row": {
       "type": "array", "minItems": 9, "items": false,

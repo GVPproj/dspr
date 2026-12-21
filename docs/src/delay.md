@@ -42,6 +42,42 @@ output can still show levels, but not changes or a fit: an intervening
 return may be missing. Check each capture for `error` before using it.
 A rejected capture retains diagnostic observations, but `fit` is null.
 
+## Is a return hiding under a tail?
+
+```sh
+dspr measure target/fixtures/ping-pong/plughost-test-delay.vst3 delay \
+  --measure-ms 1600 --threshold 0.00001 --preview-thresholds 0.001,1
+```
+
+The primary threshold still gives six returns and 12000-frame spacing.
+The preview at 1 finds no returns. Previews rerun detection on the **same
+samples**; they never retry a render, choose a floor or supply a fit. A lower
+floor can merge ringing into a single unresolved packet. Use up to four
+distinct positive absolute levels. `--pulse-details` requests the evidence
+without previews.
+
+With `--json`, `delay.details` gives the inclusive single-sample lag limits
+with both quiet guards, counts by packet outcome, a longer measurement
+suggestion for a clipped trailing guard, and `previews` in request order.
+The limits are geometric: other activity can narrow them. A preview keeps
+all counts and the first 32 merged-timeline returns (`truncated` flags more).
+Each output reports `prompt_gain` at the stimulus sample when finite and a
+`prompt` cluster if one starts there. These are **not repeats**. A path’s
+`unavailable` gives the first problem; inspect individual return reasons too.
+
+`returns[].cluster` preserves the unpadded crossing gate even for a rejected
+packet. Its signed `strength`, `width_frames`, `energy` and `centroid_frame`
+use the [same units as motion](motion.md#which-input-feeds-this-return).
+`ambiguous` flags a noncompact shape, independent of overlap between
+outputs. Only the separate padded `gate` supports band readings.
+
+For suite checks without a feedback fit, add `same_returns` or
+`cross_returns` to `expect_delay`, e.g. `cross_returns: {channel: left,
+target: 3, tolerance: 0}` for the example above. These count packets on the
+excited or opposite output respectively. Both routes must be resolved or
+absent, with room in the window for an isolated return. `preview_thresholds:
+[0.001, 1]` beside `threshold` adds diagnostics only.
+
 ## Loop filter or output EQ?
 
 In `ping-pong`, the first return has half the input amplitude (−6.0206 dB

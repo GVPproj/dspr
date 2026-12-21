@@ -32,10 +32,68 @@ open "$out"/*/case-1-motion.svg
   spacing is about `1 / delay_seconds`, here 400–667 Hz. Try a 256-frame
   window instead: at 187.5 Hz/bin the teeth are too close to resolve.
 
+For a moving delay between pulses, [track a continuous broadband signal](trajectory.md).
+Use `--compact --json` for coverage and fits without the raw motion rows.
+
+## Which input feeds this return?
+
+Centered pulses can cancel opposite signs. Send one input at a time, each
+from a fresh instance:
+
+```sh
+plugin=target/fixtures/chorus/plughost-test-delay.vst3
+out=$(mktemp -d)
+for side in left right; do
+  dspr measure "$plugin" motion --input "$side" --measure-ms 250 \
+    --artifacts "$out/$side"
+done
+```
+
+The excited output has five usable windows, prompt gain +0.5 and five
+delayed detections. The other output is silent. The first right-input
+pulse at frame 24256 has a right return at +720 frames. The probe uses
+**the excited input** as the reference on both outputs. The ordinary
+channel `gain_db` still uses each channel’s own input, so a silent input
+cannot provide a gain reference there.
+
+`--input` implies `--pulse-details`; use the latter alone to inspect a
+centered render. In `--json`, read `motion.input` (omitted for shared
+pulses), then each output’s `coverage` and `rows`:
+
+- `coverage` counts complete windows by status. `invalid_audio` counts
+  windows discarded for a non-finite channel. For `overlap`, try the
+  suggested larger `--window-frames` and extend `--measure-ms` to retain
+  enough pulses. At 16384 frames use [delay](delay.md) for longer returns.
+- `routing.prompt_gain` is the signed sample at lag zero divided by the
+  pulse, even below the path floor. `delayed` distinguishes a detection
+  from absence at these floors and an unresolved window. A weak competitor,
+  non-isolated source, overlap or ambiguous cluster can prevent a decision.
+- `paths[].observation.cluster` describes a packet **not a voice**. `gate`
+  runs from onset through the last crossing (exclusive end, absolute input
+  frames). `width_frames` includes interior gaps. `strength` is the signed
+  peak ratio; `energy` sums squared linear output samples throughout that
+  gate. `centroid_frame` weights input frames by that energy. Subtract
+  `row.frame` for centroid lag. Open circles on the lag plot mark centroids
+  for up to 2048 clusters per output; denser views use the heatmap alone.
+  A packet starting at lag zero with a later dominant peak cannot supply
+  a delayed track. `untracked` explains a null ID. Even repeated agreement
+  of peaks on identical pulse frames does not establish continuity.
+
+For a routing regression, run `dspr test examples/routing.yaml`:
+
+```yaml
+{{#include ../../examples/routing.yaml}}
+```
+
+These check the mean signed prompt ratio and the fraction of windows with
+delayed detections on the selected **output**. Every window must be usable;
+return fraction also requires no unresolved decisions. Neither check needs
+a cycle. A silent output does not pass as a measured zero.
+
 ## Choose the window
 
 After silent settling, dspr sends one −12 dBFS peak impulse in each
-complete window. Both inputs receive the same signal. The lead-in keeps
+complete window. By default both inputs receive the same signal. The lead-in keeps
 pre-ringing with its pulse. At 48 kHz the default 2048-frame window gives
 one row per 42.67 ms window. The example has 187 rows starting at input
 frame 24256. The pulse is staggered between 1/16 and 3/16 of a window in,

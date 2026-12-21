@@ -127,6 +127,125 @@ fn rows(kind: Kind, data: Data<'_>) -> Vec<Row<'_>> {
 
 const ROW_HEIGHT: usize = 240;
 
+pub(super) fn time(
+    artifacts: &mut Artifacts,
+    traces: &[super::Trace],
+    windows: Option<&super::Windows>,
+) {
+    if traces.is_empty() && windows.is_none() {
+        return;
+    }
+    artifacts.comparison_plot("compare-time", |out| write_time(out, traces, windows));
+}
+
+fn write_time(
+    out: &mut impl Write,
+    traces: &[super::Trace],
+    windows: Option<&super::Windows>,
+) -> io::Result<()> {
+    let count = traces.len() + windows.map_or(0, |w| if w.channels.len() == 2 { 4 } else { 1 });
+    let height = 98 + count * ROW_HEIGHT;
+    writeln!(
+        out,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 {height}" font-family="system-ui, sans-serif" font-size="14" fill="#19334b">
+<title>Comparison in input time</title><rect width="100%" height="100%" fill="white"/>
+<text x="28" y="32" font-size="20" font-weight="bold">Comparison in input time</text>
+<text x="28" y="59"><tspan fill="#006994">Reference</tspan> · <tspan fill="#b44312">Candidate</tspan> · <tspan fill="#674297">Candidate − reference</tspan> · dots: measured only · red ticks: unavailable pairs</text>"##
+    )?;
+    let mut top = 110;
+    let mut draw = |row: Row<'_>, rms: bool| -> io::Result<()> {
+        let domain = bounds(row.samples.iter().map(|p| p.0));
+        let axis = if rms {
+            "Window start (input frame)"
+        } else {
+            "Input frame"
+        };
+        let difference = if rms { "Residual RMS" } else { "Δ" };
+        for (x, delta) in [(94, false), (674, true)] {
+            let prefix = if delta { difference } else { "" };
+            let metric = if rms && delta { "" } else { &row.metric };
+            writeln!(
+                out,
+                r#"<g transform="translate({x} {top})" data-channel="{}"><text y="-16" font-weight="bold">{} · {prefix} {metric}</text><text x="220" y="194" text-anchor="middle">{axis}</text>"#,
+                row.channel, row.channel
+            )?;
+            panel(out, &row, domain, false, delta, !rms)?;
+            writeln!(out, "</g>")?;
+        }
+        top += ROW_HEIGHT;
+        Ok(())
+    };
+    for t in traces {
+        draw(
+            Row {
+                channel: t.channel,
+                metric: format!("{} input · {}", t.input, t.metric.label()),
+                unit: "",
+                samples: t
+                    .rows
+                    .iter()
+                    .map(|r| (r.frame as f64, &r.reading))
+                    .collect(),
+            },
+            false,
+        )?;
+    }
+    if let Some(w) = windows {
+        for (i, channel) in w
+            .channels
+            .iter()
+            .map(|c| c.channel)
+            .chain(
+                ["mid", "side"]
+                    .into_iter()
+                    .filter(|_| w.channels.len() == 2),
+            )
+            .enumerate()
+        {
+            let data: Vec<_> = w
+                .rows
+                .iter()
+                .map(|r| {
+                    let (a, b, d) = if let Some(c) = r.channels.get(i) {
+                        (c.reference.rms, c.candidate.rms, c.residual.rms)
+                    } else {
+                        let s = r.stereo.as_ref().expect("stereo window");
+                        let read = |m: &super::MidSide| {
+                            if channel == "mid" {
+                                m.mid.rms
+                            } else {
+                                m.side.rms
+                            }
+                        };
+                        (read(&s.reference), read(&s.candidate), read(&s.residual))
+                    };
+                    // Plot the measured RMS of the difference, not a difference of RMS values.
+                    (
+                        r.frames.start as f64,
+                        Reading {
+                            reference: Some(a),
+                            candidate: Some(b),
+                            delta: Some(d),
+                            reference_unavailable: None,
+                            candidate_unavailable: None,
+                        },
+                    )
+                })
+                .collect();
+            draw(
+                Row {
+                    channel,
+                    metric: "Output RMS (linear)".into(),
+                    unit: "",
+                    samples: data.iter().map(|(x, r)| (*x, r)).collect(),
+                },
+                true,
+            )?;
+        }
+    }
+    writeln!(out, "</svg>")
+}
+
 fn write(out: &mut impl Write, kind: Kind, domain: (f64, f64), data: Data<'_>) -> io::Result<()> {
     let (title, axis) = match kind {
         Kind::Response => (
@@ -183,7 +302,7 @@ fn write(out: &mut impl Write, kind: Kind, domain: (f64, f64), data: Data<'_>) -
 <text x="220" y="194" text-anchor="middle">{axis}</text>"#,
                 row.channel, row.metric
             )?;
-            panel(out, row, domain, log, delta)?;
+            panel(out, row, domain, log, delta, true)?;
             writeln!(out, "</g>")?;
         }
         writeln!(out, "</g>")?;
@@ -221,6 +340,7 @@ fn panel(
     domain: (f64, f64),
     log: bool,
     delta: bool,
+    signed_delta: bool,
 ) -> io::Result<()> {
     let (start, end) = domain;
     for i in 0..=4 {
@@ -257,7 +377,9 @@ fn panel(
     }
     let (mut lo, mut hi) = bounds(values);
     let limit = lo.abs().max(hi.abs());
-    if delta {
+    if !signed_delta {
+        lo = 0.;
+    } else if delta {
         (lo, hi) = (-limit, limit);
     } else if lo != hi {
         // Avoid magnifying rounding noise to a full panel of nearly identical ticks.
