@@ -62,8 +62,9 @@ omit the selectors or use `mono`. No resampling, summing or new pre-roll.
 `case-1-trajectory.svg` for gaps, competing peaks and reset bounds. Add
 `--compact --json` to `measure` with `trajectory`, `motion` or `modulation`
 to keep summaries and fits but clear the raw arrays (`compact: true`) **after**
-plotting. For two builds, [compare trajectories and windowed nulls](compare.md)
-from the same pair of renders.
+plotting. A mono noise suite with `analyze: [response, trajectory]`, `fft`
+and `trajectory` settings saves both plots from the same render. For two builds,
+[compare trajectories and windowed nulls](compare.md) from the same pair of renders.
 
 ## What a reading supports
 
@@ -85,6 +86,17 @@ from the same pair of renders.
   `coexistence` gives first and last centers where both were observed. Their
   difference is **not** a proven crossfade duration: one window can straddle
   an abrupt switch. Limiting reported candidates does not force a winner.
+- On a train of pulses 128 frames apart, a 37-frame delay also looks like
+  165 frames. Setting the minimum lag to 96 doesn't make 165 a reliable
+  answer. If another lag supplies the same input window, the row is
+  `periodic`. A stereo WAV can also contain its own delay: if R is L delayed
+  by 37 frames, passing R through unchanged does not prove L → R routing.
+  A copy on the other input makes the route `indistinguishable`.
+  Both checks compare full source windows at every integer lag from zero
+  through the maximum, including lags below the search minimum. Squared
+  normalized correlation ≥0.999 counts as a copy regardless of gain or
+  polarity. Inspect retained candidates, but don't score them. Check routing
+  independently with isolated noise.
 - `ramps` fit lag against output time over at least four consecutive supported
   centers with ≤1 frame RMS error. `ratio = 1 − slope`. A reset requires
   compatible moving slopes and polarity on both sides of a discontinuity.
@@ -99,4 +111,5 @@ from the same pair of renders.
   the capture if preflight rejects the work or report size. The limit of
   16384 windows, 49152 reported candidates and 8 million input frames is
   shared across trajectory cases in a suite. The search also bounds FFT
-  sizes and refinement work.
+  sizes and refinement work, including a full-window search for
+  each active input.

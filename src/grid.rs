@@ -418,10 +418,7 @@ impl Options {
         let requests = product(&self.axis, &plan)?;
         let layout = plan.settings.layout;
         let stimulus = if self.scalar.is_empty() {
-            Stimulus::Noise(noise::Stimulus::measure(
-                &plan.prepare_shared()?[0],
-                layout,
-            )?)
+            Stimulus::Noise(noise::Stimulus::measure(plan.prepare_shared()?, layout, 0)?)
         } else {
             let ([shared, _], sample_sha256) = plan.pair()?;
             plan = shared;

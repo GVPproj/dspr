@@ -316,30 +316,14 @@ fn lag(row: &crate::trajectory::Row) -> (usize, Value) {
     (row.frame, value)
 }
 
-// This is a statistic of the measured pulse, never a voice assignment. Include
-// prompt energy and ringing peaks, but withhold near-ties between paths.
 fn peak(row: &crate::motion::Row) -> (usize, Value) {
-    use crate::motion::Status;
+    use crate::motion::{Peak, Status};
     let value = match row.status {
-        Status::Ok => {
-            let Some(strongest) = row
-                .paths
-                .iter()
-                .max_by(|a, b| a.strength.abs().total_cmp(&b.strength.abs()))
-            else {
-                return (row.frame, Err(Missing::NoPeak));
-            };
-            if strongest.competing_peak
-                || row.paths.iter().any(|p| {
-                    p.lag_frames != strongest.lag_frames
-                        && p.strength.abs() * std::f64::consts::SQRT_2 >= strongest.strength.abs()
-                })
-            {
-                Err(Missing::CompetingPeaks)
-            } else {
-                Ok(strongest.lag_frames as f64)
-            }
-        }
+        Status::Ok => match row.peak {
+            Peak::Absent => Err(Missing::NoPeak),
+            Peak::Competing => Err(Missing::CompetingPeaks),
+            Peak::Lag(frames) => Ok(frames as f64),
+        },
         Status::Overlap => Err(Missing::Overlap),
         Status::Silent => Err(Missing::Silent),
         Status::WeakInput => Err(Missing::WeakInput),

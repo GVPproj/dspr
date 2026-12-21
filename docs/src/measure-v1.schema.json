@@ -1255,6 +1255,10 @@
         "phase": { "$ref": "#/$defs/modulation_cycle", "properties": { "depth_unit": { "const": "rad" } } }
       },
       "allOf": [{
+        "if": { "$ref": "#/$defs/modulation_trace" },
+        "then": { "properties": { "pitch": { "properties": { "total_points": { "minimum": 1 } } } } },
+        "else": { "properties": { "pitch": { "properties": { "total_points": { "const": 0 } } } } }
+      }, {
         "if": { "properties": { "points": { "contains": { "properties": { "phase_rad": { "type": "null" } } } } } },
         "then": { "properties": { "frequency": { "type": "null" }, "phase": { "type": "null" } } }
       }, {

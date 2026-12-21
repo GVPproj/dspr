@@ -161,6 +161,47 @@ fn window_contract_preserves_stereo_nulls_and_forbids_spurious_crossings() {
     );
 }
 
+#[test]
+fn modulation_requires_shared_input_on_every_trace() {
+    use dspr::compare::compare_traces;
+    use dspr::modulation::Modulation;
+    use dspr::probe::{Plan, Probe, Settings, analyze};
+
+    let plan = Plan::new(
+        Settings {
+            sample_rate_hz: 8000,
+            block_frames: 128,
+            layout: Layout::Stereo,
+            settle_ms: 0.,
+            measure_ms: 20.,
+        },
+        Probe::Modulation(Modulation {
+            frequency_hz: 1000.,
+            level_dbfs_peak: -18.,
+        }),
+    )
+    .unwrap();
+    let input = plan.stimulus(0).unwrap();
+    let outputs = vec![input.clone(); 2];
+    let analysis = analyze(&plan, &input, &outputs, 0, 0).unwrap();
+    let traces = compare_traces(&analysis, &analysis).unwrap();
+    let mut report = tone();
+    let side = &mut report["reference"];
+    for fields in [json!(plan), json!(analysis)] {
+        side.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+    }
+    side["frames"] = json!(input.len());
+    report["candidate"] = report["reference"].clone();
+    report["traces"] = json!(traces);
+    COMPARE.validate(&report).unwrap();
+    for (i, trace) in traces.iter().enumerate() {
+        let path = format!("/traces/{i}/input");
+        reject_mutations(&report, &[(&path, json!(trace.channel))]);
+    }
+}
+
 fn gain_endpoint() -> Value {
     json!({"mode":"normalized", "request":"Gain=1", "id":0, "units":"units"})
 }

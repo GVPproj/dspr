@@ -169,6 +169,46 @@ fn route_requires_distinct_inputs_in_the_delayed_source_window() {
 }
 
 #[test]
+fn dry_repeating_pulses_are_not_an_echo_at_the_lag_limit() {
+    use dspr::trajectory::Status;
+    // 48 kHz, eight periods per 1024-frame window. At the upper bound the
+    // delayed dot product is perfect, but so is the zero-lag explanation.
+    let train = (0..8192)
+        .map(|i| if i % 128 == 0 { 0.25 } else { 0. })
+        .collect::<Vec<_>>();
+    let c = wav_capture(&[0.; 8192], &train, 128, 0);
+    assert_eq!(c.supported, 0);
+    assert!(c.ramps.is_empty() && c.resets.is_empty());
+    for r in &c.rows[1..] {
+        assert_eq!(r.status, Status::Periodic);
+        assert!(r.lag_frames.is_none());
+        assert_eq!(r.prompt.as_ref().unwrap().correlation, 1.);
+    }
+}
+
+#[test]
+fn routing_checks_both_prompt_and_shifted_copies_on_the_other_input() {
+    use dspr::trajectory::Status;
+    let generated = plan(48000, 127, Options::default()).input(0).unwrap();
+    let right = &generated[0][..8192];
+    // A 37-frame R→L match can also be direct L, or a polarity-inverted
+    // scaled copy of L at another lag. Only complete windows are scored.
+    for (shift, gain) in [(37, 1.), (14, -0.5), (-43, 0.25)] {
+        let left = (0..right.len())
+            .map(|i| gain * right[(i as isize - shift).rem_euclid(right.len() as isize) as usize])
+            .collect::<Vec<_>>();
+        let c = wav_capture(&left, right, 128, 37);
+        assert_eq!(c.supported, 0);
+        assert!(c.ramps.is_empty() && c.resets.is_empty());
+        for r in &c.rows[1..] {
+            assert_eq!(r.status, Status::Indistinguishable);
+            assert!(r.lag_frames.is_none());
+            assert!((r.candidates[0].lag_frames - 37.).abs() < 0.25);
+        }
+    }
+}
+
+#[test]
 fn quarter_rate_carrier_cannot_be_a_two_frame_inverted_echo() {
     let x = plan(48000, 127, Options::default()).input(0).unwrap();
     let tone = [0., 1., 0., -1.].repeat(2048);
@@ -349,6 +389,16 @@ fn invalid_searches_fail_before_both_host_paths() {
         &["--hop-frames", "0"],
         &["--max-lag-frames", "32769"],
         &["--hop-frames", "1", "--measure-ms", "8000"],
+        // 750 windows × 65536 FFT points fits for the seed search alone,
+        // not with the extra full-window check for aliases.
+        &[
+            "--max-lag-frames",
+            "32768",
+            "--window-frames",
+            "256",
+            "--measure-ms",
+            "4000",
+        ],
         &[
             "--window-frames",
             "8192",

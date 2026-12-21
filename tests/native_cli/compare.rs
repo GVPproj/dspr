@@ -233,6 +233,10 @@ fn trajectory_uses_one_shared_input_and_never_scores_prompt_as_delayed() {
     let t = &doc["traces"][0];
     assert_eq!(t["metric"], "trajectory_lag_frames");
     assert_eq!(t["channel"], "right");
+    assert_eq!(
+        doc["reference"]["stimulus"]["sample_sha256"],
+        doc["reference"]["sample_sha256"]
+    );
     assert_eq!(t["matched"], 15);
     assert_eq!(t["errors"]["worst_abs"], 0.);
     close(&t["rows"][0]["reading"]["reference"], 37., 1.);
@@ -359,6 +363,57 @@ fn rejected_time_plans_never_host_and_bad_pairs_never_get_deltas() {
     );
     assert_eq!(bad["error"]["kind"], "invalid_audio");
     assert!(bad.get("windows").is_none());
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn wav_aliases_cannot_pass_a_trajectory_self_compare() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("dry.wav");
+    // A pass-through effect. At 48 kHz the 128-frame period fits the lag
+    // gate exactly. The other file already has a 37-frame offset in R.
+    let mut train = vec![0; 4800 * 2];
+    train.iter_mut().step_by(2 * 128).for_each(|v| *v = 8192);
+    let mut shifted = vec![0; 4800 * 2];
+    let mut state = 42_u32;
+    for i in 0..4800 {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        shifted[2 * i] = (state >> 16) as i16;
+        if i >= 37 {
+            shifted[2 * i + 1] = shifted[2 * (i - 37)];
+        }
+    }
+    for (samples, effect, output, min, max, reason) in [
+        (&train, "zero", "left", "1", "128", "periodic"),
+        // Excluding the true lag must not validate the next repeat (37 + 128).
+        (&train, "hidden37", "left", "96", "165", "periodic"),
+        (&shifted, "zero", "right", "1", "128", "indistinguishable"),
+    ] {
+        pcm(&path, 2, samples);
+        let doc = validated(
+            builds(effect, effect)
+                .args(["trajectory", "--wav"])
+                .arg(&path)
+                .args([
+                    "--output",
+                    output,
+                    "--min-lag-frames",
+                    min,
+                    "--max-lag-frames",
+                    max,
+                    "--candidates",
+                    "1",
+                ]),
+            2,
+        );
+        assert_eq!(doc["error"]["kind"], "low_coverage");
+        let trace = &doc["traces"][0];
+        assert_eq!(trace["eligible"], 14);
+        assert_eq!(trace["matched"], 0);
+        assert!(trace["errors"].is_null());
+        assert_eq!(trace["rows"][1]["reading"]["reference_unavailable"], reason);
+        assert_eq!(doc["channels"][0]["residual"]["silent"], true);
+    }
 }
 
 #[test]

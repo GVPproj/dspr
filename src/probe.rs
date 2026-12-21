@@ -1,6 +1,6 @@
-//! A single continuous, frame-budgeted observation. Generated inputs are
-//! shared across channels except for single-sided delay probes. A supplied
-//! WAV preserves each channel separately.
+//! A single continuous, frame-budgeted observation. Generated stereo inputs
+//! are shared except for delay, isolated motion, and noise trajectories,
+//! which excite one input. A supplied WAV preserves each channel separately.
 //! Validate raw output before measuring in the input timebase.
 
 mod wav;
@@ -812,7 +812,7 @@ impl Plan {
 }
 
 /// Fingerprint the full input in frame-major layout order, without latency flush.
-fn sample_sha256(channels: &[impl AsRef<[f32]>]) -> String {
+pub(crate) fn sample_sha256(channels: &[impl AsRef<[f32]>]) -> String {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
     for frame in 0..channels[0].as_ref().len() {
@@ -1052,6 +1052,8 @@ pub fn analyze(
 }
 
 /// Analyze independent input channels in layout order, without latency flush.
+/// For modulation and stepped tones use the exact generated reference: the
+/// frequency and phase used for analysis come from the plan, not a fit to the input.
 pub fn analyze_channels(
     plan: &Plan,
     inputs: &[impl AsRef<[f32]>],
@@ -1108,10 +1110,13 @@ pub fn analyze_channels(
             "generated input must match on all channels",
         ));
     }
-    if matches!(plan.probe, Probe::Steps) && plan.prepared.is_none() && input != plan.stimulus(0)? {
+    if plan.prepared.is_none()
+        && matches!(plan.probe, Probe::Steps | Probe::Modulation(_))
+        && input != plan.stimulus(0)?
+    {
         return Err(Diagnostic::invalid(
             "invalid_stimulus",
-            "expected the planned phase-continuous sequence",
+            "expected the planned carrier or phase-continuous sequence",
         ));
     }
     let raw_frames = input
@@ -1123,15 +1128,14 @@ pub fn analyze_channels(
         return Err(missing());
     }
     let noise = if matches!(plan.probe, Probe::Noise(_)) {
-        let input = inputs[plan.trajectory_plan.map_or(0, |p| p.input_index())].as_ref();
-        let mut stimulus = crate::noise::Stimulus::measure(
-            input.get(..plan.measurement.end).ok_or_else(missing)?,
-            plan.settings.layout,
-        )?;
-        if plan.trajectory_plan.is_some() {
-            stimulus.sample_sha256 = sample_sha256(inputs);
+        if input.len() != plan.measurement.end {
+            return Err(missing());
         }
-        Some(stimulus)
+        Some(crate::noise::Stimulus::measure(
+            inputs,
+            plan.settings.layout,
+            plan.trajectory_plan.map_or(0, |p| p.input_index()),
+        )?)
     } else {
         None
     };

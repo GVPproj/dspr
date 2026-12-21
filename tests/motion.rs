@@ -153,6 +153,47 @@ fn polarity_swaps_and_subfloor_competitors_cannot_carry_a_track() {
 }
 
 #[test]
+fn pulse_comparison_checks_competitors_below_the_reporting_floor() {
+    use dspr::compare::compare_traces;
+
+    let p = plan(960, 20.);
+    let x = p.stimulus(0).unwrap();
+    let i = x.iter().position(|&v| v != 0.).unwrap();
+    let pair = |strong: f32, weak: f32| {
+        let mut y = vec![0.; x.len()];
+        y[i + 100] = strong * x[i];
+        y[i + 300] = -weak * x[i];
+        analyze(&p, &x, &[y], 0, 0).unwrap()
+    };
+    let close = pair(0.021, 0.019);
+    let clear = pair(0.021, 0.014);
+    for analysis in [&close, &clear] {
+        let motion = analysis.motion.as_ref().unwrap();
+        assert_eq!(motion.min_relative_strength, 0.02);
+        assert!(motion.min_separation_frames < 200);
+        let paths = &motion.outputs[0].rows[0].paths;
+        assert_eq!(paths.len(), 1);
+        assert_eq!(paths[0].lag_frames, 100);
+        near(paths[0].strength, 0.021, 1e-8);
+    }
+
+    let trace = &compare_traces(&clear, &close).unwrap()[0];
+    assert_eq!((trace.eligible, trace.matched), (1, 0));
+    assert!(trace.errors.is_none());
+    let reading = trace.rows[0].reading;
+    assert_eq!(reading.reference, Some(100.));
+    assert_eq!(reading.candidate_unavailable, Some("competing_peaks"));
+
+    let control = &compare_traces(&clear, &clear).unwrap()[0];
+    assert!(control.coverage_ok);
+    assert_eq!(control.rows[0].reading.delta, Some(0.));
+
+    let weak = pair(0.019, 0.018);
+    let trace = &compare_traces(&clear, &weak).unwrap()[0];
+    assert_eq!(trace.rows[0].reading.candidate_unavailable, Some("no_peak"));
+}
+
+#[test]
 fn chorus_follows_wet_arrival_time_separately_from_the_prompt() {
     // Scatter each sample at its arrival. Solve the output-time lag law
     // before rounding so a shrinking delay can't skip a pulse entirely.

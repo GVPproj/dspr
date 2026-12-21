@@ -153,23 +153,20 @@ fn write_time(
 <text x="28" y="59"><tspan fill="#006994">Reference</tspan> · <tspan fill="#b44312">Candidate</tspan> · <tspan fill="#674297">Candidate − reference</tspan> · dots: measured only · red ticks: unavailable pairs</text>"##
     )?;
     let mut top = 110;
-    let mut draw = |row: Row<'_>, rms: bool| -> io::Result<()> {
+    let mut draw = |row: Row<'_>, axis: &str, panels: [Panel; 2]| -> io::Result<()> {
         let domain = bounds(row.samples.iter().map(|p| p.0));
-        let axis = if rms {
-            "Window start (input frame)"
-        } else {
-            "Input frame"
-        };
-        let difference = if rms { "Residual RMS" } else { "Δ" };
-        for (x, delta) in [(94, false), (674, true)] {
-            let prefix = if delta { difference } else { "" };
-            let metric = if rms && delta { "" } else { &row.metric };
+        for (x, view) in [94, 674].into_iter().zip(panels) {
+            let (prefix, metric) = match view {
+                Panel::Residual => ("Residual RMS", ""),
+                Panel::Delta => ("Δ", row.metric.as_str()),
+                _ => ("", row.metric.as_str()),
+            };
             writeln!(
                 out,
                 r#"<g transform="translate({x} {top})" data-channel="{}"><text y="-16" font-weight="bold">{} · {prefix} {metric}</text><text x="220" y="194" text-anchor="middle">{axis}</text>"#,
                 row.channel, row.channel
             )?;
-            panel(out, &row, domain, false, delta, !rms)?;
+            panel(out, &row, Axis::Linear(domain), view)?;
             writeln!(out, "</g>")?;
         }
         top += ROW_HEIGHT;
@@ -187,7 +184,8 @@ fn write_time(
                     .map(|r| (r.frame as f64, &r.reading))
                     .collect(),
             },
-            false,
+            "Input frame",
+            [Panel::Overlay, Panel::Delta],
         )?;
     }
     if let Some(w) = windows {
@@ -239,7 +237,8 @@ fn write_time(
                     unit: "",
                     samples: data.iter().map(|(x, r)| (*x, r)).collect(),
                 },
-                true,
+                "Window start (input frame)",
+                [Panel::Levels, Panel::Residual],
             )?;
         }
     }
@@ -260,11 +259,10 @@ fn write(out: &mut impl Write, kind: Kind, domain: (f64, f64), data: Data<'_>) -
         (Kind::Distortion, Some(hz)) => format!(" · {hz} Hz sine"),
         _ => String::new(),
     };
-    let log = matches!(kind, Kind::Response);
-    let domain = if log && !data.gains.is_empty() {
-        (domain.0.log10(), domain.1.log10())
+    let scale = if matches!(kind, Kind::Response) {
+        Axis::LogHz(domain)
     } else {
-        domain
+        Axis::Linear(domain)
     };
     let rows = rows(kind, data);
     let height = 98 + ROW_HEIGHT * rows.len().max(1);
@@ -287,8 +285,8 @@ fn write(out: &mut impl Write, kind: Kind, domain: (f64, f64), data: Data<'_>) -
             r#"<g transform="translate(0 {top})" data-channel="{}">"#,
             row.channel
         )?;
-        for delta in [false, true] {
-            let left = if delta { 674 } else { 94 };
+        for (left, view) in [(94, Panel::Overlay), (674, Panel::Delta)] {
+            let delta = matches!(view, Panel::Delta);
             let unit = match (delta, row.unit) {
                 (false, unit) => unit,
                 (true, "%") => "percentage points",
@@ -302,7 +300,7 @@ fn write(out: &mut impl Write, kind: Kind, domain: (f64, f64), data: Data<'_>) -
 <text x="220" y="194" text-anchor="middle">{axis}</text>"#,
                 row.channel, row.metric
             )?;
-            panel(out, row, domain, log, delta, true)?;
+            panel(out, row, scale, view)?;
             writeln!(out, "</g>")?;
         }
         writeln!(out, "</g>")?;
@@ -334,14 +332,27 @@ fn tick(v: f64) -> String {
     }
 }
 
-fn panel(
-    out: &mut impl Write,
-    row: &Row<'_>,
-    domain: (f64, f64),
-    log: bool,
-    delta: bool,
-    signed_delta: bool,
-) -> io::Result<()> {
+#[derive(Clone, Copy)]
+enum Axis {
+    Linear((f64, f64)),
+    LogHz((f64, f64)),
+}
+
+#[derive(Clone, Copy)]
+enum Panel {
+    Overlay,
+    Delta,
+    Levels,
+    Residual,
+}
+
+fn panel(out: &mut impl Write, row: &Row<'_>, axis: Axis, view: Panel) -> io::Result<()> {
+    let delta = matches!(view, Panel::Delta | Panel::Residual);
+    let log = matches!(axis, Axis::LogHz(_));
+    let domain = match axis {
+        Axis::Linear(bounds) => bounds,
+        Axis::LogHz((start, end)) => (start.log10(), end.log10()),
+    };
     let (start, end) = domain;
     for i in 0..=4 {
         if start == end && i != 2 {
@@ -377,7 +388,7 @@ fn panel(
     }
     let (mut lo, mut hi) = bounds(values);
     let limit = lo.abs().max(hi.abs());
-    if !signed_delta {
+    if matches!(view, Panel::Levels | Panel::Residual) {
         lo = 0.;
     } else if delta {
         (lo, hi) = (-limit, limit);

@@ -57,6 +57,35 @@ fn near(actual: f64, target: f64, tolerance: f64) {
 }
 
 #[test]
+fn pitch_requires_the_planned_carrier_even_for_identical_channels() {
+    let plan = |frequency_hz| {
+        Plan::new(
+            Settings {
+                sample_rate_hz: 48000,
+                block_frames: 127,
+                layout: Layout::Stereo,
+                settle_ms: 0.,
+                measure_ms: 200.,
+            },
+            Probe::Modulation(Modulation {
+                frequency_hz,
+                level_dbfs_peak: -18.,
+            }),
+        )
+        .unwrap()
+    };
+    // Unchanged 1010 Hz input and output cannot prove a +10 Hz shift.
+    let actual = plan(1010.).stimulus(0).unwrap();
+    let output = vec![actual.clone(); 2];
+    let wrong = analyze(&plan(1000.), &actual, &output, 0, 0);
+    assert_eq!(wrong.err().unwrap().kind, "invalid_stimulus");
+    let correct = analyze(&plan(1010.), &actual, &output, 0, 0).unwrap();
+    for channel in correct.modulation.unwrap().outputs {
+        near(channel.pitch.stable.unwrap().hz, 0., 0.001);
+    }
+}
+
+#[test]
 fn opposite_steady_shifts_need_no_periodic_fit() {
     let c = capture_at(48000, 8000., 500., 1000., |ch, t| {
         (0.125, TAU * [5., -5.][ch] * t)

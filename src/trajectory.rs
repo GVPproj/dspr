@@ -116,14 +116,11 @@ impl Budget {
     pub(crate) fn charge(&mut self, plan: &Plan, options: Options) -> Result<(), Diagnostic> {
         let w = options.window_frames;
         let rows = ((plan.measurement.len() - w) / options.hop_frames + 1) as u64;
-        // Four 160-frame slices search up to ±1.2% drift plus a guard.
-        // Refine the same seeds regardless of the detail requested.
-        let radius = (w * 6).div_ceil(1000) + 2;
-        let work = MAX_PEAKS * (4 * 160 * (2 * radius + 3) + 2 * w);
+        let fft_points = options.seed_fft_len() + options.source_fft_len() * source_count(plan);
         self.rows += rows;
         self.candidates += rows * options.candidates as u64;
-        self.fft_points += rows * (256 + options.max_lag_frames).next_power_of_two() as u64;
-        self.refinements += rows * work as u64;
+        self.fft_points += rows * fft_points as u64;
+        self.refinements += rows * options.refinement_work() as u64;
         self.input_frames += plan.measurement.end as u64;
         if self.rows > 16384
             || self.candidates > 49152
@@ -141,6 +138,16 @@ impl Budget {
 
 fn invalid(reason: &str) -> Diagnostic {
     Diagnostic::invalid("invalid_trajectory", reason)
+}
+
+// Generated trajectories excite one channel. Every supplied WAV channel
+// can offer a competing explanation, including the selected input itself.
+fn source_count(plan: &Plan) -> usize {
+    if plan.source.is_some() {
+        plan.settings.layout.channels().len()
+    } else {
+        1
+    }
 }
 
 impl Options {
@@ -200,7 +207,9 @@ impl Options {
     ) -> Capture {
         let names = plan.settings.layout.channels();
         let x = inputs[self.input_index()].as_ref();
-        let mut search = correlation::Search::new(self);
+        let mut search = correlation::Search::new(self.seed_fft_len());
+        let mut sources = correlation::Search::new(self.source_fft_len());
+        let other = (source_count(plan) == 2).then(|| inputs[1 - self.input_index()].as_ref());
         let mut rows = crate::windows::ranges(
             plan.measurement.clone(),
             self.window_frames,
@@ -217,26 +226,23 @@ impl Options {
             };
             let offset = w.start - plan.measurement.start;
             let history = &x[start..w.end];
-            let mut row = search.row(frame, history, &output[offset..offset + w.len()]);
-            let lag = row.lag_frames.unwrap_or_default().round() as usize;
-            if periodic(&x[w.start - lag..w.end - lag]) {
-                return Row::missing(frame, Status::Periodic);
+            let mut row = search.row(frame, history, &output[offset..offset + w.len()], self);
+            if row.status == Status::Silent {
+                return row;
             }
-            if names.len() == 2 && plan.source.is_some() {
-                let other = &inputs[1 - self.input_index()].as_ref()[start..w.end];
-                let (lag, slope) = row
-                    .candidates
-                    .first()
-                    .filter(|_| row.lag_frames.is_some())
-                    .map_or((0., 0.), |p| (p.lag_frames, p.local_slope));
-                let source = |samples, i| correlation::sample(samples, w.len(), i, lag, slope);
-                let (aa, ab, bb) =
-                    products((0..w.len()).map(|i| (source(history, i), source(other, i))));
-                if aa > 0. && bb > 0. && ab * ab >= 0.999 * aa * bb {
-                    row.status = Status::Indistinguishable;
-                    row.lag_frames = None;
-                    row.coexisting = false;
-                }
+            let lag = row
+                .candidates
+                .first()
+                .map_or(0, |p| p.lag_frames.round() as usize);
+            let selected = &x[w.start - lag..w.end - lag];
+            // A real echo can produce two strong output peaks. Check for
+            // copies in the input instead, before inferring coexistence.
+            if single_carrier(selected) || sources.has_copy(history, selected, Some(lag)) {
+                row.reject(Status::Periodic);
+            } else if let Some(other) = other
+                && sources.has_copy(&other[start..w.end], selected, None)
+            {
+                row.reject(Status::Indistinguishable);
             }
             row
         })
@@ -253,8 +259,7 @@ impl Options {
             {
                 for row in &mut rows[left + 1..i] {
                     if row.status == Status::Supported {
-                        row.status = Status::Crossing;
-                        row.lag_frames = None;
+                        row.reject(Status::Crossing);
                     }
                 }
             }
@@ -397,6 +402,14 @@ pub struct Row {
     pub lag_frames: Option<f64>,
 }
 impl Row {
+    // Keep measured prompt and candidate evidence, but never fit or score
+    // a lag when the input cannot identify the path.
+    fn reject(&mut self, status: Status) {
+        self.status = status;
+        self.lag_frames = None;
+        self.coexisting = false;
+    }
+
     fn missing(frame: usize, status: Status) -> Self {
         Self {
             frame,
@@ -421,7 +434,7 @@ pub struct Peak {
 
 // Every single sinusoid satisfies x[n-1]+x[n+1]=2cos(w)x[n]. At a
 // quarter of the sample rate the left side vanishes, not the input.
-fn periodic(reference: &[f32]) -> bool {
+fn single_carrier(reference: &[f32]) -> bool {
     let (aa, ab, bb) = products(
         reference
             .windows(3)

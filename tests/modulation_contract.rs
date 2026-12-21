@@ -256,6 +256,43 @@ fn empty_points_distinguish_nonfinite_output_from_an_unfitted_trace() {
 }
 
 #[test]
+fn pitch_distinguishes_compact_traces_from_nonfinite_output() {
+    let mut doc = observation(Layout::Stereo, true);
+    let mut raw = doc.clone();
+    let nonfinite = raw["modulation"]["outputs"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("pitch")
+        .unwrap();
+    MEASURE.validate(&raw).unwrap(); // Pitch is optional for non-compact output.
+    raw["modulation"]["outputs"][1]["pitch"] = nonfinite.clone();
+    assert!(!MEASURE.is_valid(&raw));
+
+    let stable = json!({
+        "carrier_hz": 1000., "valid_points": 193, "total_points": 195,
+        "longest_run_points": 193, "valid_fraction": 193. / 195.,
+        "median_hz": 0., "median_cents": 0., "mad_hz": 0., "range_hz": 0.,
+        "stable": {"hz": 0., "cents": 0.}, "unavailable": null
+    });
+    let mut silent = nonfinite.clone();
+    silent["total_points"] = json!(195);
+    silent["valid_fraction"] = json!(0.);
+    silent["unavailable"] = json!("no_deviation");
+    for pitch in [stable, silent] {
+        doc["modulation"]["outputs"][1] = json!({
+            "channel": "right", "compact": true, "points": [],
+            "amplitude": null, "frequency": null, "phase": null, "pitch": pitch
+        });
+        MEASURE.validate(&doc).unwrap();
+        let mut bad = doc.clone();
+        bad["modulation"]["outputs"][0]["pitch"] = pitch.clone();
+        assert!(!MEASURE.is_valid(&bad), "accepted {pitch} on invalid audio");
+    }
+    doc["modulation"]["outputs"][1]["pitch"] = nonfinite;
+    assert!(!MEASURE.is_valid(&doc));
+}
+
+#[test]
 fn scored_scalars_need_a_reliable_fit_on_the_asserted_channel() {
     let schema = contract::validator(include_str!("../docs/src/test-v1.schema.json"));
     let mut obs = observation(Layout::Stereo, false);

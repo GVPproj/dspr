@@ -113,7 +113,9 @@ dspr compare "$late" "$late" trajectory --seed 73 --input right --output right \
 2. The **pulse peak only** moves +37 frames. `motion_peak_lag_frames`
    compares the strongest absolute reported peak (including prompt) at each
    identical pulse frame. Another path at least 1/√2 as strong makes the row
-   unavailable. This does **not** establish a continuous voice, even if every
+   unavailable, even if that competitor is below the 2% reporting floor.
+   For example, peaks of 2.1% and 1.9% yield `competing_peaks`, not a match.
+   This does **not** establish a continuous voice, even if every
    row matches. Inspect each side’s paths for polarity, prompt or changing
    competitors. Use `--input left` or `--input right` for isolated excitation.
 3. Expect a supported lag near 37 frames on each build and an exact self-null.
@@ -134,6 +136,10 @@ nearest-rank p95 and earliest worst frame. No matches means null errors.
 If **any** trace has no matches or less than 95% eligible coverage, dspr
 keeps partial evidence but exits **2** (`low_coverage`). Don’t score these
 runs as successes. `--artifacts DIR` plots the same readings and gaps.
+
+Exit **0** means the comparison was measurable, not that the plugins agree.
+`dspr test` YAML checks one plugin at a time. It cannot assert a limit on a
+paired trace error or a residual window.
 
 ## Try a custom signal
 

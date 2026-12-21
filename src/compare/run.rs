@@ -248,51 +248,40 @@ fn both<A, B>(a: Result<A, Diagnostic>, b: Result<B, Diagnostic>) -> Result<(A, 
 
 impl Comparison {
     pub fn run(self, artifacts: &mut Artifacts) -> Result<Report, Diagnostic> {
-        let windows = match &self.input {
-            Input::Tone { windows, .. } | Input::Wav { windows, .. } => windows.spec(),
-            Input::Trajectory {
-                request,
-                residual: true,
-                residual_threshold_dbfs,
-                ..
-            } => Some(WindowSpec {
-                window_frames: request.options.window_frames,
-                hop_frames: request.options.hop_frames,
-                residual_threshold_dbfs: residual_threshold_dbfs.unwrap_or(-60.),
-            }),
-            _ => None,
-        };
-        let (kind, measurement, mapping) = match self.input {
-            Input::Tone { tone, mapping, .. } => {
-                (None, Measurement::Single(Single::Tone(tone)), mapping)
-            }
-            Input::Wav { path, mapping, .. } => {
-                (None, Measurement::Single(Single::Wav { path }), mapping)
-            }
+        let single = |probe, mapping, windows| (None, Measurement::Single(probe), mapping, windows);
+        let (kind, measurement, mapping, windows) = match self.input {
+            Input::Tone {
+                tone,
+                mapping,
+                windows,
+            } => single(Single::Tone(tone), mapping, windows.spec()),
+            Input::Wav {
+                path,
+                mapping,
+                windows,
+            } => single(Single::Wav { path }, mapping, windows.spec()),
             Input::Modulation {
                 modulation,
                 mapping,
-            } => (
-                None,
-                Measurement::Single(Single::Modulation(modulation)),
-                mapping,
-            ),
+            } => single(Single::Modulation(modulation), mapping, None),
             Input::Motion {
                 motion,
                 options,
                 mapping,
-            } => (
-                None,
-                Measurement::Single(Single::Motion { motion, options }),
-                mapping,
-            ),
+            } => single(Single::Motion { motion, options }, mapping, None),
             Input::Trajectory {
-                request, mapping, ..
-            } => (
-                None,
-                Measurement::Single(Single::Trajectory(request)),
+                request,
                 mapping,
-            ),
+                residual,
+                residual_threshold_dbfs,
+            } => {
+                let windows = residual.then_some(WindowSpec {
+                    window_frames: request.options.window_frames,
+                    hop_frames: request.options.hop_frames,
+                    residual_threshold_dbfs: residual_threshold_dbfs.unwrap_or(-60.),
+                });
+                single(Single::Trajectory(request), mapping, windows)
+            }
             Input::Noise {
                 noise,
                 fft,
@@ -301,14 +290,19 @@ impl Comparison {
                 Some(Kind::Noise),
                 Measurement::Single(Single::Noise { noise, fft }),
                 mapping,
+                None,
             ),
-            Input::Response { args, mapping } => {
-                (Some(Kind::Response), Measurement::Response(args), mapping)
-            }
+            Input::Response { args, mapping } => (
+                Some(Kind::Response),
+                Measurement::Response(args),
+                mapping,
+                None,
+            ),
             Input::Distortion { args, mapping } => (
                 Some(Kind::Distortion),
                 Measurement::Distortion(args),
                 mapping,
+                None,
             ),
         };
         let (plans, (requests, rows)) = both(

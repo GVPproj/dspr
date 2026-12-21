@@ -8,7 +8,6 @@ use crate::signal::amplitude;
 use clap::{Args, ValueEnum};
 use rustfft::{FftPlanner, num_complex::Complex64};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::f64::consts::TAU;
 use std::ops::Range;
 
@@ -134,26 +133,24 @@ pub struct Stimulus {
 }
 
 impl Stimulus {
-    /// Hash the actual shared float32 input in frame-major layout order, not
-    /// coefficients, requested levels or zero padding for the latency flush.
-    pub(crate) fn measure(samples: &[f32], layout: Layout) -> Result<Self, Diagnostic> {
+    /// Levels refer to the excited input. The fingerprint always covers
+    /// all actual channels, including a silent partner in isolated probes.
+    pub(crate) fn measure(
+        inputs: &[impl AsRef<[f32]>],
+        layout: Layout,
+        active: usize,
+    ) -> Result<Self, Diagnostic> {
+        let samples = inputs[active].as_ref();
         let levels = measure(samples).ok_or_else(|| {
             Diagnostic::invalid("unavailable_window", "missing or invalid noise stimulus")
         })?;
-        let channels = layout.channels();
-        let mut hash = Sha256::new();
-        for sample in samples {
-            for _ in channels {
-                hash.update(sample.to_le_bytes());
-            }
-        }
         Ok(Self {
             generator: "splitmix64-phase-v1",
             coloring: "fourier-pairs-v1",
             normalization: 0..samples.len(),
             encoding: "float32_le_interleaved",
-            channels,
-            sample_sha256: format!("{:x}", hash.finalize()),
+            channels: layout.channels(),
+            sample_sha256: crate::probe::sample_sha256(inputs),
             levels,
             crest_db: (!levels.silent).then_some(levels.peak_dbfs - levels.rms_dbfs),
         })

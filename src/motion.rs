@@ -131,9 +131,18 @@ pub struct Row {
     pub frame: usize,
     pub status: Status,
     pub paths: Vec<Path>,
+    #[serde(skip)]
+    pub(crate) peak: Peak,
     pub gain_db: Vec<Option<f64>>,
     pub features: Vec<Feature>,
     pub comb_spacing_hz: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Peak {
+    Absent,
+    Competing,
+    Lag(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -183,7 +192,7 @@ pub struct Path {
     #[serde(skip)]
     resolved: bool,
     #[serde(skip)]
-    pub(crate) competing_peak: bool,
+    competing_peak: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -281,6 +290,7 @@ impl Motion {
                 rows.push(row);
             }
             for row in &mut rows {
+                row.peak = row.measure_peak();
                 row.paths.retain(|p| p.strength.abs() >= MIN_STRENGTH);
                 row.features
                     .retain(|f| f.prominence_db >= MIN_PROMINENCE_DB);
@@ -342,6 +352,7 @@ impl Capture {
             frame,
             status,
             paths: vec![],
+            peak: Peak::Absent,
             gain_db: vec![],
             features: vec![],
             comb_spacing_hz: None,
@@ -365,6 +376,29 @@ impl Capture {
 }
 
 impl Row {
+    /// Measure the pulse, including prompt and ringing, not a tracked voice.
+    /// Only a reportable peak can win, but check all competitors before pruning.
+    fn measure_peak(&self) -> Peak {
+        let Some(strongest) = self
+            .paths
+            .iter()
+            .max_by(|a, b| a.strength.abs().total_cmp(&b.strength.abs()))
+            .filter(|p| p.strength.abs() >= MIN_STRENGTH)
+        else {
+            return Peak::Absent;
+        };
+        if strongest.competing_peak
+            || self.paths.iter().any(|p| {
+                p.lag_frames != strongest.lag_frames
+                    && p.strength.abs() * std::f64::consts::SQRT_2 >= strongest.strength.abs()
+            })
+        {
+            Peak::Competing
+        } else {
+            Peak::Lag(strongest.lag_frames)
+        }
+    }
+
     fn connect(&mut self, previous: Option<&Row>, grid: &Capture, next: &mut usize) {
         let ids = links(
             previous.map_or(&[][..], |r| &r.paths),

@@ -41,10 +41,13 @@
         "then": {
           "required": ["traces"], "properties": {
             "windows": false, "candidate": { "required": ["modulation"] },
-            "traces": { "items": { "properties": { "input": { "const": "shared" } } }, "prefixItems": [
-              { "$ref": "#/$defs/deviation" }, { "$ref": "#/$defs/amplitude" }, { "$ref": "#/$defs/phase" },
-              { "$ref": "#/$defs/deviation" }, { "$ref": "#/$defs/amplitude" }, { "$ref": "#/$defs/phase" }
-            ] }
+            "traces": {
+              "items": { "properties": { "input": { "const": "shared" } } },
+              "allOf": [{ "prefixItems": [
+                { "$ref": "#/$defs/deviation" }, { "$ref": "#/$defs/amplitude" }, { "$ref": "#/$defs/phase" },
+                { "$ref": "#/$defs/deviation" }, { "$ref": "#/$defs/amplitude" }, { "$ref": "#/$defs/phase" }
+              ] }]
+            }
           },
           "if": { "$ref": "#/$defs/mono_pair" },
           "then": { "properties": { "traces": { "minItems": 3, "maxItems": 3, "items": { "properties": { "channel": { "const": "mono" } } } } } },

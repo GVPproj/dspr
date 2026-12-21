@@ -4,18 +4,41 @@ use super::{Options, Peak, Row, Status};
 use rustfft::{Fft, FftPlanner, num_complex::Complex64};
 use std::sync::Arc;
 
+const SEED: usize = 256;
+const SLICES: usize = 4;
+const SLICE_LIMIT: usize = 160;
+
+fn radius(distance: f64) -> usize {
+    (distance.abs() * 0.012).ceil() as usize + 2
+}
+
+impl Options {
+    pub(super) fn seed_fft_len(self) -> usize {
+        (SEED + self.max_lag_frames).next_power_of_two()
+    }
+
+    pub(super) fn source_fft_len(self) -> usize {
+        (self.window_frames + self.max_lag_frames).next_power_of_two()
+    }
+
+    pub(super) fn refinement_work(self) -> usize {
+        // Bound every slice by the half-window drift plus interpolation guards.
+        let width = 2 * radius(self.window_frames as f64 / 2.) + 3;
+        super::MAX_PEAKS * (SLICES * SLICE_LIMIT * width + 2 * self.window_frames)
+    }
+}
+
 pub(super) struct Search {
-    options: Options,
     forward: Arc<dyn Fft<f64>>,
     inverse: Arc<dyn Fft<f64>>,
     source: Vec<Complex64>,
     response: Vec<Complex64>,
     scratch: Vec<Complex64>,
+    energy: Vec<f64>,
 }
 
 impl Search {
-    pub fn new(options: Options) -> Self {
-        let size = (256 + options.max_lag_frames).next_power_of_two();
+    pub fn new(size: usize) -> Self {
         let mut planner = FftPlanner::new();
         let forward = planner.plan_fft_forward(size);
         let inverse = planner.plan_fft_inverse(size);
@@ -23,40 +46,35 @@ impl Search {
             .get_inplace_scratch_len()
             .max(inverse.get_inplace_scratch_len());
         Self {
-            options,
             forward,
             inverse,
             source: vec![Complex64::default(); size],
             response: vec![Complex64::default(); size],
             scratch: vec![Complex64::default(); scratch_len],
+            energy: vec![0.; size + 1],
         }
     }
 
-    pub fn row(&mut self, frame: usize, x: &[f32], y: &[f32]) -> Row {
-        let o = self.options;
-        let mut row = Row::missing(frame, Status::Weak);
-        // Seed the search around the center. A full-window constant lag can
-        // smear a clean 5 Hz detune at 1 kHz across ten adjacent samples.
-        let offset = (y.len() - 256) / 2;
-        let (history, output) = (x, y);
-        let x = &x[offset..offset + o.max_lag_frames + 256];
-        let y = &y[offset..offset + 256];
-        let mut energy = Vec::with_capacity(x.len() + 1);
-        energy.push(0.);
-        for &sample in x {
-            energy.push(energy.last().unwrap() + f64::from(sample).powi(2));
+    // x includes the real history preceding y. The unpadded dot products
+    // and the overlapping input energies refer to exactly the same frames.
+    fn correlations(&mut self, x: &[f32], y: &[f32]) -> Option<impl Fn(usize) -> f64 + '_> {
+        let max = x.len() - y.len();
+        debug_assert!(x.len() <= self.source.len());
+        let energy = &mut self.energy;
+        for (i, &sample) in x.iter().enumerate() {
+            energy[i + 1] = energy[i] + f64::from(sample).powi(2);
         }
         let yy = y.iter().map(|&v| f64::from(v).powi(2)).sum::<f64>();
         let floor = y.len() as f64 * 1e-12;
         if yy <= floor || energy[x.len()] <= floor {
-            return Row::missing(frame, Status::Silent);
+            return None;
         }
         self.source.fill(Complex64::default());
         self.response.fill(Complex64::default());
         for (target, &v) in self.source.iter_mut().zip(x) {
             target.re = f64::from(v);
         }
-        for (target, &v) in self.response[o.max_lag_frames..].iter_mut().zip(y) {
+        for (target, &v) in self.response[max..].iter_mut().zip(y) {
             target.re = f64::from(v);
         }
         self.forward
@@ -68,23 +86,38 @@ impl Search {
         }
         self.inverse
             .process_with_scratch(&mut self.source, &mut self.scratch);
-        let at = |lag: usize| {
-            let dot = self.source[lag].re / self.source.len() as f64;
-            let xx = energy[x.len() - lag] - energy[o.max_lag_frames - lag];
-            let (correlation, gain) = if xx > floor {
-                ((dot / (xx * yy).sqrt()).clamp(-1., 1.), dot / xx)
+        let dots = &self.source;
+        let end = x.len();
+        Some(move |lag: usize| {
+            let dot = dots[lag].re / dots.len() as f64;
+            let xx = energy[end - lag] - energy[max - lag];
+            if xx > floor {
+                (dot / (xx * yy).sqrt()).clamp(-1., 1.)
             } else {
-                (0., 0.)
-            };
-            Peak {
-                lag_frames: lag as f64,
-                correlation,
-                gain,
-                support_frames: y.len(),
-                local_slope: 0.,
+                0.
             }
+        })
+    }
+
+    /// A different delay or input can supply the same full window, even
+    /// below the requested minimum. Ignore only the selected window itself.
+    pub fn has_copy(&mut self, history: &[f32], selected: &[f32], skip: Option<usize>) -> bool {
+        let max = history.len() - selected.len();
+        self.correlations(history, selected)
+            .is_some_and(|at| (0..=max).any(|lag| Some(lag) != skip && at(lag).powi(2) >= 0.999))
+    }
+
+    pub fn row(&mut self, frame: usize, history: &[f32], output: &[f32], o: Options) -> Row {
+        let mut row = Row::missing(frame, Status::Weak);
+        // Seed around the center. A full-window constant lag can smear
+        // a clean 5 Hz detune at 1 kHz across ten adjacent samples.
+        let offset = (output.len() - SEED) / 2;
+        let x = &history[offset..offset + o.max_lag_frames + SEED];
+        let y = &output[offset..offset + SEED];
+        let Some(at) = self.correlations(x, y) else {
+            return Row::missing(frame, Status::Silent);
         };
-        let strength = |lag| at(lag).correlation.abs();
+        let strength = |lag| at(lag).abs();
         let prompt = score(history, output, 0., 0.);
         if prompt.correlation.abs() >= 0.25 {
             row.prompt = Some(prompt);
@@ -98,20 +131,20 @@ impl Search {
             {
                 continue;
             }
-            let mut peak = at(lag);
+            let mut seed = lag as f64;
             if lag > o.min_lag_frames.max(1) && lag < o.max_lag_frames {
                 let (left, right) = (strength(lag - 1), strength(lag + 1));
-                peak.lag_frames += 0.5 * (right - left) / ((c - left) + (c - right));
+                seed += 0.5 * (right - left) / ((c - left) + (c - right));
             }
-            peaks.push(peak);
+            peaks.push((c, seed));
         }
-        peaks.sort_unstable_by(|a, b| b.correlation.abs().total_cmp(&a.correlation.abs()));
-        // Always test at least two distinct alternatives, even if only one
-        // is requested in the report. Refine and score on the *whole* window.
-        peaks.truncate(super::MAX_PEAKS);
-        for peak in &mut peaks {
-            *peak = refine(history, output, peak.lag_frames, o);
-        }
+        peaks.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+        // Refine the same seeds regardless of requested report detail.
+        let mut peaks = peaks
+            .into_iter()
+            .take(super::MAX_PEAKS)
+            .map(|(_, lag)| refine(history, output, lag, o))
+            .collect::<Vec<_>>();
         peaks.sort_unstable_by(|a, b| b.correlation.abs().total_cmp(&a.correlation.abs()));
         let mut distinct = Vec::<Peak>::new();
         for p in peaks {
@@ -146,7 +179,7 @@ impl Search {
     }
 }
 
-pub(super) fn sample(history: &[f32], window: usize, i: usize, lag: f64, slope: f64) -> f64 {
+fn sample(history: &[f32], window: usize, i: usize, lag: f64, slope: f64) -> f64 {
     let delay = lag + slope * (i as f64 - (window / 2) as f64);
     let index = history.len() - window + i - delay as usize;
     let a = f64::from(history[index]);
@@ -186,15 +219,15 @@ fn refine(x: &[f32], y: &[f32], seed: f64, o: Options) -> Peak {
         return best;
     }
     let w = y.len();
-    let len = (w / 4).min(160);
+    let len = (w / SLICES).min(SLICE_LIMIT);
     let mut count = 0.;
     let (mut t, mut tt, mut d, mut td) = (0., 0., 0., 0.);
     // Short, disjoint slices localize the peak at different times. Avoid
     // fitting across a polarity change, and never accept extrapolated lags.
-    for part in 0..4 {
-        let a = (2 * part + 1) * w / 8 - len / 2;
+    for part in 0..SLICES {
+        let a = (2 * part + 1) * w / (2 * SLICES) - len / 2;
         let time = (a + len / 2) as f64 - (w / 2) as f64;
-        let radius = (time.abs() * 0.012).ceil() as usize + 2;
+        let radius = radius(time);
         let mid = seed.round() as usize;
         let lo = mid.saturating_sub(radius).max(o.min_lag_frames.max(1));
         let hi = (mid + radius).min(o.max_lag_frames);

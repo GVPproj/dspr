@@ -158,6 +158,9 @@ dspr measure "$plugin" tone --class-id "$class_id" --json
 - **Between pulses:** `dspr measure "$plugin" trajectory --seed 42 --input left --output right --json`
   excites only left. Replace the seed with `--wav "$input"` to keep both
   channels. Check the lag gate, window and hop, gaps and competing peaks.
+  A repeated input can match the prompt; stereo channels can already
+  contain a delayed copy. Don't use candidates from `periodic` or
+  `indistinguishable` rows as detections. Check routing with isolated noise.
   Report measured rows separately from fitted slopes, ratios and bounded
   resets. Coexistence doesn't prove crossfading. For summaries only, add
   `--compact` to modulation, motion or trajectory with `--json`.
