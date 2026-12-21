@@ -60,6 +60,8 @@ fn modulation_uses_a_fixed_carrier_and_requires_the_matching_analyzer_for_each_m
         "frequency_depth_hz",
         "phase_rate_hz",
         "phase_depth_rad",
+        "pitch_hz",
+        "pitch_cents",
     ] {
         let mut case = suite.clone();
         case["tests"][0]["expect"] = json!({metric: {"channel": "left", "min": 0}});

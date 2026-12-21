@@ -3,7 +3,8 @@
 //! exact bytes, not re-encoded floats. This detects damage, not forgery: only
 //! resume checkpoints from a trusted directory.
 
-use super::{Diagnostic, Experiment, Outcome, Plan, Row, Spec, Spectrum};
+use super::{Diagnostic, Experiment, Outcome, Pitch, Row, Spec};
+use crate::probe::{Analysis, Probe};
 use serde::{Deserialize, Serialize};
 use serde_json::value::{RawValue, to_raw_value};
 use sha2::{Digest, Sha256};
@@ -30,13 +31,28 @@ struct Envelope<'a> {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Record<'a, O, S> {
+struct Record<'a, O, S, M> {
     id: &'a str,
     outcome: O,
     spectrum: Option<S>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    modulation: Option<M>,
 }
 
-// Verify the checksum over the entire capture but decode only the responses.
+// Checksum the entire capture but only decode evidence used by compact rows.
+#[derive(Deserialize)]
+struct Traces {
+    removed_frames: u32,
+    outputs: Vec<Trace>,
+}
+
+#[derive(Deserialize)]
+struct Trace {
+    channel: String,
+    pitch: Pitch,
+    points: Vec<serde::de::IgnoredAny>,
+}
+
 #[derive(Deserialize)]
 struct Responses {
     outputs: Vec<Output>,
@@ -130,7 +146,7 @@ impl Store {
     pub(super) fn load(
         &self,
         spec: &Spec,
-        plan: &Plan,
+        experiment: &Experiment,
     ) -> Result<Option<(Outcome, Vec<Row>)>, Diagnostic> {
         if !self.resume {
             return Ok(None);
@@ -159,7 +175,8 @@ impl Store {
             id,
             outcome,
             spectrum,
-        }: Record<Outcome, Responses> = serde_json::from_str(data).map_err(parse)?;
+            modulation,
+        }: Record<Outcome, Responses, Traces> = serde_json::from_str(data).map_err(parse)?;
         if id != spec.id {
             return Err(invalid(&path, "point identity mismatch"));
         }
@@ -170,19 +187,52 @@ impl Store {
             );
             return Ok(None);
         }
-        let fft = plan.fft.as_ref().unwrap();
+        let plan = &experiment.plan;
         let channels = plan.settings.layout.channels();
         let incomplete = || invalid(&path, "incomplete or incompatible point");
         let observation = outcome.observation.as_ref().ok_or_else(incomplete)?;
         let capture = observation.capture.as_ref().ok_or_else(incomplete)?;
         let readings = &capture.channels;
-        let outputs = spectrum.ok_or_else(incomplete)?.outputs;
         if outcome.error.is_some()
-            || outputs.len() != channels.len()
             || readings.len() != channels.len()
-            || !capture.estimator.is_object()
             || !capture.first_non_finite.is_null()
-            || !observation.verifies(&spec.requests)
+            || readings
+                .iter()
+                .zip(channels)
+                .any(|(r, &name)| r.channel != name || r.non_finite_count != 0)
+        {
+            return Err(incomplete());
+        }
+        if let Probe::Modulation(carrier) = plan.probe {
+            let traces = modulation.ok_or_else(incomplete)?;
+            if spectrum.is_some()
+                || capture.estimator.is_some()
+                || traces.removed_frames != observation.latency_frames
+                || traces.outputs.len() != channels.len()
+                || traces.outputs.iter().zip(readings).any(|(trace, r)| {
+                    trace.channel != r.channel
+                        || Some(trace.pitch) != r.pitch
+                        || trace.pitch.carrier_hz != carrier.frequency_hz
+                        || trace.points.is_empty()
+                        || trace.points.len() != trace.pitch.total_points
+                })
+            {
+                return Err(incomplete());
+            }
+            let rows = experiment
+                .scalar_rows(spec, observation)
+                .ok_or_else(incomplete)?;
+            return Ok(Some((outcome, rows)));
+        }
+        let fft = plan.fft.as_ref().ok_or_else(incomplete)?;
+        let outputs = spectrum.ok_or_else(incomplete)?.outputs;
+        if outputs.len() != channels.len()
+            || modulation.is_some()
+            || !capture
+                .estimator
+                .as_ref()
+                .is_some_and(serde_json::Value::is_object)
+            || observation.positions(&spec.requests).is_none()
         {
             return Err(incomplete());
         }
@@ -190,8 +240,7 @@ impl Store {
         for ((&channel, reading), output) in channels.iter().zip(readings).zip(outputs) {
             let bins = output.response.ok_or_else(incomplete)?;
             if output.channel != channel
-                || reading["channel"] != channel
-                || reading["non_finite_count"] != 0
+                || reading.pitch.is_some()
                 || bins.len() != fft.bins.len()
                 || bins
                     .iter()
@@ -209,7 +258,7 @@ impl Store {
         &self,
         spec: &Spec,
         outcome: &Outcome,
-        spectrum: Option<&Spectrum>,
+        analysis: Option<&Analysis>,
     ) -> Result<(), Diagnostic> {
         let path = self.dir.join(format!("point-{}.json", spec.index));
         let temp = self
@@ -218,7 +267,8 @@ impl Store {
         let data = to_raw_value(&Record {
             id: &spec.id,
             outcome,
-            spectrum,
+            spectrum: analysis.and_then(|a| a.spectrum.as_ref()),
+            modulation: analysis.and_then(|a| a.modulation.as_ref()),
         })
         .map_err(|e| failure(&path, e))?;
         let envelope = Envelope {

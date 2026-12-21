@@ -8,11 +8,25 @@ use clap::Args;
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
+use crate::delay::{Cluster, Side, Status as Route};
+
+#[derive(Args, Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Options {
+    /// Excite only this stereo input. Omit for identical pulses on all inputs.
+    #[arg(long, value_enum)]
+    pub input: Option<Side>,
+    /// Include per-window routing, cluster gates and tracking diagnostics in JSON.
+    #[arg(long)]
+    pub pulse_details: bool,
+}
+
 const MIN_STRENGTH: f64 = 0.02;
 const MIN_PROMINENCE_DB: f64 = 3.;
 
 #[derive(Args, Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[group(id = "MotionPulse")]
 pub struct Motion {
     /// Even window hop and local FFT length, 256–16384 frames.
     #[arg(long, default_value_t = 2048)]
@@ -34,6 +48,10 @@ impl std::fmt::Display for Motion {
 
 #[derive(Debug, Serialize)]
 pub struct Capture {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<Side>,
+    #[serde(skip)]
+    details: bool,
     pub window_frames: usize,
     pub hop_frames: usize,
     pub removed_frames: usize,
@@ -50,6 +68,10 @@ pub struct Capture {
 #[derive(Debug, Serialize)]
 pub struct Output {
     pub channel: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<Coverage>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub compact: bool,
     pub rows: Vec<Row>,
     pub delays: Vec<Delay>,
     pub sweeps: Vec<Sweep>,
@@ -64,14 +86,63 @@ pub enum Status {
     Overlap,
 }
 
+#[derive(Debug, Default, Serialize)]
+pub struct Coverage {
+    pub total: usize,
+    pub ok: usize,
+    pub silent: usize,
+    pub weak_input: usize,
+    pub overlap: usize,
+    pub invalid_audio: usize,
+    pub delayed_detected: usize,
+    pub delayed_absent: usize,
+    pub delayed_unresolved: usize,
+    pub suggested_window_frames: Option<usize>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Routing {
+    pub prompt_gain: Option<f64>,
+    pub delayed: Route,
+    pub unavailable: Option<Rejection>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Rejection {
+    WeakInput,
+    Overlap,
+    NotIsolated,
+    AmbiguousCluster,
+    CompetingPaths,
+    WeakCompetitor,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Observation {
+    pub cluster: Cluster,
+    pub untracked: Option<Rejection>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct Row {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routing: Option<Routing>,
     pub frame: usize,
     pub status: Status,
     pub paths: Vec<Path>,
+    #[serde(skip)]
+    pub(crate) peak: Peak,
     pub gain_db: Vec<Option<f64>>,
     pub features: Vec<Feature>,
     pub comb_spacing_hz: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Peak {
+    Absent,
+    Competing,
+    Lag(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -116,8 +187,12 @@ pub struct Path {
     /// Signed peak relative to the measured input pulse.
     pub strength: f64,
     pub prompt: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observation: Option<Box<Observation>>,
     #[serde(skip)]
     resolved: bool,
+    #[serde(skip)]
+    competing_peak: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -176,6 +251,7 @@ impl Motion {
         start: usize,
         rate: u32,
         removed_frames: usize,
+        options: Options,
         input: &[f32],
         channels: impl Iterator<Item = (&'static str, Option<&'a [f32]>)>,
     ) -> Capture {
@@ -186,6 +262,8 @@ impl Motion {
         let bin_hz = f64::from(rate) / n as f64;
         let fft = rustfft::FftPlanner::new().plan_fft_forward(n);
         let mut capture = Capture {
+            input: options.input,
+            details: options.pulse_details || options.input.is_some(),
             window_frames: n,
             hop_frames: n,
             removed_frames,
@@ -212,13 +290,14 @@ impl Motion {
                 rows.push(row);
             }
             for row in &mut rows {
+                row.peak = row.measure_peak();
                 row.paths.retain(|p| p.strength.abs() >= MIN_STRENGTH);
                 row.features
                     .retain(|f| f.prominence_db >= MIN_PROMINENCE_DB);
             }
             capture
                 .outputs
-                .push(Output::summarize(channel, rows, &capture));
+                .push(Output::summarize(channel, rows, &capture, input.len() / n));
         }
         capture
     }
@@ -249,18 +328,44 @@ impl Capture {
         } else {
             Status::Ok
         };
+        let isolated = peak(&x[..offset]) == 0. && peak(&x[offset + 1..]) == 0.;
         let mut row = Row {
+            routing: self.details.then(|| {
+                let unavailable = match status {
+                    Status::Overlap => Some(Rejection::Overlap),
+                    Status::WeakInput => Some(Rejection::WeakInput),
+                    _ if !isolated => Some(Rejection::NotIsolated),
+                    _ => None,
+                };
+                Routing {
+                    prompt_gain: unavailable
+                        .is_none()
+                        .then(|| f64::from(y[offset]) / f64::from(x[offset])),
+                    delayed: if unavailable.is_some() {
+                        Route::Unresolved
+                    } else {
+                        Route::Absent
+                    },
+                    unavailable,
+                }
+            }),
             frame,
             status,
             paths: vec![],
+            peak: Peak::Absent,
             gain_db: vec![],
             features: vec![],
             comb_spacing_hz: None,
         };
         if status == Status::Ok {
             // Delays require an isolated impulse, not just an excited band.
-            if peak(&x[..offset]) == 0. && peak(&x[offset + 1..]) == 0. {
-                row.paths = paths(&y[offset..end], x[offset], self.min_separation_frames);
+            if isolated {
+                row.paths = paths(
+                    &y[offset..end],
+                    x[offset],
+                    self.min_separation_frames,
+                    self.details.then_some(frame),
+                );
             }
             row.gain_db = spectrum::gain(fft, x, y);
             row.features = spectrum::features(&row.gain_db, self.bin_hz);
@@ -271,6 +376,29 @@ impl Capture {
 }
 
 impl Row {
+    /// Measure the pulse, including prompt and ringing, not a tracked voice.
+    /// Only a reportable peak can win, but check all competitors before pruning.
+    fn measure_peak(&self) -> Peak {
+        let Some(strongest) = self
+            .paths
+            .iter()
+            .max_by(|a, b| a.strength.abs().total_cmp(&b.strength.abs()))
+            .filter(|p| p.strength.abs() >= MIN_STRENGTH)
+        else {
+            return Peak::Absent;
+        };
+        if strongest.competing_peak
+            || self.paths.iter().any(|p| {
+                p.lag_frames != strongest.lag_frames
+                    && p.strength.abs() * std::f64::consts::SQRT_2 >= strongest.strength.abs()
+            })
+        {
+            Peak::Competing
+        } else {
+            Peak::Lag(strongest.lag_frames)
+        }
+    }
+
     fn connect(&mut self, previous: Option<&Row>, grid: &Capture, next: &mut usize) {
         let ids = links(
             previous.map_or(&[][..], |r| &r.paths),
@@ -287,8 +415,28 @@ impl Row {
             |a, b| a.prompt == b.prompt,
         );
         for (p, id) in self.paths.iter_mut().zip(ids) {
-            if p.resolved && p.strength.abs() >= MIN_STRENGTH {
+            let reason = if !p.resolved {
+                Some(Rejection::AmbiguousCluster)
+            } else if p.strength.abs() < MIN_STRENGTH {
+                Some(Rejection::WeakCompetitor)
+            } else if id.is_none() {
+                Some(Rejection::CompetingPaths)
+            } else {
                 p.track = id;
+                None
+            };
+            if let Some(obs) = &mut p.observation {
+                obs.untracked = reason;
+            }
+            if let Some(route) = &mut self.routing
+                && (!p.prompt || !p.resolved)
+            {
+                if reason.is_some() {
+                    route.delayed = Route::Unresolved;
+                    route.unavailable = reason;
+                } else if route.delayed == Route::Absent {
+                    route.delayed = Route::Detected;
+                }
             }
         }
 
@@ -364,7 +512,7 @@ fn links<T>(
         .collect()
 }
 
-fn paths(samples: &[f32], pulse: f32, separation: usize) -> Vec<Path> {
+fn paths(samples: &[f32], pulse: f32, separation: usize, frame: Option<usize>) -> Vec<Path> {
     let mut hits = samples
         .iter()
         .enumerate()
@@ -388,18 +536,40 @@ fn paths(samples: &[f32], pulse: f32, separation: usize) -> Vec<Path> {
         }
         // Ignore small interpolation side lobes. A competing peak beyond
         // the adjacent samples makes this cluster unsafe to associate.
-        let resolved = start.abs_diff(lag_frames) <= 3
+        let resolved = (start != 0 || lag_frames == 0)
+            && start.abs_diff(lag_frames) <= 3
             && end.abs_diff(lag_frames) <= 3
             && (start..=end).all(|i| {
                 i.abs_diff(lag_frames) <= 1
                     || f64::from(samples[i].abs()) < 0.3 * strength.abs() * f64::from(pulse.abs())
             });
         paths.push(Path {
+            observation: frame.map(|frame| {
+                Box::new(Observation {
+                    cluster: Cluster::measure(
+                        frame + start,
+                        &samples[start..=end],
+                        frame + lag_frames,
+                        strength,
+                        !resolved,
+                    ),
+                    untracked: None,
+                })
+            }),
             lag_frames,
             strength,
             prompt: lag_frames == 0,
             track: None,
             resolved,
+            // A cluster need not be trackable to have a unique peak. But
+            // another local maximum near its level precludes even that.
+            competing_peak: (start..=end).any(|i| {
+                let level = samples[i].abs();
+                i.abs_diff(lag_frames) > 1
+                    && (i == start || samples[i - 1].abs() <= level)
+                    && (i == end || samples[i + 1].abs() <= level)
+                    && level * std::f32::consts::SQRT_2 >= samples[lag_frames].abs()
+            }),
         });
     }
     paths
@@ -419,7 +589,7 @@ enum Trajectory {
 }
 
 impl Output {
-    fn summarize(channel: &'static str, rows: Vec<Row>, grid: &Capture) -> Self {
+    fn summarize(channel: &'static str, rows: Vec<Row>, grid: &Capture, total: usize) -> Self {
         let mut runs = std::collections::BTreeMap::new();
         for (first, row) in rows.iter().enumerate() {
             let mut add = |track: Option<usize>, trajectory, value| {
@@ -481,12 +651,60 @@ impl Output {
                 });
             }
         }
+        let coverage = grid.details.then(|| {
+            let mut c = Coverage {
+                total,
+                invalid_audio: total - rows.len(),
+                ..Default::default()
+            };
+            for row in &rows {
+                match row.status {
+                    Status::Ok => c.ok += 1,
+                    Status::Silent => c.silent += 1,
+                    Status::WeakInput => c.weak_input += 1,
+                    Status::Overlap => c.overlap += 1,
+                }
+                match row.routing.as_ref().unwrap().delayed {
+                    Route::Detected => c.delayed_detected += 1,
+                    Route::Absent => c.delayed_absent += 1,
+                    Route::Unresolved => c.delayed_unresolved += 1,
+                    Route::InvalidAudio => unreachable!(),
+                }
+            }
+            if c.overlap > 0 && grid.window_frames < 16384 {
+                c.suggested_window_frames = Some((2 * grid.window_frames).min(16384));
+            }
+            c
+        });
         Self {
             channel,
+            coverage,
+            compact: false,
             rows,
             delays,
             sweeps,
         }
+    }
+
+    /// Mean signed response at lag zero, never an estimate across a gap.
+    pub fn prompt_gain(&self) -> Option<f64> {
+        let c = self.coverage.as_ref()?;
+        if c.ok != c.total || self.rows.len() != c.total {
+            return None;
+        }
+        let sum = self
+            .rows
+            .iter()
+            .map(|r| r.routing.as_ref()?.prompt_gain)
+            .sum::<Option<f64>>()?;
+        Some(sum / c.total as f64)
+    }
+
+    /// Fraction of pulses with delayed evidence, not continuous path identity.
+    pub fn return_fraction(&self) -> Option<f64> {
+        let c = self.coverage.as_ref()?;
+        (c.ok == c.total && c.delayed_unresolved == 0)
+            .then(|| c.delayed_detected as f64 / c.total as f64)
     }
 
     pub(crate) fn single_delay(&self) -> Option<&Delay> {
@@ -511,7 +729,34 @@ impl Capture {
         );
         for o in &self.outputs {
             let valid = o.rows.iter().filter(|r| r.status == Status::Ok).count();
-            println!("  {}: {valid}/{} usable windows", o.channel, o.rows.len());
+            let input = self.input.map_or("shared", Side::name);
+            println!(
+                "  {input} → {}: {valid}/{} usable windows",
+                o.channel,
+                o.rows.len()
+            );
+            if let Some(c) = &o.coverage {
+                println!(
+                    "    delayed: {} detected, {} absent, {} unresolved · {} overlaps",
+                    c.delayed_detected, c.delayed_absent, c.delayed_unresolved, c.overlap
+                );
+                if let Some(n) = c.suggested_window_frames {
+                    println!("    try --window-frames {n}; allow at least {n} measurement frames");
+                } else if c.overlap > 0 {
+                    println!("    at maximum window size; use delay with a longer capture");
+                }
+                if let Some(row) = o.rows.iter().find(|r| r.status == Status::Ok)
+                    && let Some(gain) = row.routing.as_ref().and_then(|r| r.prompt_gain)
+                {
+                    println!("    frame {}: prompt {gain:+.6} linear", row.frame);
+                    for path in row.paths.iter().filter(|p| !p.prompt).take(4) {
+                        println!(
+                            "      +{} frames: {:+.6} linear",
+                            path.lag_frames, path.strength
+                        );
+                    }
+                }
+            }
             if o.delays.is_empty() && o.sweeps.is_empty() {
                 println!("    no stable cycle; use --json for individual observations");
             }

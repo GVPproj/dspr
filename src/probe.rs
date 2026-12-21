@@ -1,6 +1,6 @@
-//! A single continuous, frame-budgeted observation. Generated inputs are
-//! shared across channels except for single-sided delay probes. A supplied
-//! WAV preserves each channel separately.
+//! A single continuous, frame-budgeted observation. Generated stereo inputs
+//! are shared except for delay, isolated motion, and noise trajectories,
+//! which excite one input. A supplied WAV preserves each channel separately.
 //! Validate raw output before measuring in the input timebase.
 
 mod wav;
@@ -126,6 +126,8 @@ impl From<Settings> for Options {
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Probe {
     Wav,
+    /// Variable-length frequency list lives on the plan. Use `Plan::steps`.
+    Steps,
     Silence,
     Tone {
         frequency_hz: f64,
@@ -171,10 +173,30 @@ pub enum Single {
         /// Local input file, up to 2,880,000 frames including latency flush.
         path: PathBuf,
     },
+    /// Track delayed copies of seeded broadband noise or an unchanged WAV.
+    ///
+    /// Generated stereo excites only the selected input. Correlate complete
+    /// windows at one input → output pair, after removing declared latency.
+    /// Prompt gain is separate; ambiguous windows never form a trajectory.
+    #[command(
+        after_help = "Example: dspr measure ./Delay.vst3 trajectory --input left --output right --measure-ms 8000 --json"
+    )]
+    Trajectory(crate::trajectory::Request),
     /// Render zeros and measure output peak, RMS and signed DC without gain.
     Silence,
     /// Measure peak, RMS, signed DC and RMS gain over at least ten sine cycles.
     Tone(Tone),
+    /// Compare total RMS gain and fitted fundamental gain on continuous stepped tones.
+    ///
+    /// Settle at the first frequency. Split --measure-ms across all steps
+    /// (round up each length, shorten the last). Discard the start of each
+    /// step for analysis only. Leave at least ten cycles per retained window.
+    /// Phase and plugin state continue across steps, unlike response.
+    /// Missing fits (including peaks below −120 dBFS) exit 2; invalid audio exits 1.
+    #[command(
+        after_help = "Example: dspr measure ./Delay.vst3 steps --frequencies-hz 500,1000,500 --measure-ms 300 --discard-frames 480 --json"
+    )]
+    Steps(crate::steps::Steps),
     /// Recover a band-limited impulse response from a swept sine.
     ///
     /// Assumes a linear time-invariant effect. Settling sends zeros.
@@ -219,12 +241,14 @@ pub enum Single {
         after_help = "Example: dspr measure ./Compressor.vst3 envelope --measure-ms 600 --window-frames 48 --artifacts trace --json"
     )]
     Envelope(crate::envelope::Envelope),
-    /// Track tremolo, autopan and vibrato on a continuous sine carrier.
+    /// Track steady pitch shifts, tremolo, autopan and vibrato on a continuous sine.
     ///
     /// Trace output peak, phase relative to input (not absolute delay)
     /// and frequency deviation every ~2 ms. Allow more than three cycles
     /// of stable modulation (up to 20 Hz), e.g. 8 s for 0.5 Hz.
-    /// Missing phase breaks the trace. Use --json for individual points.
+    /// Missing phase breaks the trace. Signed pitch (Hz and cents) needs no cycle.
+    /// A stable shift needs ≥95% coverage, a 100 ms run and ≤0.1 Hz span.
+    /// Use --json for individual points; add --pitch for per-channel pitch evidence.
     #[command(
         after_help = "Example: dspr measure ./Tremolo.vst3 modulation --measure-ms 8000 --artifacts trace --json"
     )]
@@ -239,7 +263,12 @@ pub enum Single {
     #[command(
         after_help = "Example: dspr measure ./Chorus.vst3 motion --measure-ms 8000 --artifacts trace --json"
     )]
-    Motion(crate::motion::Motion),
+    Motion {
+        #[command(flatten)]
+        motion: crate::motion::Motion,
+        #[command(flatten)]
+        options: crate::motion::Options,
+    },
     /// Identify selected two-tone intermodulation products (not a standards test).
     ///
     /// Use one coherent rectangular FFT (even, ≤65536 frames). Report
@@ -308,8 +337,10 @@ impl Single {
         };
         match self {
             Self::Wav { path } => Plan::wav(&path, options),
+            Self::Trajectory(request) => request.plan(options),
             Self::Silence => Plan::new(settings, Probe::Silence),
             Self::Tone(tone) => sine(tone),
+            Self::Steps(steps) => Plan::steps(settings, steps),
             Self::Sweep(p) => Plan::new(settings, Probe::Sweep(p)),
             Self::Imd(p) => Plan::new(settings, Probe::Imd(p)),
             Self::Foldback(p) => Plan::new(settings, Probe::Foldback(p)),
@@ -317,7 +348,9 @@ impl Single {
             Self::Step(step) => Plan::new(settings, Probe::Step(step)),
             Self::Envelope(envelope) => Plan::new(settings, Probe::Envelope(envelope)),
             Self::Modulation(p) => Plan::new(settings, Probe::Modulation(p)),
-            Self::Motion(p) => Plan::new(settings, Probe::Motion(p)),
+            Self::Motion { motion, options } => {
+                Plan::new(settings, Probe::Motion(motion))?.with_motion(options)
+            }
             Self::Spectrum { tone, fft } => sine(tone)?.with_fft(fft),
             Self::Noise { noise, fft } => Plan::new(settings, Probe::Noise(noise))?.with_fft(fft),
         }
@@ -330,8 +363,10 @@ pub enum Analyzer {
     Rms,
     Peak,
     Dc,
+    Trajectory,
     Impulse,
     Step,
+    Steps,
     Envelope,
     Modulation,
     Motion,
@@ -343,7 +378,13 @@ pub struct Plan {
     pub settings: Settings,
     pub probe: Probe,
     #[serde(skip_serializing_if = "Option::is_none")]
+    motion_options: Option<crate::motion::Options>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delay_options: Option<Box<crate::delay::Options>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<Box<Source>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    steps_plan: Option<Box<crate::steps::Steps>>,
     /// Decoded WAV or a generated stimulus shared across independent renders.
     #[serde(skip)]
     prepared: Option<std::sync::Arc<[Vec<f32>]>>,
@@ -360,6 +401,8 @@ pub struct Plan {
     pub distortion: Option<Box<crate::distortion::AnalysisPlan>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub analyze: Vec<Analyzer>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) trajectory_plan: Option<crate::trajectory::Options>,
 }
 
 // Compare in the caller's units: converting an exact frame duration back to
@@ -409,7 +452,10 @@ impl Plan {
         Self {
             settings,
             probe,
+            motion_options: None,
+            delay_options: None,
             source: None,
+            steps_plan: None,
             prepared: None,
             strict_controls: matches!(
                 probe,
@@ -421,10 +467,29 @@ impl Plan {
             line_source: None,
             distortion: None,
             analyze: Vec::new(),
+            trajectory_plan: None,
         }
     }
 
+    /// One phase-continuous render. `measure_ms` spans the entire sequence,
+    /// including the discard prefix of each step, after initial settling.
+    pub fn steps(settings: Settings, steps: crate::steps::Steps) -> Result<Self, Diagnostic> {
+        Self::generated(settings, Probe::Steps, Some(steps))
+    }
+
+    pub fn steps_plan(&self) -> Option<&crate::steps::Steps> {
+        self.steps_plan.as_deref()
+    }
+
     pub fn new(settings: Settings, probe: Probe) -> Result<Self, Diagnostic> {
+        Self::generated(settings, probe, None)
+    }
+
+    fn generated(
+        settings: Settings,
+        probe: Probe,
+        steps: Option<crate::steps::Steps>,
+    ) -> Result<Self, Diagnostic> {
         settings.validate()?;
         let rate = f64::from(settings.sample_rate_hz);
         let minimum = match probe {
@@ -435,6 +500,7 @@ impl Plan {
                 ));
             }
             Probe::Silence
+            | Probe::Steps
             | Probe::Noise(_)
             | Probe::Sweep(_)
             | Probe::Impulse(_)
@@ -475,6 +541,13 @@ impl Plan {
         let measurement = start as usize..end as usize;
         let mut plan = Self::base(settings, probe, measurement);
         match probe {
+            Probe::Steps => {
+                let steps =
+                    steps.ok_or_else(|| Diagnostic::invalid("invalid_steps", "use Plan::steps"))?;
+                steps.validate(plan.measurement.clone(), settings.sample_rate_hz)?;
+                plan.steps_plan = Some(Box::new(steps));
+                plan.strict_controls = true;
+            }
             Probe::Imd(p) => plan.prepare_lines(|grid| p.source(grid))?,
             Probe::Foldback(p) => plan.prepare_lines(|grid| p.source(grid))?,
             Probe::Noise(noise) => noise.validate(end as usize, settings.sample_rate_hz)?,
@@ -510,17 +583,93 @@ impl Plan {
         Ok(())
     }
 
+    /// Request signed cluster evidence and optional sensitivity previews.
+    pub fn with_delay_details(
+        mut self,
+        options: crate::delay::Options,
+    ) -> Result<Self, Diagnostic> {
+        if !matches!(self.probe, Probe::Delay { .. }) {
+            return Err(Diagnostic::invalid(
+                "invalid_signal",
+                "expected a stereo delay probe",
+            ));
+        }
+        options.validate()?;
+        self.delay_options = (options.pulse_details || !options.preview_thresholds.is_empty())
+            .then(|| Box::new(options));
+        Ok(self)
+    }
+
+    /// Isolated motion uses one exact stereo reference, including for shared renders.
+    pub fn with_motion(mut self, options: crate::motion::Options) -> Result<Self, Diagnostic> {
+        let Probe::Motion(_) = self.probe else {
+            return Err(Diagnostic::invalid(
+                "invalid_signal",
+                "expected motion pulses",
+            ));
+        };
+        if self.prepared.is_some() {
+            return Err(Diagnostic::invalid(
+                "invalid_signal",
+                "motion input already prepared",
+            ));
+        }
+        if options.input.is_some() && (self.settings.layout != Layout::Stereo || self.fft.is_some())
+        {
+            return Err(Diagnostic::invalid(
+                "invalid_layout",
+                "isolated motion requires stereo without a shared FFT",
+            ));
+        }
+        self.motion_options = (options.input.is_some() || options.pulse_details).then_some(options);
+        Ok(self)
+    }
+
+    fn motion_input(&self) -> Option<crate::delay::Side> {
+        self.motion_options?.input
+    }
+
+    pub fn trajectory_options(&self) -> Option<crate::trajectory::Options> {
+        self.trajectory_plan
+    }
+
+    /// Bind a channel pair and budget the complete search before hosting.
+    pub fn with_trajectory(
+        mut self,
+        options: crate::trajectory::Options,
+    ) -> Result<Self, Diagnostic> {
+        options.validate(&self)?;
+        self.strict_controls = true;
+        self.trajectory_plan = Some(options);
+        if !self.analyze.contains(&Analyzer::Trajectory) {
+            self.analyze.push(Analyzer::Trajectory);
+        }
+        Ok(self)
+    }
+
     pub fn with_fft(mut self, options: crate::spectrum::Options) -> Result<Self, Diagnostic> {
+        if matches!(self.probe, Probe::Steps) {
+            return Err(Diagnostic::invalid(
+                "invalid_fft",
+                "steps uses individual sine fits, not a shared FFT",
+            ));
+        }
+        if self.trajectory_plan.is_some() && self.settings.layout == Layout::Stereo {
+            return Err(Diagnostic::invalid(
+                "invalid_fft",
+                "isolated stereo has no shared FFT reference",
+            ));
+        }
         if self.source.is_some() {
             return Err(Diagnostic::invalid(
                 "invalid_fft",
                 "WAV supports levels only",
             ));
         }
-        if matches!(self.probe, Probe::Delay { .. }) {
+        if matches!(self.probe, Probe::Delay { .. }) || self.motion_input().is_some() {
             return Err(Diagnostic::invalid(
                 "invalid_fft",
-                "stereo delay has no shared FFT reference",
+                "one-sided pulses have no shared FFT reference",
             ));
         }
         if self.line_source.is_some() {
@@ -566,6 +715,15 @@ impl Plan {
         Some((input, frame, pulse.impulse().sample()))
     }
 
+    fn isolated_channel(&self) -> Option<usize> {
+        if self.settings.layout != Layout::Stereo || self.source.is_some() {
+            return None;
+        }
+        self.motion_input()
+            .map(|s| s as usize)
+            .or_else(|| self.trajectory_plan.map(|p| p.input_index()))
+    }
+
     /// Prepare one buffer per channel. Latency flush is not part of the input.
     pub fn input(&self, latency_frames: u32) -> Result<Vec<Vec<f32>>, Diagnostic> {
         if let Some(samples) = &self.prepared {
@@ -578,6 +736,12 @@ impl Plan {
             samples[input as usize][frame] = amplitude;
             return Ok(samples);
         }
+        if let Some(active) = self.isolated_channel() {
+            let mut channels = vec![vec![], vec![]];
+            channels[active] = self.generated_channel(latency_frames)?;
+            channels[1 - active] = vec![0.; self.measurement.end];
+            return Ok(channels);
+        }
         Ok(vec![
             self.stimulus(latency_frames)?;
             self.settings.layout.channels().len()
@@ -586,6 +750,16 @@ impl Plan {
 
     /// Generate one shared channel, checking the declared latency before allocation.
     pub fn stimulus(&self, latency_frames: u32) -> Result<Vec<f32>, Diagnostic> {
+        if self.isolated_channel().is_some() {
+            return Err(Diagnostic::invalid(
+                "invalid_layout",
+                "use Plan::input for channel-specific audio",
+            ));
+        }
+        self.generated_channel(latency_frames)
+    }
+
+    fn generated_channel(&self, latency_frames: u32) -> Result<Vec<f32>, Diagnostic> {
         let frames = self.measurement.end;
         check_budget(frames, latency_frames)?;
         match self.probe {
@@ -598,6 +772,11 @@ impl Plan {
                 "use Plan::input for channel-specific audio",
             )),
             Probe::Silence => Ok(vec![0.0; frames]),
+            Probe::Steps => Ok(self
+                .steps_plan
+                .as_ref()
+                .unwrap()
+                .generate(self.measurement.clone(), self.settings.sample_rate_hz)),
             Probe::Imd(_) | Probe::Foldback(_) => {
                 Ok(self.line_source.as_ref().unwrap().generate(frames))
             }
@@ -633,12 +812,12 @@ impl Plan {
 }
 
 /// Fingerprint the full input in frame-major layout order, without latency flush.
-fn sample_sha256(channels: &[Vec<f32>]) -> String {
+pub(crate) fn sample_sha256(channels: &[impl AsRef<[f32]>]) -> String {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
-    for frame in 0..channels[0].len() {
+    for frame in 0..channels[0].as_ref().len() {
         for channel in channels {
-            hash.update(channel[frame].to_le_bytes());
+            hash.update(channel.as_ref()[frame].to_le_bytes());
         }
     }
     format!("{:x}", hash.finalize())
@@ -778,6 +957,8 @@ pub struct Analysis {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub step: Option<crate::step::Capture>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub steps: Option<crate::steps::Capture>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub envelope: Option<crate::envelope::Capture>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub modulation: Option<crate::modulation::Capture>,
@@ -785,10 +966,37 @@ pub struct Analysis {
     pub motion: Option<crate::motion::Capture>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stimulus: Option<crate::noise::Stimulus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trajectory: Option<crate::trajectory::Capture>,
 }
 
 impl Analysis {
+    /// Discard raw rows only after all plots and checks have consumed them.
+    pub fn compact_traces(&mut self) {
+        if let Some(c) = &mut self.trajectory {
+            c.compact = true;
+            c.rows.clear();
+        }
+        if let Some(c) = &mut self.modulation {
+            for o in &mut c.outputs {
+                o.compact = !o.points.is_empty();
+                o.points.clear();
+            }
+        }
+        if let Some(c) = &mut self.motion {
+            for o in &mut c.outputs {
+                o.compact = !o.rows.is_empty() && o.coverage.is_some();
+                if o.compact {
+                    o.rows.clear();
+                }
+            }
+        }
+    }
+
     pub fn print_timing(&self) {
+        if let Some(capture) = &self.trajectory {
+            capture.print();
+        }
         if let Some(capture) = &self.sweep {
             capture.print();
         }
@@ -796,6 +1004,9 @@ impl Analysis {
             capture.print();
         }
         if let Some(capture) = &self.impulse {
+            capture.print();
+        }
+        if let Some(capture) = &self.steps {
             capture.print();
         }
         if let Some(capture) = &self.step {
@@ -822,7 +1033,10 @@ pub fn analyze(
     latency: usize,
     tail: usize,
 ) -> Result<Analysis, Diagnostic> {
-    if plan.source.is_some() || matches!(plan.probe, Probe::Delay { .. }) {
+    if plan.source.is_some()
+        || matches!(plan.probe, Probe::Delay { .. })
+        || plan.isolated_channel().is_some()
+    {
         return Err(Diagnostic::invalid(
             "invalid_layout",
             "use analyze_channels for channel-specific audio",
@@ -838,6 +1052,8 @@ pub fn analyze(
 }
 
 /// Analyze independent input channels in layout order, without latency flush.
+/// For modulation and stepped tones use the exact generated reference: the
+/// frequency and phase used for analysis come from the plan, not a fit to the input.
 pub fn analyze_channels(
     plan: &Plan,
     inputs: &[impl AsRef<[f32]>],
@@ -861,6 +1077,12 @@ pub fn analyze_channels(
     let input = inputs[0].as_ref();
     if plan.prepared.is_some() {
         if !plan.matches_prepared(inputs) {
+            return Err(missing());
+        }
+    } else if plan.isolated_channel().is_some() || plan.trajectory_plan.is_some() {
+        let mut regenerated = plan.clone();
+        regenerated.prepare_shared()?;
+        if !regenerated.matches_prepared(inputs) {
             return Err(missing());
         }
     } else if let Some((side, frame, amplitude)) = plan.delay_impulse() {
@@ -888,6 +1110,15 @@ pub fn analyze_channels(
             "generated input must match on all channels",
         ));
     }
+    if plan.prepared.is_none()
+        && matches!(plan.probe, Probe::Steps | Probe::Modulation(_))
+        && input != plan.stimulus(0)?
+    {
+        return Err(Diagnostic::invalid(
+            "invalid_stimulus",
+            "expected the planned carrier or phase-continuous sequence",
+        ));
+    }
     let raw_frames = input
         .len()
         .checked_add(latency)
@@ -897,9 +1128,13 @@ pub fn analyze_channels(
         return Err(missing());
     }
     let noise = if matches!(plan.probe, Probe::Noise(_)) {
+        if input.len() != plan.measurement.end {
+            return Err(missing());
+        }
         Some(crate::noise::Stimulus::measure(
-            input.get(..plan.measurement.end).ok_or_else(missing)?,
+            inputs,
             plan.settings.layout,
+            plan.trajectory_plan.map_or(0, |p| p.input_index()),
         )?)
     } else {
         None
@@ -953,8 +1188,21 @@ pub fn analyze_channels(
             .enumerate()
             .map(|(i, row)| (row.channel, aligned_channel(i)))
     };
+    let trajectory = plan
+        .trajectory_plan
+        .map(|o| o.capture(plan, inputs, aligned_channel(o.output_index()), latency));
     let frames = plan.measurement.clone();
     let rate = plan.settings.sample_rate_hz;
+    let steps = plan.steps_plan.as_ref().map(|p| {
+        p.analyze(
+            frames.clone(),
+            rate,
+            latency,
+            sample_sha256(inputs),
+            stimulus,
+            aligned(),
+        )
+    });
     let (mut impulse, mut step, mut envelope, mut sweep) = (None, None, None, None);
     let mut delay = None;
     let mut modulation = None;
@@ -971,10 +1219,19 @@ pub fn analyze_channels(
                 rate,
                 latency,
                 std::array::from_fn(aligned_channel),
+                plan.delay_options.as_deref(),
             ));
         }
         Probe::Motion(p) => {
-            motion = Some(p.analyze(frames.start, rate, latency, stimulus, aligned()))
+            let source = plan.motion_input().map_or(0, |side| side as usize);
+            motion = Some(p.analyze(
+                frames.start,
+                rate,
+                latency,
+                plan.motion_options.unwrap_or_default(),
+                &inputs[source].as_ref()[frames],
+                aligned(),
+            ))
         }
         Probe::Modulation(p) => {
             modulation = Some(p.analyze(frames.start, rate, latency, stimulus, aligned()))
@@ -1012,10 +1269,12 @@ pub fn analyze_channels(
         impulse,
         delay,
         step,
+        steps,
         envelope,
         modulation,
         motion,
         stimulus: noise,
+        trajectory,
     })
 }
 
@@ -1039,6 +1298,16 @@ pub struct Report {
 }
 
 impl Report {
+    /// Preserve the original closed v1 output shape for legacy CLI requests.
+    /// The typed readings and text summary remain available.
+    pub fn omit_pitch_json(&mut self) {
+        if let Some(capture) = self.analysis.as_mut().and_then(|a| a.modulation.as_mut()) {
+            for output in &mut capture.outputs {
+                output.pitch.omit_from_json = true;
+            }
+        }
+    }
+
     /// Keep the measured packets for diagnostics, but never infer a route or
     /// feedback loss from a rejected render or a different plugin configuration.
     pub(crate) fn verify_point(&mut self, first: Option<&Self>) {
@@ -1140,6 +1409,22 @@ pub fn run_plan(
         ));
     }
     if report.rejection.is_none()
+        && let Some(analysis) = &report.analysis
+        && analysis.first_non_finite.is_none()
+        && let Some(steps) = &analysis.steps
+        && let Some((step, channel)) = steps.rows.iter().find_map(|row| {
+            row.outputs
+                .iter()
+                .find(|o| o.fundamental_gain_db.is_none())
+                .map(|o| (row.step, o.channel))
+        })
+    {
+        report.rejection = Some(Diagnostic::invalid(
+            "unavailable_fundamental",
+            format!("step {step} {channel}: fundamental unresolved or below floor"),
+        ));
+    }
+    if report.rejection.is_none()
         && let Some(imd) = report.analysis.as_ref().and_then(|a| a.imd.as_ref())
         && let Some(output) = imd.outputs.iter().find(|o| o.ambiguous())
     {
@@ -1161,6 +1446,10 @@ pub(crate) fn render(
     plan: Plan,
     requests: &[crate::controls::Request],
 ) -> Result<(Report, Option<Audio>), Diagnostic> {
+    let mut plan = plan;
+    if plan.isolated_channel().is_some() || plan.trajectory_plan.is_some() {
+        plan.prepare_shared()?;
+    }
     let render = host::render(path, class_id, &plan, requests, None)?;
     observe(plan, render)
 }

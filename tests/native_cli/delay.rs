@@ -117,6 +117,41 @@ fn stereo_delay_records_one_timeline_and_plot_per_excitation() {
 
 #[test]
 #[ignore = "requires native fixtures"]
+fn threshold_previews_reuse_two_captures_and_do_not_change_the_fit() {
+    let mut cmd = Command::new(DSPR);
+    cmd.args([
+        "measure",
+        &fixture("ping-pong"),
+        "delay",
+        "--measure-ms",
+        "1600",
+        "--preview-thresholds",
+        "0.001,1",
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    let (doc, settings) = artifacts::capture(&mut cmd, dir.path(), 0, measure::MEASURE_SCHEMA);
+    assert_eq!(settings["points"].as_array().unwrap().len(), 2);
+    for i in 0..2 {
+        assert_eq!(
+            settings["points"][i]["delay_options"]["preview_thresholds"],
+            json!([0.001, 1.0])
+        );
+        let d = &doc["captures"][i]["delay"];
+        assert_eq!(d["fit"]["spacing_frames"], 12000.);
+        assert_eq!(d["details"]["usable"], 6);
+        assert_eq!(d["details"]["previews"][1]["returns"], json!([]));
+        assert!(d["returns"][0]["cluster"]["strength"].is_number());
+    }
+    let svg = std::fs::read_to_string(dir.path().join("case-1-delay-left.svg")).unwrap();
+    let plot = roxmltree::Document::parse(&svg).unwrap();
+    assert!(
+        plot.descendants()
+            .any(|n| n.attribute("data-prompt-gain").is_some())
+    );
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
 fn alternating_delay_keeps_output_eq_in_adjacent_changes_but_not_feedback_loss() {
     let mut cmd = Command::new(DSPR);
     cmd.args([

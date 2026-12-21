@@ -6,7 +6,11 @@
   "if": { "required": ["comparison"] },
   "then": { "$ref": "#/$defs/series" },
   "else": {
-    "properties": { "artifacts": { "$ref": "measure-v1.schema.json#/$defs/artifacts", "properties": { "plots": false } } },
+    "if": { "anyOf": [{ "required": ["windows"] }, { "required": ["traces"] }] },
+    "then": { "properties": { "artifacts": { "$ref": "#/$defs/series_artifacts", "properties": {
+      "plots": { "const": [{ "case_index": 1, "svg": "case-1-compare-time.svg" }] }
+    } } } },
+    "else": { "properties": { "artifacts": { "$ref": "measure-v1.schema.json#/$defs/artifacts", "properties": { "plots": false } } } },
     "oneOf": [
       {
         "required": ["error"], "additionalProperties": false,
@@ -25,11 +29,68 @@
         "version": true, "error": true, "control_map": true,
         "reference": { "$ref": "#/$defs/sample_side" }, "candidate": { "$ref": "#/$defs/sample_side" },
         "channels": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "#/$defs/comparison" } },
+        "windows": { "$ref": "#/$defs/windows" },
+        "traces": { "type": "array", "minItems": 1, "maxItems": 6, "items": { "$ref": "#/$defs/trace" } },
         "artifacts": { "properties": { "audio": { "$ref": "#/$defs/pair_audio" } } }
       },
-      "oneOf": [{ "required": ["error"] }, { "required": ["channels"] }],
+      "if": { "required": ["traces"], "properties": { "traces": { "contains": { "properties": { "coverage_ok": { "const": false } } } } } },
+      "then": { "required": ["error"], "properties": { "error": { "properties": { "kind": { "const": "low_coverage" } } } } },
+      "else": { "oneOf": [{ "required": ["error"] }, { "required": ["channels"] }] },
+      "allOf": [{
+        "if": { "required": ["channels"], "properties": { "reference": { "required": ["modulation"] } } },
+        "then": {
+          "required": ["traces"], "properties": {
+            "windows": false, "candidate": { "required": ["modulation"] },
+            "traces": {
+              "items": { "properties": { "input": { "const": "shared" } } },
+              "allOf": [{ "prefixItems": [
+                { "$ref": "#/$defs/deviation" }, { "$ref": "#/$defs/amplitude" }, { "$ref": "#/$defs/phase" },
+                { "$ref": "#/$defs/deviation" }, { "$ref": "#/$defs/amplitude" }, { "$ref": "#/$defs/phase" }
+              ] }]
+            }
+          },
+          "if": { "$ref": "#/$defs/mono_pair" },
+          "then": { "properties": { "traces": { "minItems": 3, "maxItems": 3, "items": { "properties": { "channel": { "const": "mono" } } } } } },
+          "else": { "properties": { "traces": { "minItems": 6, "prefixItems": [
+            { "$ref": "#/$defs/left" }, { "$ref": "#/$defs/left" }, { "$ref": "#/$defs/left" },
+            { "$ref": "#/$defs/right" }, { "$ref": "#/$defs/right" }, { "$ref": "#/$defs/right" }
+          ] } } }
+        }
+      }, {
+        "if": { "required": ["channels"], "properties": { "reference": { "required": ["motion"] } } },
+        "then": {
+          "required": ["traces"], "properties": {
+            "windows": false, "candidate": { "required": ["motion"] },
+            "traces": { "items": { "properties": { "metric": { "const": "motion_peak_lag_frames" } } } }
+          },
+          "if": { "$ref": "#/$defs/mono_pair" },
+          "then": { "properties": { "traces": { "$ref": "#/$defs/mono_rows" } } },
+          "else": { "properties": { "traces": { "$ref": "#/$defs/stereo_rows" } } }
+        }
+      }, {
+        "if": { "required": ["channels"], "properties": { "reference": { "required": ["trajectory"] } } },
+        "then": {
+          "required": ["traces"], "properties": {
+            "candidate": { "required": ["trajectory"] },
+            "traces": { "maxItems": 1, "items": { "properties": { "metric": { "const": "trajectory_lag_frames" }, "input": { "not": { "const": "shared" } } } } }
+          }
+        }
+      }],
       "dependentSchemas": {
         "channels": { "anyOf": [{ "$ref": "#/$defs/mono_pair" }, { "$ref": "#/$defs/stereo_pair" }] },
+        "traces": { "required": ["channels"], "properties": { "reference": { "oneOf": [{ "required": ["modulation"] }, { "required": ["motion"] }, { "required": ["trajectory"] }] } } },
+        "windows": {
+          "required": ["channels"],
+          "if": { "$ref": "#/$defs/mono_pair" },
+          "then": { "properties": { "windows": { "properties": {
+            "stereo_unavailable": { "const": "mono" }, "channels": { "$ref": "#/$defs/mono_rows" },
+            "rows": { "items": { "properties": { "channels": { "$ref": "#/$defs/mono_rows" }, "stereo": { "type": "null" } } } }
+          } } } },
+          "else": { "properties": { "windows": { "properties": {
+            "stereo_unavailable": { "type": "null" }, "channels": { "$ref": "#/$defs/stereo_rows" },
+            "rows": { "items": { "properties": { "channels": { "$ref": "#/$defs/stereo_rows" }, "stereo": { "$ref": "#/$defs/stereo_levels" } } } }
+          } } } }
+        },
         "artifacts": {
           "if": { "properties": { "reference": { "$ref": "#/$defs/mono" }, "candidate": { "$ref": "#/$defs/mono" } } },
           "then": { "$ref": "#/$defs/mono_audio" }, "else": { "$ref": "#/$defs/stereo_audio" },
@@ -41,6 +102,86 @@
             "then": { "properties": { "candidate": { "$ref": "#/$defs/non_finite" } } }
           }]
         }
+      }
+    },
+    "deviation": { "properties": { "metric": { "const": "deviation_hz" } } },
+    "amplitude": { "properties": { "metric": { "const": "amplitude_peak" } } },
+    "phase": { "properties": { "metric": { "const": "phase_rad" } } },
+    "left": { "properties": { "channel": { "const": "left" } } },
+    "right": { "properties": { "channel": { "const": "right" } } },
+    "trace": {
+      "type": "object", "additionalProperties": false,
+      "required": ["input", "channel", "metric", "total", "eligible", "matched", "coverage_ok", "errors", "rows"],
+      "properties": {
+        "input": { "enum": ["shared", "mono", "left", "right"] }, "channel": { "enum": ["mono", "left", "right"] }, "metric": true,
+        "matched": { "type": "integer", "minimum": 0 }, "eligible": { "type": "integer", "minimum": 0 },
+        "total": { "type": "integer", "minimum": 1 }, "coverage_ok": { "type": "boolean" }, "errors": true,
+        "rows": { "type": "array", "minItems": 1, "items": {
+          "type": "object", "additionalProperties": false, "required": ["frame", "eligible", "reading"],
+          "properties": { "frame": { "type": "integer", "minimum": 0 }, "eligible": { "type": "boolean" }, "reading": { "$ref": "#/$defs/reading" } },
+          "if": { "properties": { "eligible": { "const": false } } },
+          "then": { "properties": { "reading": { "$ref": "#/$defs/unavailable" } } }
+        } }
+      },
+      "if": { "properties": { "matched": { "const": 0 } } },
+      "then": { "properties": { "errors": { "type": "null" }, "coverage_ok": { "const": false } } },
+      "else": { "properties": { "errors": {
+        "type": "object", "additionalProperties": false, "required": ["median_abs", "p95_abs", "worst_abs", "worst_frame"],
+        "properties": {
+          "median_abs": { "type": "number", "minimum": 0 }, "p95_abs": { "type": "number", "minimum": 0 },
+          "worst_abs": { "type": "number", "minimum": 0 }, "worst_frame": { "type": "integer", "minimum": 0 }
+        }
+      } } }
+    },
+    "windows": {
+      "type": "object", "additionalProperties": false,
+      "required": ["window_frames", "hop_frames", "residual_threshold_dbfs", "channels", "rows", "stereo_unavailable"],
+      "properties": {
+        "window_frames": { "$ref": "measure-v1.schema.json#/$defs/source/properties/frames" },
+        "hop_frames": { "$ref": "measure-v1.schema.json#/$defs/source/properties/frames" },
+        "residual_threshold_dbfs": { "type": "number" }, "stereo_unavailable": true,
+        "channels": { "type": "array", "items": {
+          "type": "object", "additionalProperties": false, "required": ["channel", "first_above_frame", "worst_frame", "worst_rms"],
+          "if": { "properties": { "worst_rms": { "const": 0 } } },
+          "then": { "properties": { "first_above_frame": { "type": "null" } } },
+          "properties": {
+            "channel": true, "first_above_frame": { "type": ["integer", "null"], "minimum": 0 },
+            "worst_frame": { "type": "integer", "minimum": 0 }, "worst_rms": { "type": "number", "minimum": 0 }
+          }
+        } },
+        "rows": { "type": "array", "minItems": 1, "maxItems": 8192, "items": {
+          "type": "object", "additionalProperties": false, "required": ["frames", "partial", "channels", "stereo"],
+          "properties": {
+            "frames": { "$ref": "measure-v1.schema.json#/$defs/window" }, "partial": { "type": "boolean" }, "stereo": true,
+            "channels": { "type": "array", "items": {
+              "type": "object", "additionalProperties": false, "required": ["channel", "reference", "candidate", "residual"],
+              "properties": {
+                "channel": true, "reference": { "$ref": "measure-v1.schema.json#/$defs/levels" },
+                "candidate": { "$ref": "measure-v1.schema.json#/$defs/levels" }, "residual": { "$ref": "measure-v1.schema.json#/$defs/levels" }
+              }
+            } }
+          }
+        } }
+      }
+    },
+    "stereo_levels": {
+      "type": "object", "additionalProperties": false, "required": ["reference", "candidate", "residual"],
+      "properties": {
+        "reference": { "$ref": "#/$defs/mid_side" }, "candidate": { "$ref": "#/$defs/mid_side" }, "residual": { "$ref": "#/$defs/mid_side" }
+      }
+    },
+    "mid_side": {
+      "type": "object", "additionalProperties": false, "required": ["mid", "side", "side_mid_ratio", "unavailable"],
+      "properties": {
+        "mid": { "$ref": "measure-v1.schema.json#/$defs/levels" }, "side": { "$ref": "measure-v1.schema.json#/$defs/levels" },
+        "side_mid_ratio": true, "unavailable": true
+      },
+      "if": { "properties": { "mid": { "properties": { "silent": { "const": true } } } } },
+      "then": { "properties": { "side_mid_ratio": { "type": "null" }, "unavailable": { "const": "silent_mid" } } },
+      "else": {
+        "properties": { "side_mid_ratio": { "type": "number", "minimum": 0 }, "unavailable": { "type": "null" } },
+        "if": { "properties": { "side": { "properties": { "silent": { "const": true } } } } },
+        "then": { "properties": { "side_mid_ratio": { "const": 0 } } }
       }
     },
     "series": {
@@ -235,7 +376,9 @@
     },
     "resolved": { "properties": { "id": { "type": "integer" } } },
     "sample_side": {
-      "properties": { "probe": { "properties": { "type": { "enum": ["tone", "wav"] } } }, "distortion_plan": false, "fft": false }
+      "properties": { "probe": { "properties": { "type": { "enum": ["tone", "wav", "modulation", "motion", "noise"] } } }, "distortion_plan": false, "fft": false },
+      "if": { "required": ["probe"], "properties": { "probe": { "properties": { "type": { "const": "noise" } } } } },
+      "then": { "required": ["trajectory_plan"] }
     },
     "tone_side": {
       "properties": { "probe": { "properties": { "type": { "const": "tone" } } }, "distortion_plan": false, "fft": false }
@@ -270,7 +413,10 @@
               "description": "IDs in parameters representing editable controls, not read-only meters.",
               "type": "array", "uniqueItems": true, "items": { "type": "integer", "minimum": 0 }
             },
-            "analyze": false, "fft": { "$ref": "measure-v1.schema.json#/$defs/fft" },
+            "analyze": { "const": ["trajectory"] }, "fft": { "$ref": "measure-v1.schema.json#/$defs/fft" },
+            "trajectory": { "$ref": "measure-v1.schema.json#/$defs/trajectory_capture" },
+            "modulation": { "$ref": "measure-v1.schema.json#/$defs/modulation_capture" },
+            "motion": { "$ref": "measure-v1.schema.json#/$defs/motion_capture" },
             "sample_sha256": {
               "description": "SHA-256 of all input frames as interleaved little-endian float32 in layout order.",
               "$ref": "measure-v1.schema.json#/$defs/source/properties/sample_sha256"
@@ -278,6 +424,19 @@
             "frames": { "$ref": "measure-v1.schema.json#/$defs/source/properties/frames" }
           },
           "allOf": [{
+            "if": { "required": ["channels"], "properties": { "probe": { "properties": { "type": { "const": "modulation" } } } } },
+            "then": { "required": ["modulation"] }, "else": { "properties": { "modulation": false } }
+          }, {
+            "if": { "required": ["channels"], "properties": { "probe": { "properties": { "type": { "const": "motion" } } } } },
+            "then": { "required": ["motion"] }, "else": { "properties": { "motion": false } }
+          }, {
+            "if": { "required": ["trajectory_plan", "channels"] },
+            "then": {
+              "required": ["trajectory"],
+              "if": { "properties": { "probe": { "properties": { "type": { "const": "noise" } } } } },
+              "then": { "required": ["stimulus"], "properties": { "stimulus": { "$ref": "measure-v1.schema.json#/$defs/stimulus" } } }
+            }, "else": { "properties": { "trajectory": false } }
+          }, {
             "if": { "required": ["fft", "channels"] },
             "then": {
               "required": ["stimulus", "spectrum"],

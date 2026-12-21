@@ -1,14 +1,14 @@
-//! Independent fixed-control noise measurements. The same prepared samples and
-//! analysis grid apply to every point. Only one point's spectra per worker need
-//! to be resident; stdout carries the evidence and compact H1 rows instead.
+//! Independent fixed-control measurements. Every point uses the same prepared
+//! samples. Only one full capture per worker needs to be resident.
 
 mod checkpoint;
 
 use crate::controls::{Mode, Origin, Request};
 use crate::host::{self, Diagnostic};
-use crate::noise::{Noise, Stimulus};
+use crate::modulation::{Modulation, Pitch, PitchUnavailable};
+use crate::noise::{self, Noise};
 use crate::probe::{self, BoundaryReading, EffectiveParameter, Plan, Plugin};
-use crate::spectrum::{self, Spectrum, Unavailable};
+use crate::spectrum::{self, Unavailable};
 use clap::Args;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -31,7 +31,20 @@ pub struct Options {
     /// Maximum simultaneous fresh helpers (1–4).
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=4))]
     jobs: u8,
-    /// Save the experiment and full spectra per point in a new or empty directory.
+    /// Measure scalar rows on one sine instead of noise H1. Pitch requires a stable
+    /// shift; gain is total RMS. Comma-separated, in row order. No FFT/noise flags.
+    #[arg(long, value_enum, value_delimiter = ',', conflicts_with_all = [
+        "color", "seed", "from_hz", "to_hz", "level_dbfs_rms", "fft_length", "window",
+        "overlap_frames", "band_from_hz", "band_to_hz"
+    ])]
+    scalar: Vec<Scalar>,
+    /// Scalar grid carrier, at least 800 Hz from DC and Nyquist (default 1000).
+    #[arg(long, requires = "scalar")]
+    frequency_hz: Option<f64>,
+    /// Scalar grid carrier peak in dBFS (default −18).
+    #[arg(long, requires = "scalar", allow_hyphen_values = true)]
+    level_dbfs_peak: Option<f64>,
+    /// Save the experiment and full spectra or modulation traces in a new or empty directory.
     #[arg(long, value_name = "DIR")]
     checkpoint: Option<PathBuf>,
     /// Verify an existing checkpoint; run missing points and retry failed points once.
@@ -43,6 +56,24 @@ pub struct Options {
     noise: Noise,
     #[command(flatten)]
     fft: spectrum::Options,
+}
+
+#[derive(Clone, Copy, PartialEq, clap::ValueEnum, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Scalar {
+    PitchHz,
+    PitchCents,
+    GainDb,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Stimulus {
+    Noise(noise::Stimulus),
+    Carrier {
+        channels: &'static [&'static str],
+        sample_sha256: String,
+    },
 }
 
 fn invalid(message: impl Into<String>) -> Diagnostic {
@@ -85,7 +116,7 @@ fn product(axes: &[String], plan: &Plan) -> Result<Vec<Vec<Request>>, Diagnostic
     if count * plan.measurement.end > 28_800_000 {
         return Err(invalid("grid exceeds 28,800,000 input frames"));
     }
-    let bins = plan.fft.as_ref().unwrap().bins.len();
+    let bins = plan.fft.as_ref().map_or(0, |fft| fft.bins.len());
     if count * bins * plan.settings.layout.channels().len() > 1_000_000 {
         return Err(invalid(
             "grid exceeds 1,000,000 channel-bins; narrow the analysis band",
@@ -126,6 +157,8 @@ struct Experiment {
     #[serde(flatten)]
     plan: Plan,
     stimulus: Stimulus,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    scalars: Vec<Scalar>,
 }
 
 #[derive(Serialize)]
@@ -163,26 +196,42 @@ struct Observation {
 }
 
 impl Observation {
-    fn verifies(&self, requests: &[Request]) -> bool {
-        requests.iter().all(|request| {
-            self.parameters.iter().any(|p| {
-                p.setting
-                    .as_ref()
-                    .is_some_and(|s| s.request == request.request && s.mode == request.mode)
-                    && p.effective_normalized.is_some()
-                    && p.first_mismatch.is_none()
+    fn positions(&self, requests: &[Request]) -> Option<Vec<f64>> {
+        requests
+            .iter()
+            .map(|request| {
+                self.parameters.iter().find_map(|p| {
+                    let s = p.setting.as_ref()?;
+                    let value = p.effective_normalized?;
+                    (s.request == request.request
+                        && s.mode == request.mode
+                        && (0.0..=1.0).contains(&value)
+                        && (value - s.resolved_normalized).abs() <= 1e-6
+                        && p.first_mismatch.is_none())
+                    .then_some(value)
+                })
             })
-        })
+            .collect()
     }
 }
 
-// Retain the measurement's channel levels and estimator verbatim. The
-// checkpoint only needs to inspect the channel identity and fault count.
 #[derive(Serialize, Deserialize)]
 struct Capture {
-    channels: Vec<Value>,
+    channels: Vec<Channel>,
     first_non_finite: Value,
-    estimator: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    estimator: Option<Value>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Channel {
+    channel: String,
+    non_finite_count: usize,
+    input: Value,
+    output: Value,
+    gain_db: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pitch: Option<Pitch>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -256,19 +305,50 @@ const COLUMNS: [&str; 9] = [
     "unavailable",
 ];
 
+const SCALAR_COLUMNS: [&str; 6] = [
+    "point_index",
+    "channel",
+    "metric",
+    "value",
+    "unavailable",
+    "effective_normalized",
+];
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Gap {
+    SilentOutput,
+    #[serde(untagged)]
+    Pitch(PitchUnavailable),
+}
+
 /// A compact grid v1 row in report column order.
 #[derive(Serialize)]
-pub struct Row(
-    usize,
-    &'static str,
-    usize,
-    f64,
-    Option<f64>,
-    Option<f64>,
-    Option<f64>,
-    Option<f64>,
-    Option<Unavailable>,
-);
+pub struct Row(Reading);
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Reading {
+    Response(
+        usize,
+        &'static str,
+        usize,
+        f64,
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+        Option<Unavailable>,
+    ),
+    Scalar(
+        usize,
+        &'static str,
+        Scalar,
+        Option<f64>,
+        Option<Gap>,
+        Vec<f64>,
+    ),
+}
 
 /// Project one channel's H1 response into the rows used by both fresh
 /// and resumed reports. Point indices are one-based.
@@ -278,7 +358,7 @@ pub fn rows(
     bins: &[spectrum::ResponseBin],
 ) -> impl Iterator<Item = Row> {
     bins.iter().map(move |b| {
-        Row(
+        Row(Reading::Response(
             index,
             channel,
             b.bin,
@@ -288,7 +368,7 @@ pub fn rows(
             b.gain_db,
             b.coherence,
             b.unavailable,
-        )
+        ))
     })
 }
 
@@ -296,7 +376,7 @@ pub fn rows(
 pub struct Report {
     experiment: Experiment,
     points: Vec<Point>,
-    columns: [&'static str; 9],
+    columns: &'static [&'static str],
     rows: Vec<Row>,
     pub exit_code: u8,
 }
@@ -316,14 +396,37 @@ fn tool_sha256() -> Result<String, Diagnostic> {
 
 impl Options {
     pub fn run(self) -> Result<Report, Diagnostic> {
-        let mut plan = probe::Single::Noise {
-            noise: self.noise,
-            fft: self.fft,
-        }
-        .plan(self.settings)?;
+        let signal = if self.scalar.is_empty() {
+            probe::Single::Noise {
+                noise: self.noise,
+                fft: self.fft,
+            }
+        } else {
+            for (i, scalar) in self.scalar.iter().enumerate() {
+                if self.scalar[..i].contains(scalar) {
+                    return Err(invalid("duplicate scalar"));
+                }
+            }
+            probe::Single::Modulation(Modulation {
+                frequency_hz: self.frequency_hz.unwrap_or(probe::DEFAULT_FREQUENCY_HZ),
+                level_dbfs_peak: self
+                    .level_dbfs_peak
+                    .unwrap_or(probe::DEFAULT_LEVEL_DBFS_PEAK),
+            })
+        };
+        let mut plan = signal.plan(self.settings)?;
         let requests = product(&self.axis, &plan)?;
         let layout = plan.settings.layout;
-        let stimulus = Stimulus::measure(&plan.prepare_shared()?[0], layout)?;
+        let stimulus = if self.scalar.is_empty() {
+            Stimulus::Noise(noise::Stimulus::measure(plan.prepare_shared()?, layout, 0)?)
+        } else {
+            let ([shared, _], sample_sha256) = plan.pair()?;
+            plan = shared;
+            Stimulus::Carrier {
+                channels: layout.channels(),
+                sample_sha256,
+            }
+        };
         let identity = host::grid_identity(&self.plugin, self.class_id.as_deref(), &plan)?;
         // A program can enable or rename later controls. Resolve selectors
         // and reject aliases on each instance, after the preceding edits.
@@ -336,6 +439,7 @@ impl Options {
             sample_format: "float32",
             plan,
             stimulus,
+            scalars: self.scalar,
         };
         let specs = experiment.specs(requests);
         let store = self
@@ -380,7 +484,7 @@ impl Experiment {
         let mut results = Vec::with_capacity(total);
         for spec in &specs {
             let saved = match store {
-                Some(store) => store.load(spec, &self.plan)?,
+                Some(store) => store.load(spec, &self)?,
                 None => None,
             };
             results.push(saved);
@@ -413,18 +517,42 @@ impl Experiment {
             rows.extend(readings);
         }
         Ok(Report {
+            columns: if self.scalars.is_empty() {
+                &COLUMNS
+            } else {
+                &SCALAR_COLUMNS
+            },
             experiment: self,
             points,
-            columns: COLUMNS,
             rows,
             exit_code,
         })
     }
 
     fn run_point(&self, spec: &Spec, store: Option<&checkpoint::Store>) -> (Outcome, Vec<Row>) {
-        let (outcome, spectrum) = self.measure(spec);
+        let (mut outcome, analysis) = self.measure(spec);
+        let spectrum = analysis.as_ref().and_then(|a| a.spectrum.as_ref());
+        let mut readings = Vec::new();
+        if outcome.exit_code == 0 {
+            if let Some(spectrum) = spectrum {
+                for output in &spectrum.outputs {
+                    readings.extend(rows(
+                        spec.index,
+                        output.channel,
+                        output.response.as_ref().unwrap(),
+                    ));
+                }
+            } else if let Some(rows) = self.scalar_rows(spec, outcome.observation.as_ref().unwrap())
+            {
+                readings = rows;
+            } else {
+                let mut failed = Outcome::failed(invalid("missing pitch or control evidence"));
+                failed.observation = outcome.observation;
+                outcome = failed;
+            }
+        }
         if let Some(store) = store
-            && let Err(mut error) = store.save(spec, &outcome, spectrum.as_ref())
+            && let Err(mut error) = store.save(spec, &outcome, analysis.as_ref())
         {
             if let Some(previous) = &outcome.error {
                 error
@@ -435,20 +563,54 @@ impl Experiment {
             failed.observation = outcome.observation;
             return (failed, vec![]);
         }
-        let mut readings = Vec::new();
-        if outcome.exit_code == 0 {
-            for output in &spectrum.unwrap().outputs {
-                readings.extend(rows(
-                    spec.index,
-                    output.channel,
-                    output.response.as_ref().unwrap(),
-                ));
-            }
-        }
         (outcome, readings)
     }
 
-    fn measure(&self, spec: &Spec) -> (Outcome, Option<Spectrum>) {
+    fn scalar_rows(&self, spec: &Spec, observation: &Observation) -> Option<Vec<Row>> {
+        let positions = observation.positions(&spec.requests)?;
+        let capture = observation.capture.as_ref()?;
+        let mut rows = vec![];
+        for (&name, channel) in self
+            .plan
+            .settings
+            .layout
+            .channels()
+            .iter()
+            .zip(&capture.channels)
+        {
+            let pitch = channel.pitch?;
+            if pitch.stable.is_some() == pitch.unavailable.is_some() {
+                return None;
+            }
+            for &metric in &self.scalars {
+                let (value, reason) = match metric {
+                    Scalar::PitchHz => (
+                        pitch.stable.map(|s| s.hz),
+                        pitch.unavailable.map(Gap::Pitch),
+                    ),
+                    Scalar::PitchCents => (
+                        pitch.stable.map(|s| s.cents),
+                        pitch.unavailable.map(Gap::Pitch),
+                    ),
+                    Scalar::GainDb => (
+                        channel.gain_db,
+                        channel.gain_db.is_none().then_some(Gap::SilentOutput),
+                    ),
+                };
+                rows.push(Row(Reading::Scalar(
+                    spec.index,
+                    name,
+                    metric,
+                    value,
+                    reason,
+                    positions.clone(),
+                )));
+            }
+        }
+        Some(rows)
+    }
+
+    fn measure(&self, spec: &Spec) -> (Outcome, Option<probe::Analysis>) {
         let plugin = &self.identity.plugin;
         let rendered = host::render(
             &plugin.bundle,
@@ -462,8 +624,7 @@ impl Experiment {
             Err(error) => return (Outcome::failed(error), None),
         };
         let mut rejection = report.rejection;
-        let mut capture = None;
-        let spectrum = report.analysis.and_then(|analysis| {
+        let capture = report.analysis.as_ref().map(|analysis| {
             if let Some(fault) = &analysis.first_non_finite {
                 let message = format!(
                     "non-finite sample on {} at raw frame {}",
@@ -479,22 +640,31 @@ impl Experiment {
                     });
                 }
             }
-            let spectrum = analysis.spectrum?;
-            capture = Some(Capture {
+            Capture {
                 channels: analysis
                     .channels
                     .iter()
-                    .map(|channel| json!(channel))
+                    .map(|c| Channel {
+                        channel: c.channel.into(),
+                        input: json!(c.input),
+                        output: json!(c.output),
+                        gain_db: c.gain_db,
+                        non_finite_count: c.non_finite_count,
+                        pitch: analysis
+                            .modulation
+                            .as_ref()
+                            .and_then(|m| m.output(c.channel))
+                            .map(|o| o.pitch),
+                    })
                     .collect(),
                 first_non_finite: json!(analysis.first_non_finite),
-                estimator: json!(spectrum.estimator),
-            });
-            Some(spectrum)
+                estimator: analysis.spectrum.as_ref().map(|s| json!(s.estimator)),
+            }
         });
-        if spectrum.is_none() && rejection.is_none() {
+        if capture.is_none() && rejection.is_none() {
             rejection = Some(Diagnostic::invalid(
                 "unavailable_window",
-                "no noise analysis returned",
+                "no grid analysis returned",
             ));
         }
         let mut outcome = rejection.map_or_else(Outcome::default, Outcome::failed);
@@ -504,7 +674,28 @@ impl Experiment {
             diagnostics: report.diagnostics,
             capture,
         });
-        (outcome, spectrum)
+        (outcome, report.analysis)
+    }
+}
+
+impl Row {
+    fn print_scalar(&self, last: bool) {
+        let Reading::Scalar(_, _, metric, value, gap, positions) = &self.0 else {
+            return;
+        };
+        let unit = match metric {
+            Scalar::PitchHz => "Hz",
+            Scalar::PitchCents => "cents",
+            Scalar::GainDb => "dB",
+        };
+        match gap {
+            Some(Gap::Pitch(reason)) => print!(" {unit}: {reason}"),
+            Some(Gap::SilentOutput) => print!(" dB: silent output"),
+            None => print!(" {:+.5} {unit}", value.unwrap()),
+        }
+        if last {
+            print!("  effective {positions:?}");
+        }
     }
 }
 
@@ -517,11 +708,15 @@ impl Report {
             plugin.class_id,
             plugin.binary_sha256
         );
-        println!(
-            "{} points, {} H1 rows; use --json for readings",
-            self.points.len(),
-            self.rows.len()
-        );
+        let scalars = self.experiment.scalars.len();
+        if scalars == 0 {
+            println!(
+                "{} points, {} H1 rows; use --json for readings",
+                self.points.len(),
+                self.rows.len()
+            );
+        }
+        let mut rows = self.rows.iter();
         for point in &self.points {
             let requests = point
                 .spec
@@ -539,6 +734,14 @@ impl Report {
             );
             if let Some(error) = &point.outcome.error {
                 eprintln!("{}: {}", error.kind, error.message);
+            } else if scalars > 0 {
+                for name in self.experiment.plan.settings.layout.channels() {
+                    print!("  {name}:");
+                    for (i, row) in rows.by_ref().take(scalars).enumerate() {
+                        row.print_scalar(i + 1 == scalars);
+                    }
+                    println!();
+                }
             }
         }
     }

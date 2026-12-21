@@ -56,8 +56,12 @@ WAV numbers start at one in report order, not failure order.
 
 For [`dspr compare`](compare.md), exit 0 means the comparison completed,
 **not** that the outputs matched. Start with `version: 1` and check `error`.
-An early failure can return just those two fields. For a tone or WAV
-read the pair at the top level. For `comparison: response`, `noise` or
+An early failure can return just those two fields. For a tone, WAV,
+modulation, motion or trajectory read the pair at the top level. When
+present, `windows` describes input-time residuals without replacing the
+global null. For `traces` check matched, eligible and total timestamps.
+An exit 2 for low coverage can retain partial readings and `channels`.
+Don't score the remaining points as agreement. For `comparison: response`, `noise` or
 `distortion`, read **each** pair in `points` in request order:
 
 1. `reference` and `candidate` each contain a `measure` observation directly,
@@ -114,7 +118,7 @@ over non-finite audio on another channel (1). Check both sides for
   Check both `distortion_plan` fields and the input `level_dbfs_peak`.
 
 As with `measure`, `--artifacts` saves the report and settings, plus a
-comparison SVG for curves. Settings and audio use point indices 1 and 2
+comparison SVGs for curves, residual windows and time traces. Settings and audio use point indices 1 and 2
 for the first reference and candidate, 3 and 4 for the next pair, and so on.
 A processing crash leaves the prepared point in settings with `rendered: false`. Only non-finite audio triggers failure WAVs,
 not a nonzero residual. The input copy can contain the entire source file’s
@@ -125,9 +129,9 @@ audio. Keep it private and never play invalid output.
 - [Scan and inspect](catalog-v1.schema.json)
 - [Control probes](probe-v1.schema.json)
 - [WAV renders](render-v1.schema.json)
-- [Fixed-control noise grids](grid-v1.schema.json) ([row keys and point failures](grid.md#choose-controls-and-read-rows))
-- [Tone, WAV, silence, spectrum, noise, sweep, impulse, stereo delay, step, envelope, modulation, motion, IMD and foldback](measure-v1.schema.json)
-- [Sample, response and distortion comparisons](compare-v1.schema.json)
+- [Fixed-control noise and scalar grids](grid-v1.schema.json) ([row keys and point failures](grid.md#choose-controls-and-read-rows))
+- [Tone, WAV, silence, spectrum, noise, sweep, impulse, stereo delay, step, stepped tones, envelope, modulation, motion, trajectory, IMD and foldback](measure-v1.schema.json)
+- [Sample, time-trace, response and distortion comparisons](compare-v1.schema.json)
 - [Response, transfer and distortion](curve-v1.schema.json)
 - [Suite input](suite-v1.schema.json) and [test report](test-v1.schema.json)
 - [Resolved settings](settings-v1.schema.json)
@@ -147,7 +151,9 @@ directional means equally when checking `fit` slopes. The schema cannot
 check the full sequence or recompute the band differences.
 
 For [modulation](modulation.md), use input-time `frame` centers and preserve
-null gaps. Require a fit for the asserted quantity on the matching output.
+null gaps. Require a cycle fit only for a cycle metric on the matching output.
+For `pitch_hz` and `pitch_cents` require `pitch.stable`, not a cycle or
+merely a median. Use `--pitch` for this extra evidence in measurement JSON.
 A flat amplitude trace isn’t evidence for a frequency or phase cycle.
 For a frequency fit, check that the **last** point’s `deviation_hz` is null.
 The schema requires a null first value and exactly two nulls, but can’t
@@ -157,11 +163,19 @@ point count, not whether the readings span three cycles at the reported rate.
 For [motion](motion.md), each row starts from an input-time pulse. Verify
 that `hop_frames` matches `window_frames`, each pulse falls in its own
 window (the offsets vary), and usable rows have `window_frames / 2 + 1` gain entries.
-For a scored check the test schema requires a tracked return or notch, as
+For a scored cycle the test schema requires a tracked return or notch, as
 appropriate, in every row. It can't verify the grid relationships above or
 follow track IDs. On the selected output, check `complete`, confirm that
 `observations` equals the row count and find the fit's `track` in every row.
-Preserve null bins, unresolved tracks and missing cycles.
+Preserve null bins, unresolved tracks and missing cycles. The signed prompt
+and return-fraction checks require usable rows, not a cycle. Confirm
+`coverage.ok == coverage.total` and, for the fraction, no unresolved routes.
+
+For [trajectory](trajectory.md) checks verify the input/output pair, gate
+and `fit_fraction` against the number of fitted observations and total rows.
+Require 95% coverage, one ramp for ratio or two ramps and one bounded reset
+for a jump. A compact measurement omits raw evidence: `compact: true`
+marks the cleared point or row array, not a silent signal.
 
 Validate parsed YAML, not its source text. Keep schemas together under their
 original filenames so relative `$ref` links work offline. See the

@@ -152,6 +152,53 @@ fn observe(taps: &[(usize, i32, f32)]) -> Capture {
 }
 
 #[test]
+fn threshold_preview_shows_merged_ringing_without_rescoring_the_reference() {
+    let [plan, _] = Delay {
+        threshold: 0.001,
+        ..PULSE
+    }
+    .plans(SETTINGS)
+    .unwrap();
+    let details = |list| dspr::delay::Options {
+        pulse_details: true,
+        preview_thresholds: list,
+    };
+    for invalid in [vec![0.], vec![f32::NAN], vec![0.01; 5], vec![0.1, 0.1]] {
+        assert!(plan.clone().with_delay_details(details(invalid)).is_err());
+    }
+    let plan = plan
+        .with_delay_details(details(vec![0.00001, 0.5]))
+        .unwrap();
+    let x = plan.input(0).unwrap();
+    let mut y = vec![vec![0.; plan.measurement.end]; 2];
+    y[0][127] = 0.125;
+    y[1][127] = -0.125;
+    y[0][227] = -0.25;
+    y[0][251] = 0.0001;
+    let d = analyze_channels(&plan, &x, &y, 0, 0)
+        .unwrap()
+        .delay
+        .unwrap();
+    let info = d.details.as_ref().unwrap();
+    assert_eq!(info.supported_lag_frames, Some([17, 1840]));
+    assert_eq!(info.overlap, 0);
+    assert_eq!(d.outputs[0].prompt.as_ref().unwrap().strength, -0.25);
+    assert_eq!(d.outputs[1].prompt.as_ref().unwrap().strength, 0.25);
+    assert_eq!(d.outputs[1].status, Status::Absent);
+    assert_eq!(d.outputs[0].status, Status::Detected);
+    assert_eq!(d.returns.len(), 1);
+    assert_eq!(d.returns[0].cluster.as_ref().unwrap().gate, 227..228);
+    let low = &info.previews[0];
+    assert_eq!(low.threshold, 0.00001);
+    assert_eq!(low.outputs[0].status, Status::Unresolved);
+    assert!(low.returns[0].cluster.ambiguous);
+    assert_eq!(low.returns[0].cluster.gate, 227..252);
+    assert_eq!(low.returns[0].cluster.strength, 0.5);
+    assert_eq!(info.previews[1].outputs[0].status, Status::Absent);
+    assert!(d.fit.is_none());
+}
+
+#[test]
 fn alternating_loss_balances_both_directions_even_with_an_odd_number_of_steps() {
     // Flat 0.6 feedback. Only the right output has a fixed [0.99, 0.01] FIR.
     // Four returns give two steps in one direction and one in the other.

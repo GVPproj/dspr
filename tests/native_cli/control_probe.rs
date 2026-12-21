@@ -15,9 +15,12 @@ fn probe(plugin: &str, args: &[&str], exit: i32) -> Value {
 #[test]
 #[ignore = "requires native fixtures"]
 fn continuous_rounding_is_not_a_declared_step_or_a_successful_measurement() {
+    let legacy = probe(ROUNDED, &["--set", "Level=3.75 units"], 0);
+    assert!(legacy["samples"][0].get("retry").is_none());
     let mut doc = probe(
         ROUNDED,
         &[
+            "--suggest-retry",
             "--set",
             "Level=3.75 units",
             "--set-normalized",
@@ -37,6 +40,17 @@ fn continuous_rounding_is_not_a_declared_step_or_a_successful_measurement() {
         json!({"processed_frames":0, "effective_normalized":0.038, "display":"3.800 units"})
     );
     assert_eq!(a["first_mismatch"], a["initial"]);
+    assert_eq!(a["retry"], json!({"normalized":0.038,"verified_sample":2}));
+    let single = probe(
+        ROUNDED,
+        &["--suggest-retry", "--set", "Level=3.75 units"],
+        0,
+    );
+    assert_eq!(
+        single["samples"][0]["retry"],
+        json!({"normalized":0.038,"verified_sample":null})
+    );
+    assert!(doc["samples"][1].get("retry").is_none());
     for (index, name) in ["left", "right"].iter().enumerate() {
         let channel = &a["channels"][index];
         assert_eq!(channel["channel"], *name);

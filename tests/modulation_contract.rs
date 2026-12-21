@@ -85,6 +85,7 @@ fn capture_requires_explicit_points_cycles_and_stereo_offsets() {
         "/modulation",
         "/modulation/stereo",
         "/modulation/outputs/0",
+        "/modulation/outputs/0/pitch",
         "/modulation/outputs/0/points/0",
         "/modulation/outputs/0/amplitude",
     ] {
@@ -95,7 +96,12 @@ fn capture_requires_explicit_points_cycles_and_stereo_offsets() {
                 .as_object_mut()
                 .unwrap()
                 .remove(key);
-            assert!(!MEASURE.is_valid(&bad), "accepted missing {path}/{key}");
+            if key == "pitch" {
+                // Older v1 captures contain only points and cycle fits.
+                MEASURE.validate(&bad).unwrap();
+            } else {
+                assert!(!MEASURE.is_valid(&bad), "accepted missing {path}/{key}");
+            }
         }
         let mut bad = doc.clone();
         bad.pointer_mut(path).unwrap()["extra"] = json!(true);
@@ -111,6 +117,13 @@ fn capture_requires_explicit_points_cycles_and_stereo_offsets() {
         ("/modulation/stereo/phase_rad", json!(3.15)),
         ("/modulation/stereo/frequency_rad", json!(3.15)),
         ("/modulation/outputs/1/channel", json!("left")),
+        ("/modulation/outputs/0/pitch/valid_fraction", json!(1.1)),
+        ("/modulation/outputs/0/pitch/unavailable", Value::Null),
+        (
+            "/modulation/outputs/0/pitch/stable",
+            json!({"hz":0, "cents":0}),
+        ),
+        ("/modulation/outputs/0/pitch/mad_hz", json!(-0.1)),
         ("/modulation/outputs/0/points/0/frame", json!(1.5)),
         ("/modulation/outputs/0/points/0/amplitude_peak", json!(-0.1)),
         ("/modulation/outputs/0/points/0/phase_rad", json!("0")),
@@ -216,7 +229,10 @@ fn empty_points_distinguish_nonfinite_output_from_an_unfitted_trace() {
     let left = &doc["modulation"]["outputs"][0];
     assert_eq!(
         left,
-        &json!({"channel": "left", "points": [], "amplitude": null, "frequency": null, "phase": null})
+        &json!({"channel": "left", "points": [], "amplitude": null, "frequency": null, "phase": null,
+            "pitch": {"carrier_hz": 1000., "valid_points": 0, "total_points": 0,
+                "longest_run_points": 0, "valid_fraction": null, "median_hz": null, "median_cents": null,
+                "mad_hz": null, "range_hz": null, "stable": null, "unavailable": "non_finite_output"}})
     );
     let mut forged = doc.clone();
     forged["modulation"]["outputs"][0]["points"] =
@@ -237,6 +253,43 @@ fn empty_points_distinguish_nonfinite_output_from_an_unfitted_trace() {
     MEASURE.validate(&mono).unwrap();
     mono["modulation"]["outputs"][0]["points"] = json!([]);
     assert!(!MEASURE.is_valid(&mono));
+}
+
+#[test]
+fn pitch_distinguishes_compact_traces_from_nonfinite_output() {
+    let mut doc = observation(Layout::Stereo, true);
+    let mut raw = doc.clone();
+    let nonfinite = raw["modulation"]["outputs"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("pitch")
+        .unwrap();
+    MEASURE.validate(&raw).unwrap(); // Pitch is optional for non-compact output.
+    raw["modulation"]["outputs"][1]["pitch"] = nonfinite.clone();
+    assert!(!MEASURE.is_valid(&raw));
+
+    let stable = json!({
+        "carrier_hz": 1000., "valid_points": 193, "total_points": 195,
+        "longest_run_points": 193, "valid_fraction": 193. / 195.,
+        "median_hz": 0., "median_cents": 0., "mad_hz": 0., "range_hz": 0.,
+        "stable": {"hz": 0., "cents": 0.}, "unavailable": null
+    });
+    let mut silent = nonfinite.clone();
+    silent["total_points"] = json!(195);
+    silent["valid_fraction"] = json!(0.);
+    silent["unavailable"] = json!("no_deviation");
+    for pitch in [stable, silent] {
+        doc["modulation"]["outputs"][1] = json!({
+            "channel": "right", "compact": true, "points": [],
+            "amplitude": null, "frequency": null, "phase": null, "pitch": pitch
+        });
+        MEASURE.validate(&doc).unwrap();
+        let mut bad = doc.clone();
+        bad["modulation"]["outputs"][0]["pitch"] = pitch.clone();
+        assert!(!MEASURE.is_valid(&bad), "accepted {pitch} on invalid audio");
+    }
+    doc["modulation"]["outputs"][1]["pitch"] = nonfinite;
+    assert!(!MEASURE.is_valid(&doc));
 }
 
 #[test]

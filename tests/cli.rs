@@ -528,6 +528,25 @@ fn modulation_help_explains_evidence_and_carrier() {
 }
 
 #[test]
+fn pitch_and_compact_reject_incompatible_requests_before_loading() {
+    for (flag, kind) in [
+        ("--pitch", "invalid_pitch"),
+        ("--compact", "invalid_compact"),
+    ] {
+        error(&["measure", "missing.vst3", "tone", flag, "--json"], kind);
+    }
+
+    let output = Command::new(env!("CARGO_BIN_EXE_dspr"))
+        .args(["measure", "missing.vst3", "modulation", "--compact"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("invalid_compact: --compact requires --json"));
+}
+
+#[test]
 fn motion_help_distinguishes_local_response_from_static_gain() {
     let help = run(&["measure", "local.vst3", "motion", "--help"], 0);
     for term in [

@@ -13,7 +13,7 @@ positions on a control that reports tenths of a unit:
 ```sh
 plugin=target/fixtures/rounded/plughost-test-delay.vst3
 dspr inspect "$plugin"
-dspr probe "$plugin" --set 'Level=3.75 units' --set-normalized Level=0.038 --json
+dspr probe "$plugin" --set 'Level=3.75 units' --set-normalized Level=0.038 --suggest-retry --json
 ```
 
 Read `samples` in command order. Each request starts on a **fresh instance**,
@@ -31,6 +31,12 @@ The plugin returned a different position **before processing**:
 points to the first equal normalized readback at a different resolved position.
 That pair doesn’t tell us where the plateau starts or ends. `same_display_as`
 compares labels separately: two different positions can share a rounded label.
+
+For stable rounding, opt in with `--suggest-retry`. `retry.normalized` suggests a position to try (0.038).
+Here `retry.verified_sample: 2` points to an independent normalized request
+that held throughout its probe. With only the first request the index is
+null. Nothing is retried automatically; a measurement still verifies its
+own edit.
 
 Unlike `measure`, a probe can apply a valid parsed position even when its
 formatted text (`resolved_display`) doesn’t match the request. A completed

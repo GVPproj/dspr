@@ -1,0 +1,9 @@
+version: 1
+plugin: ../target/fixtures/delay37/plughost-test-delay.vst3
+tests:
+  - id: pitch
+    signal: {type: modulation, frequency_hz: 1000, level_dbfs_peak: -18}
+    analyze: [modulation]
+    expect:
+      pitch_hz: {channel: left, target: 0, tolerance: 0.01}
+      pitch_cents: {channel: right, target: 0, tolerance: 0.02}

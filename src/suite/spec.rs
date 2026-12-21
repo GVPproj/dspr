@@ -53,6 +53,8 @@ enum TestProbe {
         offset_frames: Option<usize>,
         amplitude: Option<f64>,
         threshold: Option<f32>,
+        #[serde(default)]
+        preview_thresholds: Vec<f32>,
         expect_delay: Mapping,
     },
     Response {
@@ -209,6 +211,7 @@ impl Test {
                 offset_frames,
                 amplitude,
                 threshold,
+                preview_thresholds,
                 expect_delay,
             } => {
                 let defaults = crate::delay::Delay::DEFAULT;
@@ -217,11 +220,28 @@ impl Test {
                     amplitude: amplitude.unwrap_or(defaults.amplitude),
                     threshold: threshold.unwrap_or(defaults.threshold),
                 };
-                let mut points = pulse.plans(settings)?.map(|plan| Point {
+                let rules = expect_delay
+                    .into_iter()
+                    .map(|(key, value)| {
+                        let metric = Metric::Delay {
+                            metric: yaml_serde::from_value(key).map_err(invalid)?,
+                        };
+                        let rule: Rule = yaml_serde::from_value(value).map_err(invalid)?;
+                        Ok((metric, rule))
+                    })
+                    .collect::<Result<Vec<_>, Diagnostic>>()?;
+                let request = crate::delay::Request {
+                    pulse,
+                    options: crate::delay::Options {
+                        preview_thresholds,
+                        pulse_details: rules.iter().any(|(m, _)| m.needs_pulse_details()),
+                    },
+                };
+                let mut points = request.plans(settings)?.map(|plan| Point {
                     plan,
                     assertions: Vec::new(),
                 });
-                if expect_delay.is_empty() {
+                if rules.is_empty() {
                     let names = super::metric::DelayMetric::ALL
                         .iter()
                         .map(|m| m.name())
@@ -231,11 +251,7 @@ impl Test {
                         names.join(", ")
                     )));
                 }
-                for (name, value) in expect_delay {
-                    let metric = Metric::Delay {
-                        metric: yaml_serde::from_value(name).map_err(invalid)?,
-                    };
-                    let rule: Rule = yaml_serde::from_value(value).map_err(invalid)?;
+                for (metric, rule) in rules {
                     // The selector is the excited input; both outputs contribute to the reading.
                     for assertion in rule.expand(metric, settings.layout)? {
                         let side = crate::delay::Side::BOTH
@@ -306,7 +322,7 @@ fn single(
     let assertions = metrics(&plan, expect)?;
     Ok(Case::Single {
         id,
-        point: Point { plan, assertions },
+        point: Box::new(Point { plan, assertions }),
     })
 }
 
@@ -335,7 +351,18 @@ fn metrics(plan: &Plan, expect: Mapping) -> Result<Vec<Assertion>, Diagnostic> {
         }
         let rule: Rule =
             yaml_serde::from_value(value).map_err(|e| invalid(format!("expect.{metric}: {e}")))?;
-        assertions.extend(rule.expand(metric, plan.settings.layout)?);
+        let checks = rule.expand(metric, plan.settings.layout)?;
+        if key.analyzer() == Some(crate::probe::Analyzer::Trajectory)
+            && let Some(options) = plan.trajectory_plan
+        {
+            let channel = plan.settings.layout.channels()[options.output_index()];
+            if checks.iter().any(|c| c.channel != channel) {
+                return Err(invalid(format!(
+                    "expect.{metric} requires channel: {channel}"
+                )));
+            }
+        }
+        assertions.extend(checks);
     }
     Ok(assertions)
 }
@@ -465,6 +492,7 @@ impl Suite {
         let requests = controls(doc.parameters)?;
         let mut ids = HashSet::new();
         let mut cases = Vec::new();
+        let mut budget = crate::trajectory::Budget::default();
         for (index, test) in doc.tests.into_iter().enumerate() {
             let id = test.id.clone();
             if id.trim().is_empty() || ids.contains(&id) {
@@ -478,10 +506,21 @@ impl Suite {
                 settle_ms: test.settle_ms.unwrap_or(defaults.settle_ms),
                 measure_ms: test.measure_ms.unwrap_or(defaults.measure_ms),
             };
-            cases.push(test.prepare(settings).map_err(|mut error| {
-                error.message = format!("tests[{index}] {id}: {}", error.message);
-                error
-            })?);
+            let case = test
+                .prepare(settings)
+                .and_then(|case| {
+                    if let Case::Single { point, .. } = &case
+                        && let Some(options) = point.plan.trajectory_options()
+                    {
+                        budget.charge(&point.plan, options)?;
+                    }
+                    Ok(case)
+                })
+                .map_err(|mut error| {
+                    error.message = format!("tests[{index}] {id}: {}", error.message);
+                    error
+                })?;
+            cases.push(case);
             ids.insert(id);
         }
         Ok(Self {

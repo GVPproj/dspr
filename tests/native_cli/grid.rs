@@ -36,6 +36,142 @@ fn grid(cmd: &mut Command, exit: i32) -> (Value, String) {
 
 #[test]
 #[ignore = "requires native fixtures"]
+fn scalar_rows_share_one_verified_carrier_and_keep_missing_readings_explicit() {
+    let (doc, log) = grid(
+        Command::new(DSPR).args([
+            "grid",
+            VST37,
+            "--axis",
+            "normalized:Gain=0.5,0",
+            "--scalar",
+            "pitch-hz,pitch-cents,gain-db",
+        ]),
+        0,
+    );
+    assert_eq!(log.matches("exit 0").count(), 2);
+    assert_eq!(doc["experiment"]["probe"]["type"], "modulation");
+    assert!(doc["experiment"].get("fft").is_none());
+    assert_eq!(
+        doc["columns"],
+        json!([
+            "point_index",
+            "channel",
+            "metric",
+            "value",
+            "unavailable",
+            "effective_normalized"
+        ])
+    );
+    let rows = doc["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 12);
+    for (i, channel) in ["left", "right"].into_iter().enumerate() {
+        for (j, metric) in ["pitch_hz", "pitch_cents", "gain_db"]
+            .into_iter()
+            .enumerate()
+        {
+            let row = &rows[3 * i + j];
+            let expected = if j == 2 { -6.020599913 } else { 0. };
+            assert!((row[3].as_f64().unwrap() - expected).abs() < 1e-8);
+            assert_eq!(row, &json!([1, channel, metric, row[3], null, [0.5]]));
+            let reason = if j == 2 {
+                "silent_output"
+            } else {
+                "no_deviation"
+            };
+            assert_eq!(
+                rows[6 + 3 * i + j],
+                json!([2, channel, metric, null, reason, [0.]])
+            );
+        }
+    }
+    let schema = contract::validator(include_str!("../../docs/src/grid-v1.schema.json"));
+    for (path, bad) in [
+        ("/rows/0/5/0", json!(1.1)),
+        ("/rows/6/3", json!(0.)),
+        ("/rows/6/4", json!("silent_output")),
+        (
+            "/points/0/observation/channels/0/pitch/valid_fraction",
+            json!(0.9),
+        ),
+        ("/experiment/scalars/0", json!("frequency_depth_hz")),
+    ] {
+        let mut invalid = doc.clone();
+        *invalid.pointer_mut(path).unwrap() = bad;
+        assert!(!schema.is_valid(&invalid), "accepted {path}");
+    }
+    assert_eq!(doc["points"][0]["observation"]["latency_frames"], 37);
+    assert_eq!(
+        doc["points"][0]["observation"]["channels"][0]["pitch"]["valid_points"],
+        243
+    );
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn scalar_table_shows_stable_readings_and_why_a_pitch_is_missing() {
+    let text = run(
+        Command::new(DSPR).args([
+            "grid",
+            VST37,
+            "--axis",
+            "normalized:Gain=0.5,0",
+            "--scalar",
+            "pitch-cents,gain-db",
+        ]),
+        0,
+    );
+    for term in [
+        "+0.00000 cents",
+        "-6.02060 dB",
+        "no supported deviations",
+        "silent output",
+    ] {
+        assert!(text.contains(term), "{text}");
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn scalar_resume_preserves_the_full_trace_and_rejects_a_different_carrier() {
+    let dir = tempfile::tempdir().unwrap();
+    let command = |hz: &str| {
+        let mut cmd = Command::new(DSPR);
+        cmd.args([
+            "grid",
+            VST37,
+            "--axis",
+            "normalized:Gain=1",
+            "--scalar",
+            "pitch-cents",
+            "--frequency-hz",
+            hz,
+            "--checkpoint",
+        ])
+        .arg(dir.path());
+        cmd
+    };
+    let (fresh, _) = grid(&mut command("997"), 0);
+    let point: Value =
+        serde_json::from_slice(&fs::read(dir.path().join("point-1.json")).unwrap()).unwrap();
+    assert_eq!(point["data"]["id"], fresh["points"][0]["id"]);
+    let capture = &point["data"]["modulation"];
+    assert_eq!(capture["removed_frames"], 37);
+    assert_eq!(capture["outputs"][0]["points"][0]["frame"], 24240);
+    assert_eq!(
+        capture["outputs"][1]["pitch"]["stable"]["cents"],
+        fresh["rows"][1][3]
+    );
+    let (resumed, log) = grid(command("997").arg("--resume"), 0);
+    assert!(log.contains("reused"));
+    assert_eq!(fresh, resumed);
+    assert_eq!(
+        grid(command("1000").arg("--resume"), 2).0["error"]["kind"],
+        "invalid_checkpoint"
+    );
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
 fn gain_by_frequency_matches_four_independent_renders_and_the_filter_equation() {
     let empty = tempfile::tempdir().unwrap();
     let (doc, log) = grid(
@@ -434,5 +570,26 @@ fn invalid_audio_and_helper_death_keep_their_own_evidence_and_highest_exit() {
         } else {
             assert!(observation.get("channels").is_none());
         }
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn stable_pitch_grid_distinguishes_a_detune_plateau_from_a_changed_setting() {
+    let (doc, _) = grid(
+        Command::new(DSPR).args([
+            "grid",
+            "target/fixtures/shift/plughost-test-delay.vst3",
+            "--axis",
+            "normalized:Detune=1,0.95,0.8",
+            "--scalar",
+            "pitch-hz",
+        ]),
+        0,
+    );
+    for (i, target) in [5., -5., 5., -5., 4., -4.].iter().enumerate() {
+        let row = &doc["rows"][i];
+        assert!((row[3].as_f64().unwrap() - target).abs() < 0.01);
+        assert_eq!(row[5], json!([([1.0, 0.95, 0.8][i / 2])]));
     }
 }

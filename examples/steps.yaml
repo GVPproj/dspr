@@ -1,0 +1,23 @@
+version: 1
+plugin: ../target/fixtures/delay37/plughost-test-delay.vst3
+sample_rate_hz: 48000
+block_frames: 127
+layout: stereo
+parameters:
+  Gain: { normalized: 0.5 }
+tests:
+  - id: return-to-500
+    settle_ms: 0
+    measure_ms: 300
+    signal:
+      type: steps
+      frequencies_hz: [500, 1000, 500]
+      level_dbfs_peak: -18
+      discard_frames: 480
+    analyze: [steps]
+    expect_steps:
+      - step: 1
+        rms_gain_db: { target: -6.0206, tolerance: 0.01 }
+      - step: 3
+        rms_gain_db: { target: -6.0206, tolerance: 0.01 }
+        fundamental_gain_db: { channel: right, target: -6.0206, tolerance: 0.01 }

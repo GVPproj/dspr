@@ -41,17 +41,23 @@ pub enum Command {
         artifacts: Option<PathBuf>,
         #[command(flatten)]
         settings: crate::probe::Options,
+        /// With --json omit raw modulation, motion or trajectory rows after plotting.
+        #[arg(long, global = true)]
+        compact: bool,
+        /// Include the per-channel signed pitch summary alongside raw modulation points in JSON.
+        #[arg(long, global = true)]
+        pitch: bool,
         // Read both sets of matches before clap extracts the probe subcommand.
         #[command(flatten)]
         controls: Overrides,
         #[command(subcommand)]
         probe: crate::curve::Measurement,
     },
-    /// Measure seeded-noise response across a grid of fixed controls.
+    /// Measure seeded-noise response or scalar pitch and gain across fixed controls.
     ///
     /// Run one fresh instance per combination, last axis varying fastest.
     /// Up to 256 points, 28,800,000 input frames and 1,000,000 channel-bins.
-    /// Progress goes to stderr. Use --json for compact H1 rows and point evidence.
+    /// Progress goes to stderr. Use --json for compact rows and point evidence.
     #[command(
         after_help = "Example: dspr grid ./EQ.vst3 --axis normalized:Gain=1,0.5 --axis 'Frequency=1000 Hz,5000 Hz' --seed 42 --json"
     )]
@@ -113,6 +119,7 @@ pub enum Command {
     /// Unlike inspect, this edits one control per fresh instance. Repeat --set
     /// or --set-normalized to sample positions. Check before processing and
     /// after each 512-frame block of 100 ms silence at 48 kHz plus latency.
+    /// Stable rounding may suggest a normalized retry; verify it independently.
     /// Mismatches are observations, not verified settings. Samples cannot
     /// establish the full range or resolution.
     #[command(

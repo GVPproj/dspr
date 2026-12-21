@@ -43,10 +43,14 @@ mod render;
 mod render_contract;
 #[path = "native_cli/smoke.rs"]
 mod smoke;
+#[path = "native_cli/steps.rs"]
+mod steps;
 #[path = "native_cli/suite.rs"]
 mod suite;
 #[path = "native_cli/sweep.rs"]
 mod sweep;
+#[path = "native_cli/trajectory.rs"]
+mod trajectory;
 #[path = "native_cli/wav.rs"]
 mod wav;
 #[path = "support/wav.rs"]

@@ -48,6 +48,29 @@ dspr compare "$ref" "$cand" wav "$input" --json || rc=$?
 echo "exit $rc" >&2
 ```
 
+For a late splice add `--window-frames 4800 --residual-threshold-dbfs -60`
+to tone or WAV. Report the first crossing and worst window by **input frame**,
+including the actual support of partial windows. Check per-channel RMS and
+DC, mid/side levels and the unchanged global null. A silent mid leaves S/M unavailable;
+silent side with a non-silent mid gives zero. Equal RMS does not imply equal samples.
+
+For signed pitch deviations use `compare "$ref" "$cand" modulation`.
+For pulses use `motion --input left` and repeat with right. The peak-only
+comparison is not continuous tracking. A competitor below the reporting
+floor can still cause `competing_peaks`. For broadband audio use:
+
+```sh
+dspr compare "$ref" "$cand" trajectory --wav "$input" --input left --output right --window-frames 2048 --hop-frames 256 --max-lag-frames 2880 --residual --json
+```
+
+Use `--seed 42` instead of `--wav` for isolated noise. Read `traces` at
+identical timestamps, never pair track IDs. Include matched/eligible/total,
+missing reasons, signed differences and median/p95/worst absolute errors.
+Below 95% eligible coverage don't claim agreement. Inspect both captures
+for ambiguous crossings and reset bounds. A single carrier cannot give lag.
+Even a perfect sample null can have no matched lags when the input repeats
+or one WAV channel is a delayed copy of the other.
+
 For curves choose **one** matching estimator. Set drive, frequency grid
 or FFT band explicitly. For example:
 
@@ -58,8 +81,8 @@ dspr compare "$ref" "$cand" distortion --levels-dbfs-peak=-24,-12,-6 --band-to-h
 ```
 
 Ask before using `--artifacts` with a new or empty directory. Settings and
-audio count reference then candidate per pair (1, 2; 3, 4; …). Curves
-also produce an SVG. Only non-finite audio triggers failure WAVs,
+audio count reference then candidate per pair (1, 2; 3, 4; …). Curves,
+residual windows and time traces also produce SVGs. Only non-finite audio triggers failure WAVs,
 which can include the entire input. Never play invalid audio.
 
 ## Verify before interpreting

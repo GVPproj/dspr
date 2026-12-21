@@ -124,6 +124,84 @@ fn stereo_null_requires_complete_observations_and_ordered_results() {
     }
 }
 
+#[test]
+fn window_contract_preserves_stereo_nulls_and_forbids_spurious_crossings() {
+    let mut doc = tone();
+    let silent = &doc["channels"][0]["residual"];
+    let levels = &doc["reference"]["channels"][0]["output"];
+    let summary = |channel| json!({"channel":channel,"first_above_frame":null,"worst_frame":24000,"worst_rms":0});
+    let channel =
+        |name| json!({"channel":name,"reference":levels,"candidate":levels,"residual":silent});
+    let mid = json!({"mid":levels,"side":silent,"side_mid_ratio":0,"unavailable":null});
+    doc["windows"] = json!({
+        "window_frames":24000,"hop_frames":24000,"residual_threshold_dbfs":-60,"stereo_unavailable":null,
+        "channels":[summary("left"),summary("right")],
+        "rows":[{"frames":doc["reference"]["measurement"],"partial":false,
+            "channels":[channel("left"),channel("right")],
+            "stereo":{"reference":mid,"candidate":mid,
+                "residual":{"mid":silent,"side":silent,"side_mid_ratio":null,"unavailable":"silent_mid"}}
+        }]
+    });
+    COMPARE.validate(&doc).unwrap();
+    reject_mutations(
+        &doc,
+        &[
+            ("/windows/channels/0/first_above_frame", json!(24000)),
+            ("/windows/rows/0/stereo", Value::Null),
+            ("/windows/rows/0/stereo/reference/side_mid_ratio", json!(1)),
+            ("/windows/rows/0/channels/1/channel", json!("left")),
+        ],
+    );
+    reject_missing(
+        &doc,
+        &[
+            "/windows/rows/0/partial",
+            "/windows/rows/0/stereo/residual/unavailable",
+        ],
+    );
+}
+
+#[test]
+fn modulation_requires_shared_input_on_every_trace() {
+    use dspr::compare::compare_traces;
+    use dspr::modulation::Modulation;
+    use dspr::probe::{Plan, Probe, Settings, analyze};
+
+    let plan = Plan::new(
+        Settings {
+            sample_rate_hz: 8000,
+            block_frames: 128,
+            layout: Layout::Stereo,
+            settle_ms: 0.,
+            measure_ms: 20.,
+        },
+        Probe::Modulation(Modulation {
+            frequency_hz: 1000.,
+            level_dbfs_peak: -18.,
+        }),
+    )
+    .unwrap();
+    let input = plan.stimulus(0).unwrap();
+    let outputs = vec![input.clone(); 2];
+    let analysis = analyze(&plan, &input, &outputs, 0, 0).unwrap();
+    let traces = compare_traces(&analysis, &analysis).unwrap();
+    let mut report = tone();
+    let side = &mut report["reference"];
+    for fields in [json!(plan), json!(analysis)] {
+        side.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+    }
+    side["frames"] = json!(input.len());
+    report["candidate"] = report["reference"].clone();
+    report["traces"] = json!(traces);
+    COMPARE.validate(&report).unwrap();
+    for (i, trace) in traces.iter().enumerate() {
+        let path = format!("/traces/{i}/input");
+        reject_mutations(&report, &[(&path, json!(trace.channel))]);
+    }
+}
+
 fn gain_endpoint() -> Value {
     json!({"mode":"normalized", "request":"Gain=1", "id":0, "units":"units"})
 }

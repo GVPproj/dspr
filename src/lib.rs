@@ -23,5 +23,8 @@ pub mod render;
 pub mod signal;
 pub mod spectrum;
 pub mod step;
+pub mod steps;
 pub mod suite;
 pub mod sweep;
+pub mod trajectory;
+mod windows;

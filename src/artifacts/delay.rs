@@ -81,6 +81,12 @@ pub(super) fn write(
             path.status.to_string().replace('_', " "),
             path.returns
         )?;
+        if let Some(gain) = path.prompt_gain {
+            writeln!(
+                out,
+                r#"<text x="568" y="-18" text-anchor="end" data-prompt-gain="{gain}">Prompt {gain:+.4}</text>"#
+            )?;
+        }
         if path.returns > 0 {
             scale.ticks(out)?;
         }
@@ -140,6 +146,13 @@ fn mark(out: &mut impl Write, r: &Return, x: f64, scale: &Scale, rate: u32) -> i
         reading(low),
         reading(high)
     )?;
+    if let Some(c) = &r.cluster {
+        write!(
+            out,
+            " · signed peak {:+.5} · gate {}..{} · centroid frame {:.2} · ambiguous: {}",
+            c.strength, c.gate.start, c.gate.end, c.centroid_frame, c.ambiguous
+        )?;
+    }
     if let Some(reason) = r.unavailable {
         write!(out, " · {reason}")?;
     }

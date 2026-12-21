@@ -17,6 +17,9 @@ pub struct Options {
     /// Effect to load (required for multiple effects; see dspr inspect).
     #[arg(long)]
     class_id: Option<String>,
+    /// Suggest a stable rounded position and identify any independently verified sample.
+    #[arg(long)]
+    suggest_retry: bool,
     /// Matching input and output layout.
     #[arg(long, value_enum, default_value = "stereo")]
     layout: Layout,
@@ -56,6 +59,15 @@ pub(crate) struct Sample {
     pub same_initial_as: Option<usize>,
     pub same_display_as: Option<usize>,
     pub linear_reference: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry: Option<Retry>,
+}
+
+/// The normalized sample is independent evidence, never an implicit edit.
+#[derive(Serialize)]
+pub(crate) struct Retry {
+    normalized: f64,
+    verified_sample: Option<usize>,
 }
 
 impl Options {
@@ -82,7 +94,7 @@ impl Options {
                 &request,
             )?);
         }
-        compare_samples(&mut samples);
+        compare_samples(&mut samples, self.suggest_retry);
         Ok(Report {
             tool_version: env!("CARGO_PKG_VERSION"),
             os: std::env::consts::OS,
@@ -97,7 +109,7 @@ impl Options {
 
 // Report equal readings and the straight line between sampled native values.
 // Neither a repeated display string nor a host-quantized step proves a plateau.
-fn compare_samples(samples: &mut [Sample]) {
+fn compare_samples(samples: &mut [Sample], suggest_retry: bool) {
     for i in 0..samples.len() {
         let sample = &samples[i];
         let comparable = |other: &Sample| {
@@ -134,6 +146,37 @@ fn compare_samples(samples: &mut [Sample]) {
         } else {
             None
         };
+        let stable = |s: &Sample| {
+            s.first_change.is_none()
+                && s.first_unavailable_frame.is_none()
+                && s.first_non_finite.is_none()
+        };
+        let retry = sample
+            .initial
+            .effective_normalized
+            .filter(|&position| {
+                (0.0..=1.0).contains(&position)
+                    && stable(sample)
+                    && (sample.setting.quantized
+                        || (sample.first_mismatch.is_some() && position != x))
+            })
+            .map(|normalized| Retry {
+                normalized,
+                verified_sample: samples.iter().enumerate().find_map(|(j, s)| {
+                    (j != i
+                        && comparable(s)
+                        && stable(s)
+                        && s.first_mismatch.is_none()
+                        && s.setting.original.mode == crate::controls::Mode::Normalized
+                        && !s.setting.quantized
+                        && s.setting.resolved_normalized == normalized
+                        && s.initial.effective_normalized == Some(normalized))
+                    .then_some(j + 1)
+                }),
+            });
+        if suggest_retry {
+            samples[i].retry = retry;
+        }
         samples[i].same_initial_as = same;
         samples[i].same_display_as = same_display;
         samples[i].linear_reference = reference;
@@ -232,6 +275,16 @@ impl Report {
                 println!(
                     "   changed from initial at frame {}: {r}",
                     r.processed_frames
+                );
+            }
+            if let Some(retry) = &s.retry {
+                let evidence = retry.verified_sample.map_or_else(
+                    || "verify with probe".to_owned(),
+                    |i| format!("verified by sample {i}"),
+                );
+                println!(
+                    "   retry --set-normalized id:{}={} ({evidence})",
+                    p.id, retry.normalized
                 );
             }
             if let Some(n) = s.same_initial_as {

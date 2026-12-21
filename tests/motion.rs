@@ -1,4 +1,6 @@
-use dspr::motion::{Capture, Motion};
+use dspr::delay::Side;
+use dspr::motion::{Capture, Motion, Options};
+use dspr::probe::analyze_channels;
 use dspr::probe::{Layout, Plan, Probe, Settings, analyze};
 use std::f64::consts::TAU;
 
@@ -40,6 +42,155 @@ fn near(actual: f64, expected: f64, tolerance: f64) {
         (actual - expected).abs() <= tolerance,
         "{actual} vs {expected} ±{tolerance}"
     );
+}
+
+#[test]
+fn isolated_pulses_reference_the_excited_side_after_latency_removal() {
+    let base = plan(WINDOW, 100.);
+    for input in [Side::Left, Side::Right] {
+        let options = Options {
+            input: Some(input),
+            ..Default::default()
+        };
+        assert!(base.clone().with_motion(options).is_err());
+        let p = Plan::new(
+            Settings {
+                layout: Layout::Stereo,
+                ..base.settings
+            },
+            base.probe,
+        )
+        .unwrap()
+        .with_motion(options)
+        .unwrap();
+        assert!(p.stimulus(0).is_err());
+        let mut x = p.input(LATENCY as u32).unwrap();
+        let side = input as usize;
+        assert!(x[1 - side].iter().all(|&s| s == 0.));
+        let mut y = vec![vec![0.; x[0].len() + LATENCY]; 2];
+        for (i, &v) in x[side].iter().enumerate().filter(|(_, v)| **v != 0.) {
+            y[1 - side][LATENCY + i] = -v;
+            y[1 - side][LATENCY + i + 97] = v * 0.25;
+        }
+        let c = analyze_channels(&p, &x, &y, LATENCY, 0)
+            .unwrap()
+            .motion
+            .unwrap();
+        assert_eq!(c.input, Some(input));
+        let paths = &c.outputs[1 - side].rows[0].paths;
+        assert_eq!(paths[0].strength, -1.);
+        assert_eq!((paths[1].lag_frames, paths[1].strength), (97, 0.25));
+        x.swap(0, 1);
+        assert!(analyze_channels(&p, &x, &y, LATENCY, 0).is_err());
+    }
+}
+
+#[test]
+fn ringing_is_observed_not_tracked_and_overlap_suggests_a_longer_window() {
+    let p = plan(1024, 90.)
+        .with_motion(Options {
+            pulse_details: true,
+            ..Default::default()
+        })
+        .unwrap();
+    let c = capture(p, |x, y| {
+        let i = SETTLE_FRAMES + 128;
+        y[i] = -x[i];
+        y[i + 100] = 0.25 * x[i];
+        y[i + 110] = -0.5 * x[i];
+        y[SETTLE_FRAMES + 2047] = 0.1;
+    });
+    let o = &c.outputs[0];
+    let coverage = o.coverage.as_ref().unwrap();
+    assert_eq!((coverage.ok, coverage.overlap, coverage.silent), (1, 1, 2));
+    assert_eq!(coverage.suggested_window_frames, Some(2048));
+    let r = &o.rows[0];
+    let route = r.routing.as_ref().unwrap();
+    assert_eq!(route.prompt_gain, Some(-1.));
+    assert_eq!(route.delayed, dspr::delay::Status::Unresolved);
+    let path = &r.paths[1];
+    assert_eq!(path.track, None);
+    let obs = path.observation.as_ref().unwrap();
+    assert!(obs.untracked.is_some());
+    let cl = &obs.cluster;
+    assert!(cl.ambiguous);
+    assert_eq!(cl.gate, r.frame + 100..r.frame + 111);
+    assert_eq!((cl.width_frames, cl.strength), (11, -0.5));
+    near(cl.centroid_frame, (r.frame + 108) as f64, 1e-7);
+    near(cl.energy, 0.3125 * 10_f64.powf(-1.2), 1e-8);
+    assert_eq!(
+        o.rows[1].routing.as_ref().unwrap().delayed,
+        dspr::delay::Status::Unresolved
+    );
+    assert_eq!(
+        o.rows[2].routing.as_ref().unwrap().delayed,
+        dspr::delay::Status::Absent
+    );
+}
+
+#[test]
+fn polarity_swaps_and_subfloor_competitors_cannot_carry_a_track() {
+    let p = plan(WINDOW, 180.)
+        .with_motion(Options {
+            pulse_details: true,
+            ..Default::default()
+        })
+        .unwrap();
+    let c = capture(p, |x, y| {
+        for (n, (i, &v)) in x.iter().enumerate().filter(|(_, v)| **v != 0.).enumerate() {
+            y[i + 150] = if n == 0 { v } else { -v };
+            if n == 2 {
+                y[i + 180] = 0.015 * v;
+            }
+        }
+    });
+    let rows = &c.outputs[0].rows;
+    assert_ne!(rows[0].paths[0].track, rows[1].paths[0].track);
+    assert_eq!(rows[2].paths.len(), 1);
+    assert_eq!(rows[2].paths[0].track, None);
+    assert_eq!(rows[3].paths[0].track, None);
+    assert!(c.outputs[0].return_fraction().is_none());
+}
+
+#[test]
+fn pulse_comparison_checks_competitors_below_the_reporting_floor() {
+    use dspr::compare::compare_traces;
+
+    let p = plan(960, 20.);
+    let x = p.stimulus(0).unwrap();
+    let i = x.iter().position(|&v| v != 0.).unwrap();
+    let pair = |strong: f32, weak: f32| {
+        let mut y = vec![0.; x.len()];
+        y[i + 100] = strong * x[i];
+        y[i + 300] = -weak * x[i];
+        analyze(&p, &x, &[y], 0, 0).unwrap()
+    };
+    let close = pair(0.021, 0.019);
+    let clear = pair(0.021, 0.014);
+    for analysis in [&close, &clear] {
+        let motion = analysis.motion.as_ref().unwrap();
+        assert_eq!(motion.min_relative_strength, 0.02);
+        assert!(motion.min_separation_frames < 200);
+        let paths = &motion.outputs[0].rows[0].paths;
+        assert_eq!(paths.len(), 1);
+        assert_eq!(paths[0].lag_frames, 100);
+        near(paths[0].strength, 0.021, 1e-8);
+    }
+
+    let trace = &compare_traces(&clear, &close).unwrap()[0];
+    assert_eq!((trace.eligible, trace.matched), (1, 0));
+    assert!(trace.errors.is_none());
+    let reading = trace.rows[0].reading;
+    assert_eq!(reading.reference, Some(100.));
+    assert_eq!(reading.candidate_unavailable, Some("competing_peaks"));
+
+    let control = &compare_traces(&clear, &clear).unwrap()[0];
+    assert!(control.coverage_ok);
+    assert_eq!(control.rows[0].reading.delta, Some(0.));
+
+    let weak = pair(0.019, 0.018);
+    let trace = &compare_traces(&clear, &weak).unwrap()[0];
+    assert_eq!(trace.rows[0].reading.candidate_unavailable, Some("no_peak"));
 }
 
 #[test]

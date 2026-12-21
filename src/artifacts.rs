@@ -11,7 +11,9 @@ mod motion;
 pub(crate) mod plot;
 mod spectrum;
 mod step;
+mod steps;
 mod sweep;
+mod trajectory;
 
 use crate::curve::Curve;
 use crate::host::Diagnostic;
@@ -219,6 +221,15 @@ impl Artifacts {
                     spectrum::write(writer, case_index, &report.plugin.name, grid, spectrum)
                 }
             });
+            // Mono noise can supply both a response spectrum and a trajectory.
+            if self.error.is_some() || analysis.trajectory.is_none() {
+                return;
+            }
+        }
+        if let Some(capture) = &analysis.trajectory {
+            self.save_plot(case_index, "trajectory", |writer| {
+                trajectory::write(writer, case_index, report, capture)
+            });
             return;
         }
         use crate::probe::Probe;
@@ -250,6 +261,13 @@ impl Artifacts {
                 if let Some(capture) = &analysis.impulse {
                     self.save_plot(case_index, "impulse", |writer| {
                         impulse::write(writer, case_index, name, probe, capture, &samples())
+                    });
+                }
+            }
+            Probe::Steps => {
+                if let Some(capture) = &analysis.steps {
+                    self.save_plot(case_index, "steps", |writer| {
+                        steps::write(writer, case_index, report, capture)
                     });
                 }
             }
@@ -411,6 +429,67 @@ fn wav(path: &Path, sample_rate: u32, channels: &[&[f32]]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mono_noise_saves_spectrum_and_trajectory_from_one_render() {
+        use crate::probe::{self, Analyzer, Layout, Settings};
+
+        let settings = Settings {
+            layout: Layout::Mono,
+            settle_ms: 50.,
+            measure_ms: 50.,
+            ..probe::DEFAULT_SETTINGS
+        };
+        let mut plan = crate::trajectory::Request::default()
+            .plan(settings.into())
+            .unwrap()
+            .with_fft(crate::spectrum::Options {
+                fft_length: 480,
+                window: crate::spectrum::Window::Hann,
+                overlap_frames: 240,
+                band_from_hz: 0.,
+                band_to_hz: None,
+            })
+            .unwrap();
+        plan.analyze.push(Analyzer::Response);
+        let input = plan.prepare_shared().unwrap().to_vec();
+        let mut output = input.clone();
+        output[0].rotate_right(37);
+        let render = probe::Rendered {
+            audio: Some(Audio { input, output }),
+            rejection: None,
+            plugin: Plugin {
+                bundle: "delay.vst3".into(),
+                format: crate::host::Format::Vst3,
+                class_id: "01".repeat(16),
+                name: "Delay".into(),
+                plugin_version: None,
+                binary_sha256: "a".repeat(64),
+            },
+            host_version: "synthetic",
+            latency_frames: 0,
+            parameters: vec![],
+            diagnostics: vec![],
+        };
+        let (report, audio) = probe::observe(plan, render).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut artifacts = Artifacts::new(dir.path().into());
+        artifacts.single_plot(1, &report, &audio.unwrap());
+
+        let manifest = serde_json::to_value(&artifacts).unwrap();
+        assert_eq!(
+            manifest["plots"],
+            serde_json::json!([
+                {"case_index":1, "svg":"case-1-spectrum.svg"},
+                {"case_index":1, "svg":"case-1-trajectory.svg"}
+            ])
+        );
+        for (kind, evidence) in [("spectrum", "H1"), ("trajectory", "<circle")] {
+            let svg = fs::read_to_string(dir.path().join(format!("case-1-{kind}.svg"))).unwrap();
+            roxmltree::Document::parse(&svg).unwrap();
+            assert!(svg.contains(evidence));
+        }
+    }
 
     #[test]
     fn wav_keeps_float_bits_and_channel_order() {

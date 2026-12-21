@@ -53,6 +53,41 @@ fn flat(plan: Plan, alternating: bool, null_high: bool) -> Render {
 }
 
 #[test]
+fn routing_counts_need_resolved_evidence_not_a_feedback_fit_or_preview() {
+    let source = "version: 1
+plugin: Delay.vst3
+tests:
+  - id: route
+    probe: delay
+    measure_ms: 100
+    threshold: 0.001
+    preview_thresholds: [0.00001]
+    expect_delay:
+      same_returns: {target: 1, tolerance: 0}
+      cross_returns: {target: 0, tolerance: 0}
+";
+    for (level, exit) in [(0.5, 0), (0., 1), (0.002, 2)] {
+        let report = parse(source).simulate(|plan| {
+            let Probe::Delay { input, .. } = plan.probe else {
+                unreachable!()
+            };
+            let start = plan.measurement.start;
+            Ok(synthetic_with(plan, |y| {
+                y[input as usize][start + 200] = level;
+                y[1 - input as usize][start + 320] = 0.0005;
+            }))
+        });
+        let doc = document(report, exit);
+        let side = &doc["results"][0]["captures"][0];
+        assert_eq!(
+            side["observation"]["delay"]["details"]["previews"][0]["outputs"][1]["returns"],
+            1
+        );
+        assert!(side["observation"]["delay"]["fit"].is_null());
+    }
+}
+
+#[test]
 fn two_renders_per_case_and_no_passing_band_without_evidence() {
     for (alternating, null_high, exit) in [(true, false, 0), (false, false, 1), (true, true, 2)] {
         let mut renders = 0;

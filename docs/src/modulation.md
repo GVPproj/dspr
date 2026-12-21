@@ -1,4 +1,4 @@
-# Track tremolo, autopan and vibrato
+# Track pitch shifts, tremolo, autopan and vibrato
 
 Does a sustained note change level, pitch or both? Send one steady sine
 through the effect. `modulation` follows the carrier through the render;
@@ -12,9 +12,9 @@ out=$(mktemp -d)
 for mode in tremolo autopan vibrato; do
   plugin="target/fixtures/$mode/plughost-test-delay.vst3"
   dspr measure "$plugin" modulation --frequency-hz 1000 --level-dbfs-peak -18 \
-    --measure-ms 8000 --artifacts "$out/$mode" --json > "$out/$mode.json"
+    --measure-ms 8000 --artifacts "$out/$mode" --pitch --json > "$out/$mode.json"
   jq '.modulation | {stereo, outputs: [.outputs[] |
-    {channel, first: .points[0], amplitude, frequency, phase}]}' "$out/$mode.json"
+    {channel, first: .points[0], pitch, amplitude, frequency, phase}]}' "$out/$mode.json"
 done
 open "$out"/*/case-1-modulation.svg
 ```
@@ -37,6 +37,47 @@ and phase depth are half the peak-to-peak swing, in Hz and radians. For
 the vibrato fixture the phase is `sin(2π × 5t)` radians on a **1 kHz**
 carrier. Its derivative divided by 2π is `5 cos(2π × 5t)` Hz. The two
 rates being equal doesn’t mean the depth units are interchangeable.
+
+## How much did the pitch shift?
+
+```sh
+dspr measure target/fixtures/delay37/plughost-test-delay.vst3 modulation \
+  --frequency-hz 1000 --measure-ms 8000
+```
+
+Expect a **stable shift of 0 Hz**, with 3,993 valid deviations from 3,995
+windows per channel. A steady 1,005 Hz output instead would give +5 Hz
+(+8.63 cents); 995 Hz would give −5 Hz (−8.68 cents). None needs a cycle.
+
+Use `--json --pitch` to include the summary alongside the original trace,
+or `--json --compact` for just the summary and cycle fits. In
+`modulation.outputs[].pitch`, `median_hz` and `median_cents` describe
+all supported deviations. Convert each deviation with
+`1200 × log2((carrier_hz + deviation_hz) / carrier_hz)` before taking the
+median. `mad_hz` is the median absolute deviation from `median_hz`.
+`valid_fraction` divides `valid_points` by `total_points`, including both
+missing endpoints of each run in the denominator. Gaps never count as zero.
+
+Use `stable.hz` and `stable.cents` for fixed detuning. These are the same
+medians, but **only** when at least 95% of windows have a reading, one run
+spans at least 100 ms between centers (`longest_run_points` counts centers),
+and the full `range_hz` is at most 0.1 Hz. Even one large excursion rules
+out stability. This describes just the measured interval, not the plugin's
+behavior beyond it. Vibrato can have a median near zero while `stable` is
+null (`unavailable: excess_variation`). Other reasons are `low_coverage`,
+`short_run`, `no_deviation` and `non_finite_output`. The last two have no
+medians; non-finite audio has no windows or fraction either.
+
+To check the stable shift, run this suite:
+
+```yaml
+{{#include ../../examples/pitch.yaml}}
+```
+
+`dspr test examples/pitch.yaml` passes. Change the left target to 5 for a failure
+(exit 1), or run `dspr test examples/pitch.yaml --plugin target/fixtures/vibrato/plughost-test-delay.vst3`
+for unavailable offsets (exit 2). Use a [scalar grid](grid.md#find-pitch-plateaus)
+to check several control positions.
 
 ## Read a trace
 

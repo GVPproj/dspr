@@ -53,20 +53,53 @@ fn execute(command: Command, artifacts: &mut Artifacts) -> Result<Report, Diagno
             class_id,
             settings,
             controls,
-            probe,
+            mut probe,
+            compact,
+            pitch,
             ..
         } => {
+            if pitch
+                && !matches!(
+                    probe,
+                    curve::Measurement::Single(dspr::probe::Single::Modulation(_))
+                )
+            {
+                return Err(Diagnostic::invalid(
+                    "invalid_pitch",
+                    "--pitch requires modulation",
+                ));
+            }
+            if compact {
+                use dspr::probe::Single;
+                match &mut probe {
+                    curve::Measurement::Single(Single::Motion { options, .. }) => {
+                        options.pulse_details = true
+                    }
+                    curve::Measurement::Single(Single::Modulation(_) | Single::Trajectory(_)) => {}
+                    _ => {
+                        return Err(Diagnostic::invalid(
+                            "invalid_compact",
+                            "--compact requires modulation, motion or trajectory",
+                        ));
+                    }
+                }
+            }
             let class_id = class_id.as_deref();
             match probe {
                 curve::Measurement::Single(single) => {
                     let plan = single.plan(settings)?;
-                    let report =
+                    let mut report =
                         dspr::probe::run_plan(&plugin, class_id, plan, controls, artifacts)?;
                     if report.rejection.is_none() && report.analysis.is_none() {
                         return Err(Diagnostic::invalid(
                             "unavailable_window",
                             "no audio returned",
                         ));
+                    }
+                    if compact && let Some(analysis) = &mut report.analysis {
+                        analysis.compact_traces();
+                    } else if !pitch {
+                        report.omit_pitch_json();
                     }
                     Report::Measure(Box::new(report))
                 }
@@ -171,6 +204,12 @@ impl Document {
 }
 
 fn run(command: Command, json: bool) -> Result<ExitCode, Diagnostic> {
+    if !json && matches!(command, Command::Measure { compact: true, .. }) {
+        return Err(Diagnostic::invalid(
+            "invalid_compact",
+            "--compact requires --json",
+        ));
+    }
     let mut artifacts = match &command {
         Command::Compare(options) => options.artifacts.clone().map(Artifacts::new),
         Command::Measure { artifacts, .. } | Command::Test { artifacts, .. } => {
@@ -266,6 +305,7 @@ fn print_measurement(report: &dspr::probe::Report) {
             pulse.amplitude as f32, pulse.threshold
         ),
         dspr::probe::Probe::Step(step) => println!("{step}"),
+        dspr::probe::Probe::Steps => println!("continuous stepped tones"),
         dspr::probe::Probe::Modulation(p) => println!("{p}"),
         dspr::probe::Probe::Motion(p) => println!("{p}"),
         dspr::probe::Probe::Envelope(envelope) => println!("{envelope}"),

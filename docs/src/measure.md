@@ -49,6 +49,44 @@ RMS gain alone can’t distinguish a stronger third harmonic from added noise.
 To investigate a line missing from the input, [check two-tone products or
 repeat a suspected alias at another rate](lines.md).
 
+## Revisit a tone without restarting the effect
+
+Does 500 Hz come back at the same level after a second tone? `steps`
+changes frequency without resetting sine phase or plugin state. For a
+fresh instance at every frequency, use [response](curves.md) instead.
+Try the [example delay](gain.md#try-the-example-plugins) at half gain:
+
+```sh
+out=$(mktemp -d)
+dspr measure target/fixtures/delay37/plughost-test-delay.vst3 steps \
+  --frequencies-hz 500,1000,500 --set-normalized Gain=0.5 \
+  --settle-ms 0 --measure-ms 300 --discard-frames 480 --block-frames 127 \
+  --artifacts "$out" --json
+dspr test examples/steps.yaml
+```
+
+Read `steps.rows` or open `case-1-steps.svg` in the output directory.
+At 48 kHz each step lasts 4,800 frames. After skipping 480 frames of
+**each** step, the two 500 Hz readings cover `[480, 4800)` and
+`[10080, 14400)` in input frames. The declared 37-frame latency is
+already removed. Both channels read **−6.02 dB** (±0.01 dB) for both gains:
+
+- `rms_gain_db` compares total RMS, including DC, noise, harmonics and shifted tones.
+- `fundamental_gain_db` compares sine amplitudes fitted at the **input**
+  frequency with a separate DC term. A strong detuned output can have a
+  weak fit. This isn’t a pitch estimate. A peak below −120 dBFS or an
+  ill-conditioned fit gives `null` with `fundamental_unavailable` (exit 2).
+  Silence also gives `null` RMS gain with `rms_unavailable: silent_output`.
+
+`--settle-ms` plays the first frequency before the sequence. `--measure-ms`
+covers all 2–256 steps together, including their discard prefixes. Step
+length rounds up to frames; the last step ends at the requested boundary.
+Leave at least ten cycles after each discard. Increase the discard to let
+old returns fade, and lengthen the sequence to keep enough cycles.
+Top-level `channels` includes the discard prefixes; use `expect_steps`
+with one-based `step` numbers to test individual visits, as in the example.
+Only the selected gains are checked in a suite; unavailable isn't a pass.
+
 ## Read a spectrum
 
 What frequencies are in the output? [Prepare the example plugins](gain.md#try-the-example-plugins)
@@ -148,7 +186,9 @@ aren’t source frames. Add `--settle-ms 0.0625` to measure just frame 3:
 the left is silent (gain unavailable) and the right reads −0.25 DC.
 
 Use a regular little-endian RIFF/WAVE file with just a `fmt ` chunk and
-one `data` chunk. Supported samples are signed PCM16 (divide by 32768)
+one `data` chunk. An unexpected chunk such as `fact` is reported by ID
+and byte offset. Export a supported file rather than deleting bytes.
+Supported samples are signed PCM16 (divide by 32768)
 or finite IEEE float32 (unchanged, even above full scale). The file sets
 the rate (8000–384000 Hz) and layout (mono or left then right). Explicit
 `--sample-rate-hz` and `--layout` must match. There’s no resampling,
@@ -188,8 +228,9 @@ Even one NaN or infinity during settling invalidates that channel. Check
 ## What gets measured?
 
 Generated probes default to 48 kHz in blocks of up to 512 frames.
-Both channels receive the same signal except for [stereo delay](delay.md),
-which excites one input at a time. After 500 ms of settling, dspr measures
+Generated signals normally feed both inputs. [Stereo delay](delay.md)
+and [isolated motion](motion.md#which-input-feeds-this-return) can excite
+one input at a time. After 500 ms of settling, dspr measures
 frames `[24000, 48000)`
 (end excluded). Low tones get at least ten cycles. The readings already
 account for declared latency.

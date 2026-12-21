@@ -95,6 +95,7 @@ pub(in crate::host) fn probe_control(
             same_initial_as: None,
             same_display_as: None,
             linear_reference: None,
+            retry: None,
         })
     })
 }

@@ -5,7 +5,7 @@ use super::{
 };
 use crate::envelope::Edge;
 use crate::probe::Analyzer;
-use crate::suite::metric::{BinMetric, TimingMetric};
+use crate::suite::metric::{BinMetric, StepsMetric, TimingMetric};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet};
 
@@ -15,9 +15,11 @@ struct Request {
     signal: Signal,
     analyze: Vec<Analyzer>,
     fft: Option<crate::spectrum::Options>,
+    trajectory: Option<crate::trajectory::Options>,
     expect: Option<Mapping>,
     expect_bins: Option<Vec<BinRule>>,
     expect_transitions: Option<Vec<TimingRule>>,
+    expect_steps: Option<Vec<StepsRule>>,
 }
 
 #[derive(Deserialize)]
@@ -31,9 +33,14 @@ enum Signal {
     Noise(crate::noise::Noise),
     Impulse(crate::impulse::Impulse),
     Step(crate::step::Step),
+    Steps(crate::steps::Steps),
     Envelope(crate::envelope::Envelope),
     Modulation(crate::modulation::Modulation),
-    Motion(crate::motion::Motion),
+    Motion {
+        window_frames: usize,
+        level_dbfs_peak: f64,
+        input: Option<crate::delay::Side>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -41,6 +48,13 @@ struct BinRule {
     frequency_hz: f64,
     #[serde(flatten)]
     checks: BTreeMap<BinMetric, Rule>,
+}
+
+#[derive(Deserialize)]
+struct StepsRule {
+    step: usize,
+    #[serde(flatten)]
+    checks: BTreeMap<StepsMetric, Rule>,
 }
 
 #[derive(Deserialize)]
@@ -62,6 +76,8 @@ pub(super) fn prepare(id: String, settings: Settings, fields: Mapping) -> Result
             return Err(invalid(format!("analyze[{index}]: duplicate analyzer")));
         }
     }
+    let mut motion_input = None;
+    let mut steps = None;
     let probe = match request.signal {
         Signal::Silence {} => Probe::Silence,
         Signal::Tone {
@@ -74,11 +90,28 @@ pub(super) fn prepare(id: String, settings: Settings, fields: Mapping) -> Result
         Signal::Noise(noise) => Probe::Noise(noise),
         Signal::Impulse(pulse) => Probe::Impulse(pulse),
         Signal::Step(step) => Probe::Step(step),
+        Signal::Steps(options) => {
+            steps = Some(options);
+            Probe::Steps
+        }
         Signal::Modulation(p) => Probe::Modulation(p),
-        Signal::Motion(p) => Probe::Motion(p),
+        Signal::Motion {
+            window_frames,
+            level_dbfs_peak,
+            input,
+        } => {
+            motion_input = input;
+            Probe::Motion(crate::motion::Motion {
+                window_frames,
+                level_dbfs_peak,
+            })
+        }
         Signal::Envelope(envelope) => Probe::Envelope(envelope),
     };
-    let mut plan = Plan::new(settings, probe)?;
+    let mut plan = match steps {
+        Some(options) => Plan::steps(settings, options)?,
+        None => Plan::new(settings, probe)?,
+    };
     plan.analyze = request.analyze;
     for analyzer in &plan.analyze {
         if let Some(required) = analyzer.required_signal()
@@ -86,6 +119,18 @@ pub(super) fn prepare(id: String, settings: Settings, fields: Mapping) -> Result
         {
             return Err(invalid(
                 format!("analyze: {analyzer:?} requires signal type {required:?}").to_lowercase(),
+            ));
+        }
+    }
+    match (
+        plan.analyze.contains(&Analyzer::Trajectory),
+        request.trajectory,
+    ) {
+        (true, Some(options)) => plan = plan.with_trajectory(options)?,
+        (false, None) => {}
+        _ => {
+            return Err(invalid(
+                "trajectory settings and analyzer must be supplied together",
             ));
         }
     }
@@ -143,6 +188,27 @@ pub(super) fn prepare(id: String, settings: Settings, fields: Mapping) -> Result
             }
         }
     }
+    if let Some(rules) = request.expect_steps {
+        let count = plan.steps_plan().map_or(0, |p| p.frequencies_hz.len());
+        if !plan.analyze.contains(&Analyzer::Steps) || rules.is_empty() {
+            return Err(invalid(
+                "expect_steps requires a nonempty list and steps in analyze",
+            ));
+        }
+        let mut selected = HashSet::new();
+        for (index, rule) in rules.into_iter().enumerate() {
+            let path = format!("expect_steps[{index}]");
+            let step = rule.step;
+            if !(1..=count).contains(&step) || !selected.insert(step) || rule.checks.is_empty() {
+                return Err(invalid(format!(
+                    "{path}: select a unique step in 1..={count} and at least one gain"
+                )));
+            }
+            for (metric, check) in rule.checks {
+                expand(&path, Metric::Steps { metric, step }, check)?;
+            }
+        }
+    }
     if let Some(rules) = request.expect_transitions {
         let Probe::Envelope(envelope) = probe else {
             return Err(invalid("expect_transitions requires an envelope signal"));
@@ -184,11 +250,17 @@ pub(super) fn prepare(id: String, settings: Settings, fields: Mapping) -> Result
     }
     if assertions.is_empty() {
         return Err(invalid(
-            "expected at least one assertion in expect, expect_bins or expect_transitions",
+            "expected at least one assertion in expect, expect_bins, expect_steps or expect_transitions",
         ));
+    }
+    if matches!(probe, Probe::Motion(_)) {
+        plan = plan.with_motion(crate::motion::Options {
+            input: motion_input,
+            pulse_details: assertions.iter().any(|a| a.metric.needs_pulse_details()),
+        })?;
     }
     Ok(Case::Single {
         id,
-        point: Point { plan, assertions },
+        point: Box::new(Point { plan, assertions }),
     })
 }

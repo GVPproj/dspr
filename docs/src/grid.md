@@ -1,4 +1,4 @@
-# Sweep fixed EQ settings
+# Sweep fixed EQ or pitch settings
 
 How much does an EQ change 1 kHz when you move **both** gain and frequency?
 `dspr grid` runs a fresh [seeded-noise measurement](noise.md) at every
@@ -83,6 +83,38 @@ dspr measure "$eq" noise --set-normalized Gain=0.5 --set 'Frequency=1000 Hz' \
 ```sh
 jq -r '(.columns, .rows[]) | @csv' "$out/grid.json" > "$out/response.csv"
 ```
+
+## Find pitch plateaus
+
+Use `--scalar` instead of the noise response. Each point uses one
+[modulation carrier](modulation.md#how-much-did-the-pitch-shift) for all
+selected readings. Omit noise and FFT flags. Try this level-only control
+first, then substitute a detune control and look for consecutive effective
+positions with the same stable pitch:
+
+```sh
+dspr grid target/fixtures/delay37/plughost-test-delay.vst3 \
+  --axis normalized:Gain=1,0.5,0 --scalar pitch-hz,pitch-cents,gain-db \
+  --frequency-hz 1000 --level-dbfs-peak -18 --measure-ms 1000
+```
+
+At positions 1 and 0.5 expect 0 Hz and 0 cents on both channels. Total
+RMS gain changes from 0 to about −6.02 dB. It's not fundamental gain and
+includes energy outside the tracked carrier. At 0 the output is silent:
+no pitch reading and no finite dB gain. A completed grid isn't a passing
+assertion. Never treat a missing reading as a plateau.
+
+With `--json`, rows follow point, channel and `experiment.scalars` order:
+`[point_index, channel, metric, value, unavailable, effective_normalized]`.
+The last field lists verified positions in **axis order**. Match these to
+`points[point_index-1].observation.parameters` by request and mode. See the
+same observation's `channels[].pitch` for the median, coverage and reason
+when `pitch_hz` or `pitch_cents` is null. Both require a stable offset.
+`gain_db` can still be available when pitch isn't. For full traces, add
+`--checkpoint DIR` and match `point_index` to `point-N.json`, checking
+`data.id` against the point's `id`. `data.modulation` includes the original
+points and cycle fits. Changing the carrier or metric list changes the
+experiment, just like changing the noise seed.
 
 ## Interrupt and resume
 

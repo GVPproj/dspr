@@ -260,6 +260,52 @@ fn suite_scores_only_reliable_cycles_on_the_asserted_channel() {
 
 #[test]
 #[ignore = "requires native fixtures"]
+fn pitch_suite_requires_a_stable_offset_not_a_cycle_or_a_descriptive_median() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pitch.yaml");
+    let suite = include_str!("../../examples/pitch.yaml");
+    let validator = schema(include_str!("../../docs/src/suite-v1.schema.json"));
+    validator
+        .validate(&yaml_serde::from_str(suite).unwrap())
+        .unwrap();
+    let report = contract::validator(artifacts::TEST);
+    for (name, target, exit, status) in [
+        ("delay37", "0", 0, "pass"),
+        ("delay37", "-5", 1, "fail"),
+        ("vibrato", "0", 2, "unavailable"),
+    ] {
+        std::fs::write(
+            &path,
+            suite.replace("target: 0", &format!("target: {target}")),
+        )
+        .unwrap();
+        let mut cmd = Command::new(DSPR);
+        cmd.arg("test")
+            .arg(&path)
+            .args(["--plugin", &fixture(name), "--json"]);
+        let mut doc: Value = serde_json::from_str(&run(&mut cmd, exit)).unwrap();
+        report.validate(&doc).unwrap();
+        let result = &mut doc["results"][0];
+        let outputs = &result["observation"]["modulation"]["outputs"];
+        assert!(outputs[0]["pitch"]["median_hz"].is_number());
+        for (i, unit) in ["hz", "cents"].into_iter().enumerate() {
+            let check = &result["assertions"][i];
+            assert_eq!(check["status"], status);
+            assert_eq!(check["actual"], outputs[i]["pitch"]["stable"][unit]);
+            assert_eq!(check["actual"].is_null(), exit == 2);
+        }
+        if exit == 0 {
+            result["observation"]["modulation"]["outputs"][1]
+                .as_object_mut()
+                .unwrap()
+                .remove("pitch");
+            assert!(!report.is_valid(&doc));
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
 fn vibrato_suite_does_not_substitute_zero_for_missing_pitch_evidence() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("vibrato.yaml");

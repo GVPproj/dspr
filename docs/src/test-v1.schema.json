@@ -8,7 +8,7 @@
     "artifacts": {
       "$ref": "measure-v1.schema.json#/$defs/artifacts",
       "properties": { "plots": { "items": { "properties": {
-        "svg": { "pattern": "-(response|transfer|distortion|spectrum|impulse|delay-(left|right)|step|envelope|modulation|motion)[.]svg$" }
+        "svg": { "pattern": "-(response|transfer|distortion|trajectory|spectrum|impulse|delay-(left|right)|step|steps|envelope|modulation|motion)[.]svg$" }
       } } } }
     },
     "error": { "$ref": "measure-v1.schema.json#/properties/error" },
@@ -25,6 +25,12 @@
     { "required": ["exit_code", "plugin", "class_id", "results"], "properties": { "error": false } }
   ],
   "allOf": [
+    {
+      "if": { "properties": { "results": { "contains": { "required": ["observation"], "properties": { "observation": { "required": ["steps"] } } } } } },
+      "else": { "properties": { "artifacts": { "properties": { "plots": { "items": {
+        "properties": { "svg": { "not": { "pattern": "-steps[.]svg$" } } }
+      } } } } } }
+    },
     {
       "if": { "properties": { "results": { "contains": { "required": ["captures"] } } } },
       "else": { "properties": { "artifacts": { "properties": { "plots": { "items": {
@@ -132,10 +138,19 @@
       "type": "object", "unevaluatedProperties": false,
       "$ref": "#/$defs/reading_fields",
       "properties": { "assertions": { "items": { "$ref": "#/$defs/delay_check" } } },
-      "$comment": "Scored checks need a fit for this excited input. A route and spacing can be known even when a band estimate is unavailable.",
+      "$comment": "Counts require both paths resolved; all other checks need a fit for this excited input.",
       "allOf": [
         {
-          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored" } } } },
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored", "properties": { "metric": { "enum": ["same_returns", "cross_returns"] } } } } } },
+          "then": { "properties": { "observation": { "required": ["delay", "delay_options"], "properties": {
+            "delay": { "properties": {
+              "details": { "properties": { "supported_lag_frames": { "type": "array" } } },
+              "outputs": { "items": { "properties": { "status": { "enum": ["detected", "absent"] } } } }
+            } }
+          } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored", "properties": { "metric": { "not": { "enum": ["same_returns", "cross_returns"] } } } } } } },
           "then": { "properties": { "observation": { "required": ["delay"], "properties": {
             "delay": { "properties": { "fit": { "type": "object" } } }
           } } } }
@@ -340,6 +355,69 @@
           "then": { "$ref": "#/$defs/motion_evidence" }
         },
         {
+          "if": { "properties": { "assertions": { "contains": { "properties": {
+            "metric": { "$ref": "suite-v1.schema.json#/$defs/trajectory_metric" }
+          } } } } },
+          "then": { "properties": { "observation": {
+            "if": { "required": ["channels"] }, "then": { "required": ["trajectory", "trajectory_plan"] }
+          } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored", "properties": {
+            "metric": { "$ref": "suite-v1.schema.json#/$defs/trajectory_metric" }, "channel": { "const": "mono" }
+          } } } } },
+          "then": { "properties": { "observation": { "properties": {
+            "trajectory": { "properties": { "output": { "const": "mono" } } },
+            "trajectory_plan": { "properties": { "output": { "const": "mono" } } }
+          } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored", "properties": {
+            "metric": { "$ref": "suite-v1.schema.json#/$defs/trajectory_metric" }, "channel": { "const": "left" }
+          } } } } },
+          "then": { "properties": { "observation": { "properties": {
+            "trajectory": { "properties": { "output": { "const": "left" } } },
+            "trajectory_plan": { "properties": { "output": { "const": "left" } } }
+          } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored", "properties": {
+            "metric": { "$ref": "suite-v1.schema.json#/$defs/trajectory_metric" }, "channel": { "const": "right" }
+          } } } } },
+          "then": { "properties": { "observation": { "properties": {
+            "trajectory": { "properties": { "output": { "const": "right" } } },
+            "trajectory_plan": { "required": ["output"], "properties": { "output": { "const": "right" } } }
+          } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored", "properties": {
+            "metric": { "const": "trajectory_ratio" }
+          } } } } },
+          "then": { "properties": { "observation": { "required": ["channels", "trajectory"], "properties": {
+            "trajectory": { "properties": {
+              "compact": false, "fit_fraction": { "minimum": 0.95 }, "supported": { "minimum": 4 },
+              "rows": { "contains": { "properties": { "status": { "const": "supported" } } }, "minContains": 4 },
+              "ramps": { "minItems": 1, "maxItems": 1 }, "resets": { "minItems": 0, "maxItems": 0 }
+            } }
+          } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored", "properties": {
+            "metric": { "const": "trajectory_jump_frames" }
+          } } } } },
+          "then": { "properties": { "observation": { "required": ["channels", "trajectory"], "properties": {
+            "trajectory": { "properties": {
+              "compact": false, "fit_fraction": { "minimum": 0.95 }, "supported": { "minimum": 8 },
+              "rows": { "contains": { "properties": { "status": { "const": "supported" } } }, "minContains": 8 },
+              "ramps": { "minItems": 2, "maxItems": 2 }, "resets": { "minItems": 1, "maxItems": 1 }
+            } }
+          } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/steps_check" } } } },
+          "then": { "$ref": "#/$defs/steps_evidence" }
+        },
+        {
           "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/transition_check" } } } },
           "then": { "properties": { "observation": {
             "if": { "required": ["channels"] },
@@ -484,13 +562,33 @@
     "scored_amplitude": { "$ref": "#/$defs/scored", "properties": { "metric": { "enum": ["amplitude_rate_hz", "amplitude_depth_percent"] } } },
     "scored_frequency": { "$ref": "#/$defs/scored", "properties": { "metric": { "enum": ["frequency_rate_hz", "frequency_depth_hz"] } } },
     "scored_phase": { "$ref": "#/$defs/scored", "properties": { "metric": { "enum": ["phase_rate_hz", "phase_depth_rad"] } } },
+    "scored_pitch": { "$ref": "#/$defs/scored", "properties": { "metric": { "enum": ["pitch_hz", "pitch_cents"] } } },
+    "stable_pitch": { "required": ["pitch"], "properties": { "pitch": { "properties": { "stable": { "type": "object" } } } } },
     "modulation_evidence": {
       "properties": { "observation": {
         "if": { "required": ["channels"] },
         "then": { "required": ["modulation", "analyze"], "properties": { "analyze": { "contains": { "const": "modulation" } } } }
       } },
-      "$comment": "Only a reliable cycle on the asserted output supports a scored rate or depth.",
+      "$comment": "Offsets require a stable shift; rates and depths require a cycle on the asserted output.",
       "allOf": [
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_pitch", "properties": { "channel": { "const": "mono" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "modulation": { "properties": { "outputs": { "contains": {
+            "$ref": "#/$defs/stable_pitch", "properties": { "channel": { "const": "mono" } }
+          } } } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_pitch", "properties": { "channel": { "const": "left" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "modulation": { "properties": { "outputs": { "contains": {
+            "$ref": "#/$defs/stable_pitch", "properties": { "channel": { "const": "left" } }
+          } } } } } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_pitch", "properties": { "channel": { "const": "right" } } } } } },
+          "then": { "properties": { "observation": { "properties": { "modulation": { "properties": { "outputs": { "contains": {
+            "$ref": "#/$defs/stable_pitch", "properties": { "channel": { "const": "right" } }
+          } } } } } } } }
+        },
         {
           "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_amplitude", "properties": { "channel": { "const": "mono" } } } } } },
           "then": { "properties": { "observation": { "properties": { "modulation": { "properties": { "outputs": { "contains": {
@@ -569,6 +667,31 @@
         }
       }
     } },
+    "usable_motion": {
+      "required": ["coverage", "rows"],
+      "properties": {
+        "coverage": { "properties": {
+          "ok": { "minimum": 1 }, "weak_input": { "const": 0 }, "silent": { "const": 0 },
+          "overlap": { "const": 0 }, "invalid_audio": { "const": 0 }
+        } },
+        "rows": { "minItems": 1, "items": { "required": ["routing"], "properties": { "status": { "const": "ok" } } } }
+      }
+    },
+    "prompt_rows": {
+      "$ref": "#/$defs/usable_motion",
+      "properties": { "rows": { "items": { "properties": {
+        "routing": { "properties": { "prompt_gain": { "type": "number" } } }
+      } } } }
+    },
+    "return_rows": {
+      "$ref": "#/$defs/usable_motion",
+      "properties": {
+        "coverage": { "properties": { "delayed_unresolved": { "const": 0 } } },
+        "rows": { "items": { "properties": {
+          "routing": { "properties": { "delayed": { "enum": ["absent", "detected"] } } }
+        } } }
+      }
+    },
     "motion_evidence": {
       "properties": { "observation": {
         "if": { "required": ["channels"] },
@@ -576,6 +699,66 @@
       } },
       "$comment": "Only the selected output must have a unique fit. Peak sweeps do not count as notches.",
       "allOf": [
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored", "properties": {
+            "metric": { "const": "motion_prompt_gain" }, "channel": { "const": "mono" }
+          } } } } },
+          "then": { "properties": { "observation": { "required": ["motion_options", "motion"], "properties": {
+            "motion": { "properties": { "outputs": { "contains": {
+              "$ref": "#/$defs/prompt_rows", "properties": { "channel": { "const": "mono" } }
+            } } } }
+          } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored", "properties": {
+            "metric": { "const": "motion_return_fraction" }, "channel": { "const": "mono" }
+          } } } } },
+          "then": { "properties": { "observation": { "required": ["motion_options", "motion"], "properties": {
+            "motion": { "properties": { "outputs": { "contains": {
+              "$ref": "#/$defs/return_rows", "properties": { "channel": { "const": "mono" } }
+            } } } }
+          } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored", "properties": {
+            "metric": { "const": "motion_prompt_gain" }, "channel": { "const": "left" }
+          } } } } },
+          "then": { "properties": { "observation": { "required": ["motion_options", "motion"], "properties": {
+            "motion": { "properties": { "outputs": { "contains": {
+              "$ref": "#/$defs/prompt_rows", "properties": { "channel": { "const": "left" } }
+            } } } }
+          } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored", "properties": {
+            "metric": { "const": "motion_return_fraction" }, "channel": { "const": "left" }
+          } } } } },
+          "then": { "properties": { "observation": { "required": ["motion_options", "motion"], "properties": {
+            "motion": { "properties": { "outputs": { "contains": {
+              "$ref": "#/$defs/return_rows", "properties": { "channel": { "const": "left" } }
+            } } } }
+          } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored", "properties": {
+            "metric": { "const": "motion_prompt_gain" }, "channel": { "const": "right" }
+          } } } } },
+          "then": { "properties": { "observation": { "required": ["motion_options", "motion"], "properties": {
+            "motion": { "properties": { "outputs": { "contains": {
+              "$ref": "#/$defs/prompt_rows", "properties": { "channel": { "const": "right" } }
+            } } } }
+          } } } }
+        },
+        {
+          "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored", "properties": {
+            "metric": { "const": "motion_return_fraction" }, "channel": { "const": "right" }
+          } } } } },
+          "then": { "properties": { "observation": { "required": ["motion_options", "motion"], "properties": {
+            "motion": { "properties": { "outputs": { "contains": {
+              "$ref": "#/$defs/return_rows", "properties": { "channel": { "const": "right" } }
+            } } } }
+          } } } }
+        },
         {
           "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored_motion_delay", "properties": { "channel": { "const": "mono" } } } } } },
           "then": { "properties": { "observation": { "properties": { "motion": { "properties": { "outputs": { "contains": {
@@ -614,6 +797,57 @@
         }
       ]
     },
+    "steps_evidence": {
+      "$comment": "The engine also verifies the exact one-based row index. No scored assertion without a numeric reading of that kind on that output.",
+      "properties": { "observation": {
+        "if": { "required": ["channels"] },
+        "then": { "required": ["steps", "analyze"], "properties": { "analyze": { "contains": { "const": "steps" } } } }
+      } },
+      "if": { "properties": { "observation": { "required": ["channels"] } } },
+      "then": {
+        "if": { "properties": { "observation": { "properties": { "channels": { "maxItems": 1 } } } } },
+        "then": { "properties": { "assertions": { "items": { "properties": { "channel": { "const": "mono" } } } } } },
+        "else": { "properties": { "assertions": { "items": { "properties": { "channel": { "enum": ["left", "right"] } } } } } }
+      },
+      "allOf": [{
+        "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored", "properties": {
+          "metric": { "const": "rms_gain_db" }, "channel": { "enum": ["mono", "left"] }
+        } } } } },
+        "then": { "properties": { "observation": { "properties": { "steps": { "properties": { "rows": { "contains": {
+          "properties": { "outputs": { "prefixItems": [{ "$ref": "#/$defs/steps_rms" }] } }
+        } } } } } } } }
+      }, {
+        "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored", "properties": {
+          "metric": { "const": "rms_gain_db" }, "channel": { "const": "right" }
+        } } } } },
+        "then": { "properties": { "observation": { "properties": { "steps": { "properties": { "rows": { "contains": {
+          "properties": { "outputs": { "prefixItems": [true, { "$ref": "#/$defs/steps_rms" }] } }
+        } } } } } } } }
+      }, {
+        "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored", "properties": {
+          "metric": { "const": "fundamental_gain_db" }, "channel": { "enum": ["mono", "left"] }
+        } } } } },
+        "then": { "properties": { "observation": { "properties": { "steps": { "properties": { "rows": { "contains": {
+          "properties": { "outputs": { "prefixItems": [{ "$ref": "#/$defs/steps_fit" }] } }
+        } } } } } } } }
+      }, {
+        "if": { "properties": { "assertions": { "contains": { "$ref": "#/$defs/scored", "properties": {
+          "metric": { "const": "fundamental_gain_db" }, "channel": { "const": "right" }
+        } } } } },
+        "then": { "properties": { "observation": { "properties": { "steps": { "properties": { "rows": { "contains": {
+          "properties": { "outputs": { "prefixItems": [true, { "$ref": "#/$defs/steps_fit" }] } }
+        } } } } } } } }
+      }]
+    },
+    "steps_rms": { "properties": { "rms_gain_db": { "type": "number" } } },
+    "steps_fit": { "properties": { "fundamental_gain_db": { "type": "number" } } },
+    "steps_check": {
+      "required": ["step"],
+      "properties": {
+        "step": { "type": "integer", "minimum": 1, "maximum": 256 },
+        "metric": { "enum": ["rms_gain_db", "fundamental_gain_db"] }
+      }
+    },
     "transition_check": {
       "$ref": "suite-v1.schema.json#/$defs/transition_selector",
       "properties": { "metric": { "enum": ["duration_ms", "overshoot_db"] } }
@@ -628,7 +862,11 @@
       "else": {
         "if": { "properties": { "metric": { "const": "delay_spacing_frames" } } },
         "then": { "properties": { "actual": { "exclusiveMinimum": 0 } } },
-        "else": { "properties": { "actual": { "exclusiveMaximum": 0 } } }
+        "else": {
+          "if": { "properties": { "metric": { "enum": ["same_returns", "cross_returns"] } } },
+          "then": { "properties": { "actual": { "type": ["integer", "null"], "minimum": 0 } } },
+          "else": { "properties": { "actual": { "exclusiveMaximum": 0 } } }
+        }
       }
     },
     "distortion_check": {
@@ -651,8 +889,12 @@
       "oneOf": [
         {
           "properties": { "metric": { "$ref": "suite-v1.schema.json#/$defs/metric" } },
+          "allOf": [{
+            "if": { "properties": { "metric": { "const": "motion_return_fraction" } } },
+            "then": { "properties": { "actual": { "minimum": 0, "maximum": 1 } } }
+          }],
           "if": { "properties": { "metric": { "anyOf": [
-            { "$ref": "suite-v1.schema.json#/$defs/modulation_metric" }, { "$ref": "suite-v1.schema.json#/$defs/motion_metric" }
+            { "$ref": "suite-v1.schema.json#/$defs/modulation_metric", "not": { "enum": ["pitch_hz", "pitch_cents"] } }, { "$ref": "suite-v1.schema.json#/$defs/motion_delay_metric" }, { "$ref": "suite-v1.schema.json#/$defs/motion_sweep_metric" }
           ] } } },
           "then": {
             "properties": { "actual": { "exclusiveMinimum": 0 } },
@@ -664,6 +906,7 @@
             }
           }
         },
+        { "$ref": "#/$defs/steps_check" },
         { "$ref": "#/$defs/transition_check" },
         {
           "required": ["frequency_hz", "bin"],
