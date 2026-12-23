@@ -159,6 +159,10 @@ has no usable fit. Compare the interleaved `delay.returns` with each path’s
 count and the reported alternation. For alternating returns, weight the two
 directional means equally when checking `fit` slopes. The schema cannot
 check the full sequence or recompute the band differences.
+For [explicit gates](delay.md#why-did-a-wider-gate-lose-a-band), compare each
+band’s unrounded `magnitude` with `support.floor`. A null `support` means
+the packet was unavailable. Older v1 reports omit `support`; they don’t
+identify the limiting frequency.
 
 For [modulation](modulation.md), use input-time `frame` centers and preserve
 null gaps. Require a cycle fit only for a cycle metric on the matching output.

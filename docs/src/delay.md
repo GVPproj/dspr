@@ -113,6 +113,54 @@ Unavailable gate readings exit 2. Non-finite audio alone exits 1. If the
 other side of a comparison also lacks a return in the requested gate,
 [the higher code wins](automation.md#exit-codes): exit 2.
 
+### Why did a wider gate lose a band?
+
+Try the twelfth echo at 48 kHz. Both windows cover its eight detected
+frames. Run them separately because they overlap:
+
+```sh
+plugin=target/fixtures/ping-pong/plughost-test-delay.vst3
+out=$(mktemp -d)
+for end in 144008 144020; do
+  rc=0
+  dspr measure "$plugin" delay --measure-ms 3100 --threshold 0.000001 \
+    --preview-thresholds 0.001 --gate "left:right:144000:$end" \
+    --json > "$out/$end.json" || rc=$?
+  echo "end $end: exit $rc"
+  jq '.captures[0].delay | {primary: (.returns | length),
+    preview: (.details.previews[0].returns | length),
+    gate: .details.gates[0]}' "$out/$end.json"
+done
+```
+
+| End (exclusive) | High minimum at 18 kHz | Required floor | High gain | Exit |
+| --- | ---: | ---: | ---: | ---: |
+| 144008 | 4.171 × 10⁻⁶ | 4.000 × 10⁻⁶ (threshold) | −89.86 dB | 0 |
+| 144020 | 3.282 × 10⁻⁶ | 4.311 × 10⁻⁶ (subthreshold sum) | null | 2 |
+
+The extra tail samples change the spectrum **and** raise the floor. Energy
+remains measurable and low gain stays near −55 dB. The preview finds nine
+returns instead of twelve, but both gates use the primary threshold.
+Changing `--threshold` to 0.001 would change detection itself and lose this
+return. Neither gate changes the automatic fit.
+
+Read `support.low` and `support.high` in each gate. `frequency_hz` locates
+the smallest of the nine sampled magnitudes in that band (lowest frequency
+on an exact tie). Compare `magnitude` with the shared `support.floor`.
+Both are linear output amplitudes, **not** dB or gains divided by the input.
+Equality passes. Text marks a minimum `below floor` even when rounding makes
+the two look equal. `floor_source` names the largest of these bounds, in
+order of preference on exact ties. The floor is **four times** that bound:
+
+1. `threshold`: the primary crossing level.
+2. `subthreshold_sum`: sum of absolute samples strictly below that level
+   in magnitude, anywhere in the gate.
+3. `roundoff`: 2⁻⁵² × gate length in frames × sum of all absolute samples
+   in the gate.
+
+For `weak_band`, inspect both minima even if neither gain is available.
+If the packet itself is unavailable, `support` is null.
+
 ## Loop filter or output EQ?
 
 In `ping-pong`, the first return has half the input amplitude (−6.0206 dB
@@ -171,9 +219,9 @@ directions equal weight recovers **−4.4370 dB/repeat** for either input.
    1/64–1/32 of the sample rate, high 1/4–3/8 (750–1,500 and 12,000–18,000 Hz
    here). Average the nine gains in dB relative to the input impulse; this
    makes cascaded gains add. These are sampled gains, **not** integrated
-   power or a cutoff estimate. Every magnitude must reach four times the
-   larger of the threshold and the sum of absolute padding samples, and
-   clear numerical roundoff. A weak frequency invalidates that band.
+   power or a cutoff estimate. Every magnitude must reach the
+   [same floor as explicit gates](#why-did-a-wider-gate-lose-a-band).
+   A weak frequency invalidates that band.
 4. `fit` needs at least three resolved returns, decreasing gated energy,
    consistent polarity changes and either a single output or strict
    alternation. Fit all onset lags against return number; the maximum

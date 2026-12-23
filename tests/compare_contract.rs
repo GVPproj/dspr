@@ -118,6 +118,16 @@ fn delay_contract_preserves_rejected_packets_separately_from_gates() {
     }
     let doc = json!({"version":1,"comparison":"delay","lag_tolerance_frames":0,"points":points});
     COMPARE.validate(&doc).unwrap();
+    // Current producers emit support on both sides. Earlier v1 gates omitted it.
+    let mut legacy = doc.clone();
+    for point in legacy["points"].as_array_mut().unwrap() {
+        for side in ["reference", "candidate"] {
+            let gate = &mut point[side]["delay"]["details"]["gates"][0];
+            let support = gate.as_object_mut().unwrap().remove("support").unwrap();
+            assert!(support.is_object());
+        }
+    }
+    COMPARE.validate(&legacy).unwrap();
     reject_missing(
         &doc,
         &[
@@ -125,6 +135,7 @@ fn delay_contract_preserves_rejected_packets_separately_from_gates() {
             "/lag_tolerance_frames",
             "/points/0/reference/delay/details",
             "/points/0/delay/gates/0/low_db/delta",
+            "/points/0/candidate/delay/details/gates/0/support/high/magnitude",
         ],
     );
     reject_mutations(
@@ -139,6 +150,26 @@ fn delay_contract_preserves_rejected_packets_separately_from_gates() {
                 json!("made_up"),
             ),
             ("/points/0/delay/gates/0/energy/reference", json!(0.)),
+            (
+                "/points/0/reference/delay/details/gates/0/support",
+                Value::Null,
+            ),
+            (
+                "/points/0/candidate/delay/details/gates/0/support/floor_source",
+                json!("unknown"),
+            ),
+            (
+                "/points/0/reference/delay/details/gates/0/support/floor",
+                json!(0.),
+            ),
+            (
+                "/points/0/candidate/delay/details/gates/0/support/high/frequency_hz",
+                json!(0.),
+            ),
+            (
+                "/points/0/reference/delay/details/gates/0/support/low/magnitude",
+                json!(-1.),
+            ),
             ("/points/1/delay/paths/0/channel", json!("right")),
             ("/points/0/delay/paths", Value::Null),
             (

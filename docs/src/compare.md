@@ -111,6 +111,13 @@ impulse). The optional [gate](delay.md#measure-a-ringing-packet) covers
 both third returns on left → left: energy ≈0.0081 on each, zero band deltas.
 No samples were shifted.
 
+If a gate has a null high or low delta, check the corresponding
+`reference_unavailable` and `candidate_unavailable` in `points[].delay.gates`.
+For `weak_band`, compare the [minimum and floor](delay.md#why-did-a-wider-gate-lose-a-band)
+in `points[].reference.delay.details.gates[].support` and the corresponding
+`candidate` gate. Identical bounds in frames need not give identical floors.
+The other band and energy can still have valid deltas.
+
 - A fresh pair of instances receives each excitation, left then right.
   The usual strict controls or [explicit map](#pair-controls-on-different-plugins)
   apply. Each side keeps its prompts and merged feedback timeline separate

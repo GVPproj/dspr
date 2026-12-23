@@ -94,6 +94,43 @@ fn stereo_delay_self_comparison_preserves_both_timelines_and_all_paths() {
 
 #[test]
 #[ignore = "requires native fixtures"]
+fn weak_candidate_band_keeps_both_sides_evidence_and_other_deltas() {
+    let mut cmd = delay("output-eq-right", "ping-pong");
+    // The high minimum and floor round to the same seven significant digits.
+    cmd.args([
+        "--threshold",
+        "0.008096287",
+        "--gate",
+        "left:left:36000:36010",
+    ]);
+    let text = run(&mut cmd, 2);
+    let doc = series(&mut cmd, 2);
+    let point = &doc["points"][0];
+    let (reference, candidate) = text.split_once("candidate:").unwrap();
+    for (side, output, hz, min) in [
+        ("reference", reference, 12000., 0.09),
+        ("candidate", candidate, 18000., 0.03238515),
+    ] {
+        let s = &point[side]["delay"]["details"]["gates"][0]["support"];
+        assert_eq!(s["floor_source"], "threshold");
+        close(&s["floor"], 0.032385148, 1e-9);
+        assert_eq!(s["high"]["frequency_hz"], hz);
+        close(&s["high"]["magnitude"], min, 1e-8);
+        crate::delay::assert_support_text(output, s);
+    }
+    let s = &point["candidate"]["delay"]["details"]["gates"][0]["support"];
+    assert!(s["high"]["magnitude"].as_f64().unwrap() < s["floor"].as_f64().unwrap());
+    assert!(candidate.contains("high min 3.238515e-2 at 18000 Hz (below floor)"));
+    assert!(!reference.contains("below floor"));
+    let gate = &point["delay"]["gates"][0];
+    assert!(gate["energy"]["delta"].is_number() && gate["low_db"]["delta"].is_number());
+    assert!(gate["high_db"]["reference"].is_number());
+    assert_eq!(gate["high_db"]["candidate_unavailable"], "weak_band");
+    assert!(gate["high_db"]["candidate"].is_null() && gate["high_db"]["delta"].is_null());
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
 fn setup_failures_save_diagnostics_without_inventing_delay_plots() {
     let dir = tempfile::tempdir().unwrap();
     let (doc, _) = artifacts::capture(&mut delay("missing-a", "missing-b"), dir.path(), 2, SCHEMA);

@@ -197,8 +197,57 @@ impl fmt::Display for Reason {
 const LOW: [f64; 2] = [1. / 64., 1. / 32.];
 const HIGH: [f64; 2] = [1. / 4., 3. / 8.];
 
-fn band(samples: &[f32], [lo, hi]: [f64; 2], reference: f64, floor: f64) -> Option<f64> {
+#[derive(Serialize)]
+pub struct BandMinimum {
+    pub frequency_hz: f64,
+    /// Linear output magnitude, before dividing by the input impulse.
+    pub magnitude: f64,
+}
+
+/// In priority order for exact ties between the three linear bounds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FloorSource {
+    Threshold,
+    SubthresholdSum,
+    Roundoff,
+}
+
+impl fmt::Display for FloorSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Threshold => "threshold",
+            Self::SubthresholdSum => "subthreshold_sum",
+            Self::Roundoff => "roundoff",
+        })
+    }
+}
+
+impl Serialize for FloorSource {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+#[derive(Serialize)]
+pub struct BandSupport {
+    pub floor: f64,
+    pub floor_source: FloorSource,
+    pub low: BandMinimum,
+    pub high: BandMinimum,
+}
+
+fn band(
+    samples: &[f32],
+    [lo, hi]: [f64; 2],
+    reference: f64,
+    floor: f64,
+    rate: u32,
+) -> (Option<f64>, BandMinimum) {
     let mut sum = 0.;
+    let mut minimum = BandMinimum {
+        frequency_hz: 0.,
+        magnitude: f64::INFINITY,
+    };
     for i in 0..=8 {
         let frequency = lo + (hi - lo) * f64::from(i) / 8.;
         let z = Complex64::from_polar(1., -std::f64::consts::TAU * frequency);
@@ -207,15 +256,29 @@ fn band(samples: &[f32], [lo, hi]: [f64; 2], reference: f64, floor: f64) -> Opti
             .rev()
             .fold(Complex64::default(), |acc, &y| acc * z + f64::from(y))
             .norm();
-        if magnitude < floor {
-            return None;
+        // Keep scanning after a failure. Strict comparison retains the
+        // lowest frequency on an exact tie, including a flat response.
+        if magnitude < minimum.magnitude {
+            minimum = BandMinimum {
+                frequency_hz: frequency * f64::from(rate),
+                magnitude,
+            };
         }
-        sum += 20. * (magnitude / reference).log10();
+        if magnitude >= floor {
+            sum += 20. * (magnitude / reference).log10();
+        }
     }
-    Some(sum / 9.)
+    ((minimum.magnitude >= floor).then_some(sum / 9.), minimum)
 }
 
-fn readings(packet: &[f32], pulse: Delay) -> (f64, Option<f64>, Option<f64>) {
+struct PacketReadings {
+    energy: f64,
+    low_db: Option<f64>,
+    high_db: Option<f64>,
+    support: BandSupport,
+}
+
+fn readings(packet: &[f32], pulse: Delay, rate: u32) -> PacketReadings {
     let energy = packet.iter().map(|&y| f64::from(y).powi(2)).sum();
     let reference = f64::from(pulse.impulse().sample()).abs();
     // Bound coherent leakage from subthreshold padding. At very small
@@ -230,17 +293,37 @@ fn readings(packet: &[f32], pulse: Delay) -> (f64, Option<f64>, Option<f64>) {
         }
     }
     let roundoff = f64::EPSILON * packet.len() as f64 * total;
-    let floor = 4. * f64::from(pulse.threshold).max(padding).max(roundoff);
-    (
+    let threshold = f64::from(pulse.threshold);
+    let bound = threshold.max(padding).max(roundoff);
+    let floor_source = if bound == threshold {
+        FloorSource::Threshold
+    } else if bound == padding {
+        FloorSource::SubthresholdSum
+    } else {
+        FloorSource::Roundoff
+    };
+    let floor = 4. * bound;
+    let (low_db, low) = band(packet, LOW, reference, floor, rate);
+    let (high_db, high) = band(packet, HIGH, reference, floor, rate);
+    PacketReadings {
         energy,
-        band(packet, LOW, reference, floor),
-        band(packet, HIGH, reference, floor),
-    )
+        low_db,
+        high_db,
+        support: BandSupport {
+            floor,
+            floor_source,
+            low,
+            high,
+        },
+    }
 }
 
 impl Return {
-    fn measure(&mut self, packet: &[f32], pulse: Delay, previous: Option<&Self>) {
-        (self.energy, self.low_db, self.high_db) = readings(packet, pulse);
+    fn measure(&mut self, packet: &[f32], pulse: Delay, rate: u32, previous: Option<&Self>) {
+        let measured = readings(packet, pulse, rate);
+        self.energy = measured.energy;
+        self.low_db = measured.low_db;
+        self.high_db = measured.high_db;
         if let Some(prev) = previous {
             self.low_change_db = self.low_db.zip(prev.low_db).map(|(b, a)| b - a);
             self.high_change_db = self.high_db.zip(prev.high_db).map(|(b, a)| b - a);
@@ -369,7 +452,7 @@ impl Delay {
                     let packet = &audio[range.start - window.start..range.end - window.start];
                     event.gate = Some(range);
                     let previous = if invalid_audio { None } else { returns.last() };
-                    event.measure(packet, self, previous);
+                    event.measure(packet, self, rate, previous);
                 }
             }
             returns.push(event);
@@ -534,6 +617,24 @@ impl Capture {
                     g.unavailable
                         .map_or_else(String::new, |r| format!(" · {}", r.name()))
                 );
+                if let Some(s) = &g.support {
+                    // Rounding can make a failing minimum look equal to the floor.
+                    let minimum = |band: &BandMinimum| {
+                        let note = if band.magnitude < s.floor {
+                            " (below floor)"
+                        } else {
+                            ""
+                        };
+                        format!("{:.6e} at {} Hz{note}", band.magnitude, band.frequency_hz)
+                    };
+                    println!(
+                        "    linear floor {:.6e} ({}) · low min {} · high min {}",
+                        s.floor,
+                        s.floor_source,
+                        minimum(&s.low),
+                        minimum(&s.high)
+                    );
+                }
             }
         }
         for event in &self.returns {
