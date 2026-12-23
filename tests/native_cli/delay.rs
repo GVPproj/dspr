@@ -6,6 +6,37 @@ fn fixture(name: &str) -> String {
 
 #[test]
 #[ignore = "requires native fixtures"]
+fn explicit_gate_does_not_short_circuit_the_other_excitation_or_change_feedback() {
+    for (gate, exit) in [("left:left:11990:12010", 0), ("left:left:12001:12010", 2)] {
+        let mut cmd = Command::new(DSPR);
+        cmd.args([
+            "measure",
+            &fixture("ping-pong"),
+            "delay",
+            "--measure-ms",
+            "800",
+            "--gate",
+            gate,
+            "--json",
+        ]);
+        let doc: Value = serde_json::from_str(&run(&mut cmd, exit)).unwrap();
+        measure::MEASURE.validate(&doc).unwrap();
+        assert_eq!(doc["captures"][1]["delay"]["fit"]["spacing_frames"], 12000.);
+        let d = &doc["captures"][0]["delay"];
+        assert_eq!(d["fit"]["spacing_frames"], 12000.);
+        let reading = &d["details"]["gates"][0];
+        if exit == 0 {
+            assert_eq!(reading["energy"], 0.0625);
+        } else {
+            assert_eq!(doc["error"]["kind"], "unavailable_gate");
+            assert_eq!(reading["unavailable"], "no_return");
+            assert!(reading["energy"].is_null());
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
 fn stereo_delay_records_one_timeline_and_plot_per_excitation() {
     for (name, alternating, low, high) in [
         ("ping-pong", true, -4.45545671, -7.63939524),

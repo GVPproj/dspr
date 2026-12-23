@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "compare_delay.rs"]
+mod delay;
 #[path = "compare_distortion.rs"]
 mod distortion;
 #[path = "compare_response.rs"]

@@ -130,6 +130,7 @@
     },
     "else": { "properties": { "impulse": false } }
   }, {
+    "$anchor": "delay_observation",
     "if": { "required": ["channels"], "properties": { "probe": { "properties": { "type": { "const": "delay" } } } } },
     "then": {
       "required": ["delay"],
@@ -578,7 +579,39 @@
     "preview_thresholds": { "type": "array", "maxItems": 4, "uniqueItems": true, "items": { "$ref": "#/$defs/positive" } },
     "delay_options": {
       "type": "object", "additionalProperties": false, "required": ["pulse_details", "preview_thresholds"],
-      "properties": { "pulse_details": { "type": "boolean" }, "preview_thresholds": { "$ref": "#/$defs/preview_thresholds" } }
+      "properties": {
+        "pulse_details": { "type": "boolean" }, "preview_thresholds": { "$ref": "#/$defs/preview_thresholds" },
+        "gates": { "type": "array", "minItems": 1, "maxItems": 256, "uniqueItems": true, "items": {
+          "type": "object", "additionalProperties": false, "required": ["input", "channel", "lag_frames"],
+          "properties": {
+            "input": { "enum": ["left", "right"] }, "channel": { "enum": ["left", "right"] },
+            "lag_frames": { "$ref": "#/$defs/gate_lags" }
+          }
+        } }
+      }
+    },
+    "gate_lags": {
+      "description": "Half-open interval relative to the input impulse. Check start < end and disjoint windows on each path.",
+      "type": "object", "additionalProperties": false, "required": ["start", "end"],
+      "properties": { "start": { "type": "integer", "minimum": 1 }, "end": { "type": "integer", "minimum": 2 } }
+    },
+    "gated_packet": {
+      "type": "object", "additionalProperties": false,
+      "required": ["channel", "lag_frames", "energy", "low_db", "high_db", "unavailable"],
+      "properties": {
+        "channel": { "enum": ["left", "right"] }, "lag_frames": { "$ref": "#/$defs/gate_lags" },
+        "energy": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+        "low_db": { "type": ["number", "null"] }, "high_db": { "type": ["number", "null"] },
+        "unavailable": { "enum": [null, "weak_band", "weak", "invalid_audio", "capture_limit", "overlap", "truncated", "no_return"] }
+      },
+      "if": { "properties": { "unavailable": { "enum": [null, "weak_band"] } } },
+      "then": {
+        "properties": { "energy": { "type": "number" } },
+        "if": { "properties": { "low_db": { "type": "number" }, "high_db": { "type": "number" } } },
+        "then": { "properties": { "unavailable": { "type": "null" } } },
+        "else": { "properties": { "unavailable": { "const": "weak_band" } } }
+      },
+      "else": { "properties": { "energy": { "type": "null" }, "low_db": { "type": "null" }, "high_db": { "type": "null" } } }
     },
     "delay_plan": {
       "dependentSchemas": {
@@ -807,6 +840,7 @@
         "usable": { "$ref": "#/$defs/pulse_count" }, "overlap": { "$ref": "#/$defs/pulse_count" },
         "capture_limit": { "$ref": "#/$defs/pulse_count" }, "weak": { "$ref": "#/$defs/pulse_count" }, "ambiguous_cluster": { "$ref": "#/$defs/pulse_count" },
         "suggested_measure_ms": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+        "gates": { "type": "array", "minItems": 1, "maxItems": 256, "uniqueItems": true, "items": { "$ref": "#/$defs/gated_packet" } },
         "previews": { "type": "array", "maxItems": 4, "items": {
           "type": "object", "additionalProperties": false, "required": ["threshold", "outputs", "returns", "truncated"],
           "$ref": "#/$defs/stereo_capture",

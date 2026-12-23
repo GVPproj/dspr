@@ -74,6 +74,86 @@ fn tone() -> Value {
 }
 
 #[test]
+fn delay_contract_preserves_rejected_packets_separately_from_gates() {
+    use dspr::delay::{Delay, Options};
+    use dspr::probe::{Settings, analyze_channels};
+    let plans = Delay {
+        offset_frames: 0,
+        amplitude: 0.5,
+        threshold: 0.001,
+    }
+    .plans(Settings {
+        sample_rate_hz: 48000,
+        layout: Layout::Stereo,
+        block_frames: 127,
+        settle_ms: 0.,
+        measure_ms: 10.,
+    })
+    .unwrap();
+    let mut points = vec![];
+    for plan in plans {
+        let plan = plan
+            .with_delay_details(Options {
+                gates: ["left:left:90:180", "right:left:90:180"]
+                    .map(|s| s.parse().unwrap())
+                    .into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let mut output = vec![vec![0.; 480]; 2];
+        output[0][100] = 0.25;
+        output[0][101] = -0.125;
+        let analysis = analyze_channels(&plan, &plan.input(0).unwrap(), &output, 0, 0).unwrap();
+        let capture = analysis.delay.as_ref().unwrap();
+        let delay = dspr::compare::compare_delay(capture, capture, 0).unwrap();
+        let mut side = tone()["reference"].take();
+        for data in [json!(plan), json!(analysis)] {
+            side.as_object_mut()
+                .unwrap()
+                .extend(data.as_object().unwrap().clone());
+        }
+        side["frames"] = json!(480);
+        side["latency_frames"] = json!(0);
+        points.push(json!({"reference":side,"candidate":side,"delay":delay,"error":{"kind":"low_coverage","message":"unresolved"}}));
+    }
+    let doc = json!({"version":1,"comparison":"delay","lag_tolerance_frames":0,"points":points});
+    COMPARE.validate(&doc).unwrap();
+    reject_missing(
+        &doc,
+        &[
+            "/points/0/error",
+            "/lag_tolerance_frames",
+            "/points/0/reference/delay/details",
+            "/points/0/delay/gates/0/low_db/delta",
+        ],
+    );
+    reject_mutations(
+        &doc,
+        &[
+            (
+                "/points/0/delay/paths/0/events/0/delta",
+                json!({"lag_frames":0,"peak":0,"polarity_changed":false,"peak_gain_db":0,"low_db":0,"high_db":0}),
+            ),
+            (
+                "/points/0/delay/paths/0/events/0/reference/unavailable",
+                json!("made_up"),
+            ),
+            ("/points/0/delay/gates/0/energy/reference", json!(0.)),
+            ("/points/1/delay/paths/0/channel", json!("right")),
+            ("/points/0/delay/paths", Value::Null),
+            (
+                "/points/0/delay/paths",
+                json!([
+                    doc["points"][0]["delay"]["paths"][0],
+                    doc["points"][0]["delay"]["paths"][1],
+                    doc["points"][0]["delay"]["paths"][1]
+                ]),
+            ),
+        ],
+    );
+}
+
+#[test]
 fn stereo_null_requires_complete_observations_and_ordered_results() {
     let report = tone();
     COMPARE.validate(&report).unwrap();

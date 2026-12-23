@@ -97,6 +97,26 @@ enum Input {
         #[command(flatten)]
         mapping: Mapping,
     },
+    /// Compare every delayed stereo packet by input, output and onset lag.
+    ///
+    /// Excite left then right in fresh instances. Pair only mutual unique
+    /// nearest onsets; never align, match prompts or infer a match by order.
+    /// Require a resolved pair per excitation and complete coverage. Missing,
+    /// ambiguous or rejected returns retain partial evidence and exit 2.
+    #[command(
+        mut_arg("pulse_details", |a| a.hide(true)),
+        after_help = "Example: dspr compare A.vst3 B.vst3 delay --lag-tolerance-frames 3 --measure-ms 1600 --gate left:left:11990:12090 --json"
+    )]
+    #[group(id = "ComparisonDelay")]
+    Delay {
+        #[command(flatten)]
+        request: crate::delay::Request,
+        /// Maximum absolute onset difference in frames, inclusive (0 for exact).
+        #[arg(long)]
+        lag_tolerance_frames: usize,
+        #[command(flatten)]
+        mapping: Mapping,
+    },
     /// Compare dominant absolute pulse peak lags (including prompt), not track IDs.
     /// Near-ties are gaps. Less than 95% coverage on any output exits 2.
     #[group(id = "ComparisonMotion")]
@@ -172,6 +192,13 @@ pub(super) enum Kind {
     Distortion,
 }
 
+#[derive(Clone, Copy)]
+enum Mode {
+    Samples(Option<WindowSpec>),
+    Curve(Kind),
+    Delay(usize),
+}
+
 #[derive(Serialize)]
 pub struct Report(Results);
 
@@ -179,6 +206,11 @@ pub struct Report(Results);
 #[serde(untagged)]
 enum Results {
     Samples(Box<Point>),
+    Delay {
+        comparison: &'static str,
+        lag_tolerance_frames: usize,
+        points: Vec<Point>,
+    },
     Series {
         comparison: Kind,
         points: Vec<Point>,
@@ -203,6 +235,8 @@ pub(super) struct Point {
     windows: Option<Windows>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     traces: Vec<super::Trace>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delay: Option<super::DelayComparison>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub response: Vec<Response>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -248,8 +282,21 @@ fn both<A, B>(a: Result<A, Diagnostic>, b: Result<B, Diagnostic>) -> Result<(A, 
 
 impl Comparison {
     pub fn run(self, artifacts: &mut Artifacts) -> Result<Report, Diagnostic> {
-        let single = |probe, mapping, windows| (None, Measurement::Single(probe), mapping, windows);
-        let (kind, measurement, mapping, windows) = match self.input {
+        let single =
+            |probe, mapping, windows| (Mode::Samples(windows), Measurement::Single(probe), mapping);
+        let (mode, measurement, mapping) = match self.input {
+            Input::Delay {
+                mut request,
+                lag_tolerance_frames,
+                mapping,
+            } => {
+                request.options.pulse_details = true;
+                (
+                    Mode::Delay(lag_tolerance_frames),
+                    Measurement::Delay(request),
+                    mapping,
+                )
+            }
             Input::Tone {
                 tone,
                 mapping,
@@ -287,22 +334,19 @@ impl Comparison {
                 fft,
                 mapping,
             } => (
-                Some(Kind::Noise),
+                Mode::Curve(Kind::Noise),
                 Measurement::Single(Single::Noise { noise, fft }),
                 mapping,
-                None,
             ),
             Input::Response { args, mapping } => (
-                Some(Kind::Response),
+                Mode::Curve(Kind::Response),
                 Measurement::Response(args),
                 mapping,
-                None,
             ),
             Input::Distortion { args, mapping } => (
-                Some(Kind::Distortion),
+                Mode::Curve(Kind::Distortion),
                 Measurement::Distortion(args),
                 mapping,
-                None,
             ),
         };
         let (plans, (requests, rows)) = both(
@@ -317,11 +361,11 @@ impl Comparison {
                 "compare modulation supports up to 60 seconds of measurements",
             ));
         }
-        if let Some(spec) = windows {
+        if let Mode::Samples(Some(spec)) = mode {
             spec.validate(plans[0].measurement.len())?;
         }
-        let mut summary = match kind {
-            Some(Kind::Response | Kind::Noise) => response::grid(&plans),
+        let mut summary = match mode {
+            Mode::Curve(Kind::Response | Kind::Noise) => response::grid(&plans),
             _ => vec![],
         };
         let mut points = Vec::with_capacity(plans.len());
@@ -378,11 +422,12 @@ impl Comparison {
                 channels: vec![],
                 windows: None,
                 traces: vec![],
+                delay: None,
                 response: vec![],
                 distortion: vec![],
                 error: None,
             };
-            if kind.is_some()
+            if matches!(mode, Mode::Curve(_))
                 && let probe::Probe::Tone {
                     frequency_hz,
                     level_dbfs_peak,
@@ -393,20 +438,42 @@ impl Comparison {
             }
             point.error = point
                 .analyze(
-                    kind,
-                    windows,
+                    mode,
                     &points,
                     reference.audio.as_ref(),
                     candidate.audio.as_ref(),
                 )
                 .err();
-            if kind.is_none() {
-                plot::time(artifacts, &point.traces, point.windows.as_ref());
-                return Ok(Report(Results::Samples(Box::new(point))));
+            match mode {
+                Mode::Samples(_) => {
+                    plot::time(artifacts, &point.traces, point.windows.as_ref());
+                    return Ok(Report(Results::Samples(Box::new(point))));
+                }
+                Mode::Delay(_) => {
+                    for (role, side) in [
+                        (Role::Reference, &point.reference),
+                        (Role::Candidate, &point.candidate),
+                    ] {
+                        if let Some(report) = side.rendered() {
+                            artifacts.delay_comparison_plot(role.name(), report);
+                        }
+                    }
+                }
+                Mode::Curve(_) => {}
             }
             points.push(point);
         }
-        let comparison = kind.expect("non-empty sample plans return after one pair");
+        let comparison = match mode {
+            Mode::Curve(kind) => kind,
+            Mode::Delay(lag_tolerance_frames) => {
+                return Ok(Report(Results::Delay {
+                    comparison: "delay",
+                    lag_tolerance_frames,
+                    points,
+                }));
+            }
+            Mode::Samples(_) => unreachable!("sample plans return after one pair"),
+        };
         for channel in &mut summary {
             channel.score(points.iter().flat_map(|p| &p.response));
         }
@@ -422,8 +489,7 @@ impl Comparison {
 impl Point {
     fn analyze(
         &mut self,
-        kind: Option<Kind>,
-        windows: Option<WindowSpec>,
+        mode: Mode,
         previous: &[Point],
         first: Option<&probe::Audio>,
         second: Option<&probe::Audio>,
@@ -433,9 +499,9 @@ impl Point {
         let baseline = |side: fn(&Point) -> &Side| previous.iter().find_map(|p| side(p).rendered());
         let (reference, candidate) = both(
             self.reference
-                .check("reference", first, baseline(|p| &p.reference), kind),
+                .check("reference", first, baseline(|p| &p.reference), mode),
             self.candidate
-                .check("candidate", second, baseline(|p| &p.candidate), kind),
+                .check("candidate", second, baseline(|p| &p.candidate), mode),
         )?;
         let (a, b) = (reference.report, candidate.report);
         if self.control_map.is_empty() {
@@ -444,25 +510,50 @@ impl Point {
             mapping::verify(&self.control_map, &a.parameters, &b.parameters)?;
         }
         let (left, right) = (&reference.observation, &candidate.observation);
-        let Some(kind) = kind else {
-            self.channels = compare(left, right)?;
-            self.windows = windows.map(|spec| window::measure_valid_pair(left, right, spec));
-            self.traces =
-                super::compare_traces(a.analysis.as_ref().unwrap(), b.analysis.as_ref().unwrap())?;
-            if let Some(t) = self.traces.iter().find(|t| !t.coverage_ok) {
-                return Err(Diagnostic::invalid(
-                    "low_coverage",
-                    format!(
-                        "{} → {} {}: matched {}/{} eligible timestamps; require at least one and 95% coverage",
-                        t.input,
-                        t.channel,
-                        t.metric.label(),
-                        t.matched,
-                        t.eligible
-                    ),
-                ));
+        let kind = match mode {
+            Mode::Curve(kind) => kind,
+            Mode::Delay(tolerance) => {
+                validate_pair(left, right)?;
+                fn capture(report: &probe::Report) -> &crate::delay::Capture {
+                    report
+                        .analysis
+                        .as_ref()
+                        .and_then(|a| a.delay.as_ref())
+                        .expect("validated delay capture")
+                }
+                let result = super::compare_delay(capture(a), capture(b), tolerance)?;
+                let complete = result.complete;
+                self.delay = Some(result);
+                if !complete {
+                    return Err(Diagnostic::invalid(
+                        "low_coverage",
+                        "incomplete delay comparison: check path coverage, rejected returns and requested gates",
+                    ));
+                }
+                return Ok(());
             }
-            return Ok(());
+            Mode::Samples(windows) => {
+                self.channels = compare(left, right)?;
+                self.windows = windows.map(|spec| window::measure_valid_pair(left, right, spec));
+                self.traces = super::compare_traces(
+                    a.analysis.as_ref().unwrap(),
+                    b.analysis.as_ref().unwrap(),
+                )?;
+                if let Some(t) = self.traces.iter().find(|t| !t.coverage_ok) {
+                    return Err(Diagnostic::invalid(
+                        "low_coverage",
+                        format!(
+                            "{} → {} {}: matched {}/{} eligible timestamps; require at least one and 95% coverage",
+                            t.input,
+                            t.channel,
+                            t.metric.label(),
+                            t.matched,
+                            t.eligible
+                        ),
+                    ));
+                }
+                return Ok(());
+            }
         };
 
         // A finite channel can lack a primary reading even when another channel
@@ -593,21 +684,35 @@ impl Side {
     }
 
     fn check<'a>(
-        &'a self,
+        &'a mut self,
         name: &str,
         audio: Option<&'a probe::Audio>,
         baseline: Option<&probe::Report>,
-        kind: Option<Kind>,
+        mode: Mode,
     ) -> Result<Render<'a>, Diagnostic> {
         let failure = |error: &Diagnostic| Diagnostic {
             kind: error.kind,
             message: format!("{name}: {}", error.message),
             exit: error.exit,
         };
-        let report = match self {
+        let (report, sample_sha256, frames) = match self {
             Side::Failed { error } => return Err(failure(error)),
-            Side::Observed { report, .. } => report.as_ref(),
+            Side::Observed {
+                report,
+                sample_sha256,
+                frames,
+                ..
+            } => (report.as_mut(), sample_sha256, *frames),
         };
+        // Delay retains the capture for diagnostics, but a rejected side
+        // must never publish a feedback fit or a plot.
+        if matches!(mode, Mode::Delay(_)) {
+            report.verify_point(baseline);
+        } else if report.rejection.is_none()
+            && let Some(first) = baseline
+        {
+            curve::verify_point(report, Some(first)).map_err(|e| failure(&e))?;
+        }
         if let Some(error) = &report.rejection {
             return Err(failure(error));
         }
@@ -615,13 +720,12 @@ impl Side {
             Diagnostic::invalid("unavailable_window", format!("{name}: missing output"))
         })?;
         if let Some(first) = baseline {
-            curve::verify_point(report, Some(first)).map_err(|e| failure(&e))?;
             verify_controls(&first.parameters, &report.parameters).map_err(|e| failure(&e))?;
         }
         Ok(Render {
             report,
-            observation: self.observation(report, audio),
-            fits: if matches!(kind, Some(Kind::Response)) {
+            observation: Self::observation(report, audio, sample_sha256, frames),
+            fits: if matches!(mode, Mode::Curve(Kind::Response)) {
                 curve::fit_channels(report, audio)
             } else {
                 vec![]
@@ -630,18 +734,11 @@ impl Side {
     }
 
     fn observation<'a>(
-        &'a self,
         report: &'a probe::Report,
         audio: &'a probe::Audio,
+        sample_sha256: &'a str,
+        frames: usize,
     ) -> Observation<'a> {
-        let Self::Observed {
-            sample_sha256,
-            frames,
-            ..
-        } = self
-        else {
-            unreachable!()
-        };
         let plan = &report.plan;
         let channels = report
             .analysis
@@ -658,7 +755,7 @@ impl Side {
             .collect();
         Observation {
             sample_sha256,
-            frames: *frames,
+            frames,
             sample_rate_hz: plan.settings.sample_rate_hz,
             layout: plan.settings.layout,
             settling: plan.settling.clone(),
@@ -726,6 +823,9 @@ impl Side {
             if report.rejection.is_some() {
                 return;
             }
+            if let Some(delay) = &analysis.delay {
+                delay.print();
+            }
             for row in &analysis.channels {
                 if let Some(out) = row.output {
                     println!("  {}: output RMS {:.3} dBFS", row.channel, out.rms_dbfs);
@@ -739,7 +839,7 @@ impl Report {
     fn points(&self) -> &[Point] {
         match &self.0 {
             Results::Samples(point) => std::slice::from_ref(point),
-            Results::Series { points, .. } => points,
+            Results::Series { points, .. } | Results::Delay { points, .. } => points,
         }
     }
 
@@ -766,6 +866,18 @@ impl Report {
     pub fn print(&self) {
         match &self.0 {
             Results::Samples(point) => point.print(),
+            Results::Delay {
+                lag_tolerance_frames,
+                points,
+                ..
+            } => {
+                println!(
+                    "Stereo delay: candidate minus reference · onset tolerance {lag_tolerance_frames} frames"
+                );
+                for point in points {
+                    point.print();
+                }
+            }
             Results::Series {
                 comparison,
                 points,
@@ -798,6 +910,9 @@ impl Point {
         }
         if let Some(error) = &self.error {
             eprintln!("{}: {}", error.kind, error.message);
+        }
+        if let Some(delay) = &self.delay {
+            delay.print();
         }
         for t in &self.traces {
             println!(

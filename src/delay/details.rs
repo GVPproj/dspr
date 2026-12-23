@@ -12,10 +12,32 @@ pub struct Options {
     /// Includes pulse details. Only --threshold is scored.
     #[arg(long, value_delimiter = ',')]
     pub preview_thresholds: Vec<f32>,
+    /// Inspect an isolated return, even if ringing. Half-open frame lags from the
+    /// impulse, e.g. left:right:4790:4900. Up to 256; no overlap per path.
+    /// Missing energy or bands exit 2. Never used for feedback fits.
+    #[arg(long = "gate", value_name = "INPUT:OUTPUT:START:END")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gates: Vec<super::Gate>,
 }
 
 impl Options {
     pub(crate) fn validate(&self) -> Result<(), Diagnostic> {
+        if self.gates.len() > 256
+            || self.gates.iter().enumerate().any(|(i, g)| {
+                !g.valid_range()
+                    || self.gates[..i].iter().any(|prev| {
+                        g.input == prev.input
+                            && g.channel == prev.channel
+                            && g.lag_frames.start < prev.lag_frames.end
+                            && prev.lag_frames.start < g.lag_frames.end
+                    })
+            })
+        {
+            return Err(Diagnostic::invalid(
+                "invalid_gate",
+                "expected up to 256 positive, nonempty gates without overlap on the same path",
+            ));
+        }
         let values = &self.preview_thresholds;
         if values.len() > 4
             || values
@@ -61,6 +83,8 @@ pub struct Details {
     pub ambiguous_cluster: usize,
     pub suggested_measure_ms: Option<f64>,
     pub previews: Vec<Preview>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gates: Vec<super::Gated>,
 }
 
 #[derive(Serialize)]
@@ -163,6 +187,12 @@ impl Delay {
             ambiguous_cluster: count(Some(Reason::AmbiguousCluster)),
             suggested_measure_ms: limited.then_some(2000. * window.len() as f64 / f64::from(rate)),
             previews,
+            gates: options
+                .gates
+                .iter()
+                .filter(|g| g.input == input)
+                .map(|gate| gate.measure(self, &capture, samples))
+                .collect(),
         }));
         capture
     }

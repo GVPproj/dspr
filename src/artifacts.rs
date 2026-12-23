@@ -319,6 +319,14 @@ impl Artifacts {
         }
     }
 
+    pub(crate) fn delay_comparison_plot(&mut self, role: &str, report: &Report) {
+        if let Some(capture) = report.analysis.as_ref().and_then(|a| a.delay.as_ref()) {
+            self.comparison_plot(&format!("{role}-delay-{}", capture.input), |writer| {
+                delay::write(writer, 1, report, capture)
+            });
+        }
+    }
+
     pub(crate) fn comparison_plot(
         &mut self,
         kind: &str,

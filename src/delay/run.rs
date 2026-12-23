@@ -75,6 +75,15 @@ impl super::Request {
                 break;
             }
         }
+        // A missing reading is not a render rejection: keep the other
+        // excitation and any independent feedback fit. Invalid audio exits 1.
+        if report.error.is_none() {
+            let missing = report
+                .captures()
+                .filter_map(|c| c.analysis.as_ref()?.delay.as_ref())
+                .find_map(super::Capture::gate_error);
+            report.error = missing;
+        }
         Ok(report)
     }
 }

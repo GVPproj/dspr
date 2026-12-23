@@ -3,6 +3,8 @@
 
 mod details;
 pub use details::{Details, Options, Preview, PreviewReturn, Request};
+mod gate;
+pub use gate::{Gate, GateProblem, Gated};
 mod cluster;
 pub use cluster::Cluster;
 mod run;
@@ -213,25 +215,32 @@ fn band(samples: &[f32], [lo, hi]: [f64; 2], reference: f64, floor: f64) -> Opti
     Some(sum / 9.)
 }
 
+fn readings(packet: &[f32], pulse: Delay) -> (f64, Option<f64>, Option<f64>) {
+    let energy = packet.iter().map(|&y| f64::from(y).powi(2)).sum();
+    let reference = f64::from(pulse.impulse().sample()).abs();
+    // Bound coherent leakage from subthreshold padding. At very small
+    // thresholds a true notch must not turn floating-point roundoff into
+    // a measured band, even on an otherwise noise-free impulse.
+    let mut padding = 0.;
+    let mut total = 0.;
+    for &sample in packet {
+        total += f64::from(sample).abs();
+        if sample.abs() < pulse.threshold {
+            padding += f64::from(sample).abs();
+        }
+    }
+    let roundoff = f64::EPSILON * packet.len() as f64 * total;
+    let floor = 4. * f64::from(pulse.threshold).max(padding).max(roundoff);
+    (
+        energy,
+        band(packet, LOW, reference, floor),
+        band(packet, HIGH, reference, floor),
+    )
+}
+
 impl Return {
     fn measure(&mut self, packet: &[f32], pulse: Delay, previous: Option<&Self>) {
-        self.energy = packet.iter().map(|&y| f64::from(y).powi(2)).sum();
-        let reference = f64::from(pulse.impulse().sample()).abs();
-        // Bound coherent leakage from subthreshold padding. At very small
-        // thresholds a true notch must not turn floating-point roundoff into
-        // a measured band, even on an otherwise noise-free impulse.
-        let mut padding = 0.;
-        let mut total = 0.;
-        for &sample in packet {
-            total += f64::from(sample).abs();
-            if sample.abs() < pulse.threshold {
-                padding += f64::from(sample).abs();
-            }
-        }
-        let roundoff = f64::EPSILON * packet.len() as f64 * total;
-        let floor = 4. * f64::from(pulse.threshold).max(padding).max(roundoff);
-        self.low_db = band(packet, LOW, reference, floor);
-        self.high_db = band(packet, HIGH, reference, floor);
+        (self.energy, self.low_db, self.high_db) = readings(packet, pulse);
         if let Some(prev) = previous {
             self.low_change_db = self.low_db.zip(prev.low_db).map(|(b, a)| b - a);
             self.high_change_db = self.high_db.zip(prev.high_db).map(|(b, a)| b - a);
@@ -509,6 +518,21 @@ impl Capture {
             "  low {}–{} Hz · high {}–{} Hz · gain vs input (change vs previous), dB",
             self.low_hz[0], self.low_hz[1], self.high_hz[0], self.high_hz[1]
         );
+        if let Some(details) = &self.details {
+            for g in &details.gates {
+                let energy = g.energy.map_or_else(|| "—".into(), |x| format!("{x:.6e}"));
+                println!(
+                    "  {input} → {} gate [{}, {}) · energy {energy} · low {} / high {} dB{}",
+                    g.channel,
+                    g.lag_frames.start,
+                    g.lag_frames.end,
+                    db(g.low_db),
+                    db(g.high_db),
+                    g.unavailable
+                        .map_or_else(String::new, |r| format!(" · {}", r.name()))
+                );
+            }
+        }
         for event in &self.returns {
             print!(
                 "    +{} frames → {} · peak {:+.4} dB",
@@ -516,8 +540,8 @@ impl Capture {
             );
             if let Some(cluster) = &event.cluster {
                 print!(
-                    " · {:+.6} linear · frames {}..{}",
-                    cluster.strength, cluster.gate.start, cluster.gate.end
+                    " · sample {:+.6} · gain {:+.6} linear · frames {}..{}",
+                    event.peak.amplitude, cluster.strength, cluster.gate.start, cluster.gate.end
                 );
             }
             if let Some(reason) = event.unavailable {

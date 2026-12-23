@@ -112,6 +112,11 @@ dspr measure "$plugin" tone --class-id "$class_id" --json
   and dB/repeat as evidence, not proof. Treat rejected captures as diagnostic
   only. If either output is invalid, adjacency is unknown. Keep the measured
   returns and report any missing changes, bands or fit.
+  For an isolated ringing cluster, `--gate left:right:4790:4900` requests
+  a half-open interval in frames from the impulse. Choose bounds from
+  `cluster.gate` minus `stimulus_frame`. Check `delay.details.gates` for
+  energy, supported bands and reasons, not a new repeat or fit. Use
+  `dspr-compare` to pair individual returns across effects.
 - **Step:** for DC rejection compare signed changes, not just steady levels.
   Keep pre-roll, band and hold fixed. Settling starts at final band entry.
 - **Envelope:** compare static gains first. Match detector, windows, levels,

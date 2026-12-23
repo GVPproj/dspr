@@ -162,6 +162,7 @@ fn threshold_preview_shows_merged_ringing_without_rescoring_the_reference() {
     let details = |list| dspr::delay::Options {
         pulse_details: true,
         preview_thresholds: list,
+        ..Default::default()
     };
     for invalid in [vec![0.], vec![f32::NAN], vec![0.01; 5], vec![0.1, 0.1]] {
         assert!(plan.clone().with_delay_details(details(invalid)).is_err());

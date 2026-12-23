@@ -69,7 +69,7 @@ Each output reports `prompt_gain` at the stimulus sample when finite and a
 packet. Its signed `strength`, `width_frames`, `energy` and `centroid_frame`
 use the [same units as motion](motion.md#which-input-feeds-this-return).
 `ambiguous` flags a noncompact shape, independent of overlap between
-outputs. Only the separate padded `gate` supports band readings.
+outputs. Automatic band readings use the separate padded `gate`.
 
 For suite checks without a feedback fit, add `same_returns` or
 `cross_returns` to `expect_delay`, e.g. `cross_returns: {channel: left,
@@ -77,6 +77,37 @@ target: 3, tolerance: 0}` for the example above. These count packets on the
 excited or opposite output respectively. Both routes must be resolved or
 absent, with room in the window for an isolated return. `preview_thresholds:
 [0.001, 1]` beside `threshold` adds diagnostics only.
+
+## Measure a ringing packet
+
+A long or bipolar packet can have a useful spectrum without being a
+resolved repeat. Find its crossing interval in `returns[].cluster.gate`
+with `--pulse-details`. Subtract `stimulus_frame` from both boundaries
+to get lags. Choose a window around the entire packet, clear of neighbors.
+Practice on the second return of the example:
+
+```sh
+plugin=target/fixtures/ping-pong/plughost-test-delay.vst3
+dspr measure "$plugin" delay --measure-ms 800 --gate left:right:23990:24010 \
+  --json | jq '.captures[0].delay | {gates: .details.gates, fit, unavailable}'
+```
+
+`--gate INPUT:OUTPUT:START:END` reads exactly **[start, end)** in frames
+after the impulse, without padding. No need to add settling, offset or
+latency. Here the left input produces two right samples, 0.1125 and 0.0375.
+Their squared sum is **0.0140625**. Expect about **−10.4761 dB** low and
+**−13.6600 dB** high, using the same band and support rules as automatic
+gates. Repeat for up to 256 windows, disjoint on each path. To measure
+differences, [use the same gate on two effects](compare.md#which-stereo-echoes-changed).
+
+The gate must contain one whole delayed cluster on the requested path.
+It may be `ambiguous_cluster`: the readings describe the window, not proof
+of a single echo. The original rejection, return count and fit never change.
+Check `unavailable`: `truncated` cuts through a cluster, `capture_limit`
+runs out of capture or quiet guard, and `overlap` includes or conflicts with
+other activity. A missing or weak packet has no energy reading. A
+`weak_band` leaves the unsupported band null but keeps energy and any
+supported band. Unavailable gate readings exit 2; non-finite audio exits 1.
 
 ## Loop filter or output EQ?
 

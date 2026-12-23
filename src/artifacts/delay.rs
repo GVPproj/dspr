@@ -149,8 +149,8 @@ fn mark(out: &mut impl Write, r: &Return, x: f64, scale: &Scale, rate: u32) -> i
     if let Some(c) = &r.cluster {
         write!(
             out,
-            " · signed peak {:+.5} · gate {}..{} · centroid frame {:.2} · ambiguous: {}",
-            c.strength, c.gate.start, c.gate.end, c.centroid_frame, c.ambiguous
+            " · signed peak {:+.5} · gain {:+.5} linear · gate {}..{} · centroid frame {:.2} · ambiguous: {}",
+            r.peak.amplitude, c.strength, c.gate.start, c.gate.end, c.centroid_frame, c.ambiguous
         )?;
     }
     if let Some(reason) = r.unavailable {
