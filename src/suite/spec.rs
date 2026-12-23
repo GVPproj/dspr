@@ -234,6 +234,7 @@ impl Test {
                     pulse,
                     options: crate::delay::Options {
                         preview_thresholds,
+                        gates: vec![],
                         pulse_details: rules.iter().any(|(m, _)| m.needs_pulse_details()),
                     },
                 };

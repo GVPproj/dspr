@@ -2,6 +2,7 @@
 //! The caller removes declared latency once. Never match gain or shift outputs
 //! to improve agreement; a reported group delay is not a correction.
 
+mod delay;
 mod distortion;
 mod mapping;
 mod plot;
@@ -10,6 +11,7 @@ mod run;
 mod trace;
 mod window;
 
+pub use delay::*;
 pub use trace::*;
 pub use window::*;
 

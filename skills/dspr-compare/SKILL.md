@@ -1,6 +1,6 @@
 ---
 name: dspr-compare
-description: Compare trusted VST3 or Audio Unit builds or different effects with explicitly mapped controls on matched inputs. Check a sample null, compare frequency response or distortion curves, or interpret captured dspr compare JSON.
+description: Compare trusted VST3 or Audio Unit builds or different effects with explicitly mapped controls on matched inputs. Check a sample null, compare stereo echoes, frequency response or distortion curves, or interpret captured dspr compare JSON.
 ---
 
 # Compare two builds
@@ -54,6 +54,21 @@ including the actual support of partial windows. Check per-channel RMS and
 DC, mid/side levels and the unchanged global null. A silent mid leaves S/M unavailable;
 silent side with a non-silent mid gives zero. Equal RMS does not imply equal samples.
 
+For fixed stereo echoes, agree the absolute detection threshold, capture
+duration and onset tolerance in frames. Example:
+
+```sh
+dspr compare "$ref" "$cand" delay --measure-ms 1600 --threshold 0.00001 --lag-tolerance-frames 3 --json
+```
+
+Read `points[].delay.paths[].events` per input → output, not by ordinal
+or merged feedback order. Report matched vs both counts, signed peaks,
+polarity, lag and dB deltas. Keep ambiguous, missing, extra and unresolved
+packets visible. A partial comparison exits 2, not a match. For isolated
+ringing, add e.g. `--gate left:right:4790:4900` only after checking the
+impulse-relative bounds. Report `delay.gates` energy and supported bands
+separately; never use a gate to clear a rejection or infer feedback.
+
 For signed pitch deviations use `compare "$ref" "$cand" modulation`.
 For pulses use `motion --input left` and repeat with right. The peak-only
 comparison is not continuous tracking. A competitor below the reporting
@@ -81,7 +96,7 @@ dspr compare "$ref" "$cand" distortion --levels-dbfs-peak=-24,-12,-6 --band-to-h
 ```
 
 Ask before using `--artifacts` with a new or empty directory. Settings and
-audio count reference then candidate per pair (1, 2; 3, 4; …). Curves,
+audio count reference then candidate per pair (1, 2; 3, 4; …). Delay captures, curves,
 residual windows and time traces also produce SVGs. Only non-finite audio triggers failure WAVs,
 which can include the entire input. Never play invalid audio.
 

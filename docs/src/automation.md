@@ -61,7 +61,7 @@ modulation, motion or trajectory read the pair at the top level. When
 present, `windows` describes input-time residuals without replacing the
 global null. For `traces` check matched, eligible and total timestamps.
 An exit 2 for low coverage can retain partial readings and `channels`.
-Don't score the remaining points as agreement. For `comparison: response`, `noise` or
+Don't score the remaining points as agreement. For `comparison: delay`, `response`, `noise` or
 `distortion`, read **each** pair in `points` in request order:
 
 1. `reference` and `candidate` each contain a `measure` observation directly,
@@ -71,7 +71,7 @@ Don't score the remaining points as agreement. For `comparison: response`, `nois
    pre-render identity and settings, with no audio readings. A rejected
    render can include diagnostic readings alongside `error`. A failed
    tone or WAV comparison has a top-level `error` instead of `channels`.
-   For curves check every point’s `error`, even if other points succeeded.
+   For series check every point’s `error`, even if other points succeeded.
 2. Verify each `plugin` (including `binary_sha256`), `parameters` and
    `latency_frames`. Without `control_map`, match the `editable_ids` sets,
    then look up each ID in `parameters` to compare titles, requested settings,
@@ -94,6 +94,16 @@ Don't score the remaining points as agreement. For `comparison: response`, `nois
    select by `metric` and `unit`. `peak`, `rms` and `dc_offset` are linear;
    their values are always numbers. The `peak_dbfs`, `rms_dbfs` and
    `gain_db` differences are in dB and can be `null` (unavailable, not zero).
+
+For [stereo delay](compare.md#which-stereo-echoes-changed), expect two
+points in left/right input order. Check `lag_tolerance_frames` and
+`points[].delay.complete`. Verify each path’s `matched` against both
+`reference_count` and `candidate_count`. Inspect `events` for one-sided
+packets or null deltas. Read `gates` separately: each energy and band
+reading has its own availability and delta. Match the requested lag ranges
+against both sides’ `delay.details.gates`; never substitute them for
+`delay.returns` or a feedback fit. The schema cannot check the distances,
+counts or arithmetic.
 
 For [curve comparisons](compare.md#compare-frequency-responses), each
 metric has `reference`, `candidate` and `delta` (candidate minus reference).
@@ -131,7 +141,7 @@ audio. Keep it private and never play invalid output.
 - [WAV renders](render-v1.schema.json)
 - [Fixed-control noise and scalar grids](grid-v1.schema.json) ([row keys and point failures](grid.md#choose-controls-and-read-rows))
 - [Tone, WAV, silence, spectrum, noise, sweep, impulse, stereo delay, step, stepped tones, envelope, modulation, motion, trajectory, IMD and foldback](measure-v1.schema.json)
-- [Sample, time-trace, response and distortion comparisons](compare-v1.schema.json)
+- [Sample, stereo delay, time-trace, response and distortion comparisons](compare-v1.schema.json)
 - [Response, transfer and distortion](curve-v1.schema.json)
 - [Suite input](suite-v1.schema.json) and [test report](test-v1.schema.json)
 - [Resolved settings](settings-v1.schema.json)

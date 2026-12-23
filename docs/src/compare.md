@@ -91,6 +91,48 @@ the difference in output levels. No files are written without `--artifacts`.
   unavailable (`silent_mid`) for pure side or silence. Mono has no stereo
   readings (`windows.stereo_unavailable: "mono"`).
 
+## Which stereo echoes changed?
+
+Use `delay` for individual returns, rather than a whole-buffer null or the
+dominant peak in each motion window. Try a delay whose loop grew by one frame:
+
+```sh
+bundle=plughost-test-delay.vst3
+ref=target/fixtures/echo/$bundle
+cand=target/fixtures/echo-shifted/$bundle
+dspr compare "$ref" "$cand" delay --measure-ms 800 --lag-tolerance-frames 3 \
+  --gate left:left:35990:36020 --json | jq '.points[] | {error, delay}'
+```
+
+At 48 kHz, each input returns on the same side at 12,000, 24,000 and
+36,000 frames in the reference. The candidate lags by **+1, +2, +3 frames**.
+The third peak is still +0.09 linear (−14.8945 dB relative to the +0.5
+impulse). The optional [gate](delay.md#measure-a-ringing-packet) covers
+both third returns on left → left: energy ≈0.0081 on each, zero band deltas.
+No samples were shifted.
+
+- A fresh pair of instances receives each excitation, left then right.
+  The usual strict controls or [explicit map](#pair-controls-on-different-plugins)
+  apply. Each side keeps its prompts and merged feedback timeline separate
+  from the comparisons. With `--artifacts`, the four delay SVGs use those
+  same captures.
+- Within **one input → output path**, two onsets must be each other's unique
+  nearest neighbors within the inclusive tolerance (use 0 for exact).
+  Choose a tolerance smaller than the distance between distinct echoes.
+  No neighbor means `unmatched`; ties and competing choices are `ambiguous`.
+  No second pass fills gaps. A pair containing a rejected packet is
+  `unresolved`. All three statuses leave the delta null.
+- Compare `peak` (signed sample), `peak_gain_db` (magnitude), polarity and
+  available low/high gains. Deltas are candidate minus reference. Changing
+  the candidate to `echo-inverted` reverses the second return's polarity
+  without changing its magnitude.
+- Try tolerance **2** with the original candidate. The third returns now
+  appear separately; the first two pairs survive. Exit **2** means incomplete
+  evidence, not a failed similarity test. Completion requires at least one
+  matched return per excitation, every detected packet matched, no unresolved
+  paths and all requested gate readings. Mutually absent paths are fine;
+  two prompt-only effects do not count as a match. A feedback fit isn't required.
+
 ## Compare pitch and delay in input time
 
 Use the same strict controls or [explicit map](#pair-controls-on-different-plugins)

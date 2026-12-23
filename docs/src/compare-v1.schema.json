@@ -187,11 +187,51 @@
     "series": {
       "required": ["points"], "additionalProperties": false,
       "properties": {
-        "version": true, "comparison": true, "artifacts": { "$ref": "#/$defs/series_artifacts" },
+        "version": true, "comparison": true, "artifacts": { "$ref": "#/$defs/series_files" },
+        "lag_tolerance_frames": { "type": "integer", "minimum": 0 },
         "points": { "type": "array", "minItems": 1, "maxItems": 256, "items": { "$ref": "#/$defs/point" } },
         "summary": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "#/$defs/summary" } }
       },
+      "if": { "properties": { "comparison": { "const": "delay" } } },
+      "else": { "properties": { "lag_tolerance_frames": false, "points": { "items": { "properties": { "delay": false } } } } },
       "oneOf": [
+        {
+          "required": ["lag_tolerance_frames"],
+          "$comment": "Each non-rejected render produces one plot, even if coverage is incomplete.",
+          "if": { "properties": {
+            "artifacts": { "properties": { "error": false } },
+            "points": { "items": { "properties": {
+              "reference": { "properties": { "error": false } }, "candidate": { "properties": { "error": false } }
+            } } }
+          } },
+          "then": { "properties": { "artifacts": { "properties": { "plots": { "minItems": 4 } } } } },
+          "properties": {
+            "comparison": { "const": "delay" }, "summary": false,
+            "artifacts": { "properties": {
+              "audio": { "maxItems": 4, "items": { "properties": { "point_index": { "maximum": 4 } } } },
+              "plots": { "type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true, "items": {
+                "type": "object", "additionalProperties": false, "required": ["case_index", "svg"],
+                "properties": { "case_index": { "const": 1 }, "svg": { "pattern": "^case-1-(reference|candidate)-delay-(left|right)[.]svg$" } }
+              } }
+            } },
+            "points": {
+              "minItems": 2, "maxItems": 2,
+              "prefixItems": [
+                { "properties": {
+                  "reference": { "$ref": "measure-v1.schema.json#/$defs/left_delay" },
+                  "candidate": { "$ref": "measure-v1.schema.json#/$defs/left_delay" },
+                  "delay": { "properties": { "input": { "const": "left" } } }
+                } },
+                { "properties": {
+                  "reference": { "$ref": "measure-v1.schema.json#/$defs/right_delay" },
+                  "candidate": { "$ref": "measure-v1.schema.json#/$defs/right_delay" },
+                  "delay": { "properties": { "input": { "const": "right" } } }
+                } }
+              ],
+              "allOf": [{ "items": { "properties": { "frequency_hz": false, "level_dbfs_peak": false, "response": false, "distortion": false } } }]
+            }
+          }
+        },
         {
           "required": ["summary"],
           "properties": {
@@ -257,23 +297,161 @@
           "points": { "items": { "$ref": "#/$defs/stereo_pair" } }, "summary": { "$ref": "#/$defs/stereo_rows" }
         } }
       ],
-      "dependentSchemas": { "artifacts": { "$ref": "#/$defs/series_audio" } }
+      "dependentSchemas": { "artifacts": {
+        "$ref": "#/$defs/series_audio",
+        "if": { "properties": {
+          "comparison": { "const": "delay" },
+          "points": { "items": { "properties": { "reference": { "required": ["error"] }, "candidate": { "required": ["error"] } } } }
+        } },
+        "then": { "properties": { "artifacts": { "properties": { "plots": false } } } },
+        "else": { "properties": { "artifacts": { "$ref": "#/$defs/plot_or_error" } } }
+      } }
     },
     "point": {
       "type": "object", "additionalProperties": false, "$ref": "#/$defs/pair",
       "properties": {
         "frequency_hz": { "type": "number", "exclusiveMinimum": 0 }, "level_dbfs_peak": { "type": "number", "maximum": 0 },
         "reference": true, "candidate": true, "control_map": true, "error": true,
+        "delay": { "$ref": "#/$defs/delay" },
         "response": { "type": "array", "minItems": 1, "maxItems": 65538, "items": { "$ref": "#/$defs/response" } },
         "distortion": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "#/$defs/distortion" } }
       },
-      "$comment": "No rows, or any unavailable primary gain, requires a point diagnostic.",
+      "dependentSchemas": { "delay": {
+        "if": { "properties": { "delay": { "properties": { "complete": { "const": true } } } } },
+        "then": { "properties": {
+          "reference": { "$ref": "#/$defs/complete_delay_side" }, "candidate": { "$ref": "#/$defs/complete_delay_side" }
+        } },
+        "allOf": [{
+          "if": { "properties": { "delay": { "properties": { "gates": { "minItems": 1 } } } } },
+          "then": { "properties": {
+            "reference": { "$ref": "#/$defs/gated_side" }, "candidate": { "$ref": "#/$defs/gated_side" }
+          } },
+          "else": { "properties": {
+            "reference": { "not": { "$ref": "#/$defs/gated_side" } }, "candidate": { "not": { "$ref": "#/$defs/gated_side" } }
+          } }
+        }]
+      } },
+      "$comment": "No rows, incomplete delay coverage or any unavailable primary gain requires a point diagnostic.",
       "if": { "properties": {
+        "delay": { "properties": { "complete": { "const": false } } },
         "response": { "contains": { "properties": { "gain_db": { "$ref": "#/$defs/unavailable" } } } },
         "distortion": { "contains": { "properties": { "fundamental_gain_db": { "$ref": "#/$defs/unavailable" } } } }
       } },
       "then": { "required": ["error"] },
       "else": { "properties": { "error": false } }
+    },
+    "gated_side": {
+      "properties": { "delay": { "required": ["details"], "properties": { "details": { "required": ["gates"] } } } }
+    },
+    "complete_delay_side": {
+      "properties": { "delay": { "properties": {
+        "outputs": { "items": { "properties": { "status": { "enum": ["detected", "absent"] } } } },
+        "details": { "properties": { "gates": { "items": { "properties": { "unavailable": { "type": "null" } } } } } }
+      } } }
+    },
+    "delay": {
+      "type": "object", "additionalProperties": false, "required": ["input", "paths", "complete", "gates"],
+      "properties": {
+        "input": { "enum": ["left", "right"] }, "complete": { "type": "boolean" },
+        "paths": { "type": "array", "maxItems": 2, "$ref": "#/$defs/stereo_rows", "items": {
+          "type": "object", "additionalProperties": false,
+          "required": ["channel", "reference_count", "candidate_count", "matched", "events"],
+          "properties": {
+            "channel": { "enum": ["left", "right"] },
+            "reference_count": { "$ref": "measure-v1.schema.json#/$defs/pulse_count" },
+            "candidate_count": { "$ref": "measure-v1.schema.json#/$defs/pulse_count" },
+            "matched": { "$ref": "measure-v1.schema.json#/$defs/pulse_count" },
+            "events": { "type": "array", "items": { "$ref": "#/$defs/packet_pair" } }
+          }
+        } },
+        "gates": { "type": "array", "maxItems": 256, "items": {
+          "type": "object", "additionalProperties": false, "required": ["channel", "lag_frames", "energy", "low_db", "high_db"],
+          "properties": {
+            "channel": { "enum": ["left", "right"] }, "lag_frames": { "$ref": "measure-v1.schema.json#/$defs/gate_lags" },
+            "energy": { "$ref": "#/$defs/reading", "properties": {
+              "reference": { "exclusiveMinimum": 0 }, "candidate": { "exclusiveMinimum": 0 }
+            } },
+            "low_db": { "$ref": "#/$defs/reading" }, "high_db": { "$ref": "#/$defs/reading" }
+          }
+        } }
+      },
+      "if": { "properties": { "complete": { "const": true } } },
+      "then": { "properties": {
+        "paths": {
+          "contains": { "properties": { "matched": { "minimum": 1 }, "events": { "minItems": 1 } } },
+          "items": { "properties": { "events": { "items": { "properties": { "status": { "const": "matched" } } } } } }
+        },
+        "gates": { "items": { "properties": {
+          "energy": { "not": { "$ref": "#/$defs/unavailable" } }, "low_db": { "not": { "$ref": "#/$defs/unavailable" } },
+          "high_db": { "not": { "$ref": "#/$defs/unavailable" } }
+        } } }
+      } }
+    },
+    "packet": {
+      "type": ["object", "null"], "additionalProperties": false,
+      "required": ["lag_frames", "peak", "peak_gain_db", "low_db", "high_db", "unavailable"],
+      "properties": {
+        "lag_frames": { "type": "integer", "minimum": 1 }, "peak": { "type": "number", "not": { "const": 0 } },
+        "peak_gain_db": { "type": "number" }, "low_db": { "type": ["number", "null"] }, "high_db": { "type": ["number", "null"] },
+        "unavailable": { "$ref": "measure-v1.schema.json#/$defs/delay_return/properties/unavailable" }
+      },
+      "if": { "properties": { "unavailable": { "type": "string" } } },
+      "then": { "properties": { "low_db": { "type": "null" }, "high_db": { "type": "null" } } }
+    },
+    "packet_pair": {
+      "type": "object", "additionalProperties": false, "required": ["status", "reference", "candidate", "delta"],
+      "properties": {
+        "status": { "enum": ["matched", "unmatched", "ambiguous", "unresolved"] },
+        "reference": { "$ref": "#/$defs/packet" }, "candidate": { "$ref": "#/$defs/packet" },
+        "delta": {
+          "type": ["object", "null"], "additionalProperties": false,
+          "required": ["lag_frames", "peak", "peak_gain_db", "polarity_changed", "low_db", "high_db"],
+          "properties": {
+            "lag_frames": { "type": "integer" }, "peak": { "type": "number" }, "peak_gain_db": { "type": "number" },
+            "polarity_changed": { "type": "boolean" }, "low_db": { "type": ["number", "null"] }, "high_db": { "type": ["number", "null"] }
+          }
+        }
+      },
+      "if": { "properties": { "status": { "const": "matched" } } },
+      "then": {
+        "properties": {
+          "reference": { "type": "object", "properties": { "unavailable": { "type": "null" } } },
+          "candidate": { "type": "object", "properties": { "unavailable": { "type": "null" } } },
+          "delta": { "type": "object" }
+        },
+        "allOf": [
+          {
+            "if": { "properties": {
+              "reference": { "properties": { "low_db": { "type": "number" } } },
+              "candidate": { "properties": { "low_db": { "type": "number" } } }
+            } },
+            "then": { "properties": { "delta": { "properties": { "low_db": { "type": "number" } } } } },
+            "else": { "properties": { "delta": { "properties": { "low_db": { "type": "null" } } } } }
+          },
+          {
+            "if": { "properties": {
+              "reference": { "properties": { "high_db": { "type": "number" } } },
+              "candidate": { "properties": { "high_db": { "type": "number" } } }
+            } },
+            "then": { "properties": { "delta": { "properties": { "high_db": { "type": "number" } } } } },
+            "else": { "properties": { "delta": { "properties": { "high_db": { "type": "null" } } } } }
+          }
+        ]
+      },
+      "else": {
+        "properties": { "delta": { "type": "null" } },
+        "if": { "properties": { "status": { "const": "unresolved" } } },
+        "then": {
+          "properties": { "reference": { "type": "object" }, "candidate": { "type": "object" } },
+          "not": { "properties": {
+            "reference": { "properties": { "unavailable": { "type": "null" } } },
+            "candidate": { "properties": { "unavailable": { "type": "null" } } }
+          } }
+        },
+        "else": { "oneOf": [
+          { "properties": { "reference": { "type": "null" } } }, { "properties": { "candidate": { "type": "null" } } }
+        ] }
+      }
     },
     "unavailable": { "properties": { "delta": { "type": "null" } } },
     "reading": {
@@ -356,7 +534,7 @@
           }
         }
       },
-      "if": { "anyOf": [{ "required": ["channels"] }, { "required": ["response"] }, { "required": ["distortion"] }] },
+      "if": { "anyOf": [{ "required": ["channels"] }, { "required": ["response"] }, { "required": ["distortion"] }, { "required": ["delay"] }] },
       "then": { "properties": {
         "control_map": { "items": { "properties": {
           "reference": { "$ref": "#/$defs/resolved" }, "candidate": { "$ref": "#/$defs/resolved" }
@@ -417,13 +595,14 @@
             "trajectory": { "$ref": "measure-v1.schema.json#/$defs/trajectory_capture" },
             "modulation": { "$ref": "measure-v1.schema.json#/$defs/modulation_capture" },
             "motion": { "$ref": "measure-v1.schema.json#/$defs/motion_capture" },
+            "delay": { "$ref": "measure-v1.schema.json#/$defs/delay_capture" },
             "sample_sha256": {
               "description": "SHA-256 of all input frames as interleaved little-endian float32 in layout order.",
               "$ref": "measure-v1.schema.json#/$defs/source/properties/sample_sha256"
             },
             "frames": { "$ref": "measure-v1.schema.json#/$defs/source/properties/frames" }
           },
-          "allOf": [{
+          "allOf": [{ "$ref": "measure-v1.schema.json#delay_observation" }, {
             "if": { "required": ["channels"], "properties": { "probe": { "properties": { "type": { "const": "modulation" } } } } },
             "then": { "required": ["modulation"] }, "else": { "properties": { "modulation": false } }
           }, {
@@ -522,9 +701,11 @@
         }
       }
     },
-    "series_artifacts": {
+    "plot_or_error": { "anyOf": [{ "required": ["plots"] }, { "required": ["error"] }] },
+    "series_artifacts": { "allOf": [{ "$ref": "#/$defs/series_files" }, { "$ref": "#/$defs/plot_or_error" }] },
+    "series_files": {
       "type": "object", "additionalProperties": false, "required": ["audio"],
-      "anyOf": [{ "required": ["report", "settings", "plots"] }, { "required": ["error"] }],
+      "anyOf": [{ "required": ["report", "settings"] }, { "required": ["error"] }],
       "properties": {
         "report": { "$ref": "measure-v1.schema.json#/$defs/artifacts/properties/report" },
         "settings": { "$ref": "measure-v1.schema.json#/$defs/artifacts/properties/settings" },

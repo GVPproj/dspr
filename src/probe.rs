@@ -595,8 +595,10 @@ impl Plan {
             ));
         }
         options.validate()?;
-        self.delay_options = (options.pulse_details || !options.preview_thresholds.is_empty())
-            .then(|| Box::new(options));
+        self.delay_options = (options.pulse_details
+            || !options.preview_thresholds.is_empty()
+            || !options.gates.is_empty())
+        .then(|| Box::new(options));
         Ok(self)
     }
 
