@@ -197,11 +197,19 @@
       "oneOf": [
         {
           "required": ["lag_tolerance_frames"],
+          "$comment": "Each non-rejected render produces one plot, even if coverage is incomplete.",
+          "if": { "properties": {
+            "artifacts": { "properties": { "error": false } },
+            "points": { "items": { "properties": {
+              "reference": { "properties": { "error": false } }, "candidate": { "properties": { "error": false } }
+            } } }
+          } },
+          "then": { "properties": { "artifacts": { "properties": { "plots": { "minItems": 4 } } } } },
           "properties": {
             "comparison": { "const": "delay" }, "summary": false,
             "artifacts": { "properties": {
               "audio": { "maxItems": 4, "items": { "properties": { "point_index": { "maximum": 4 } } } },
-              "plots": { "type": "array", "maxItems": 4, "uniqueItems": true, "items": {
+              "plots": { "type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true, "items": {
                 "type": "object", "additionalProperties": false, "required": ["case_index", "svg"],
                 "properties": { "case_index": { "const": 1 }, "svg": { "pattern": "^case-1-(reference|candidate)-delay-(left|right)[.]svg$" } }
               } }
@@ -308,7 +316,22 @@
         "response": { "type": "array", "minItems": 1, "maxItems": 65538, "items": { "$ref": "#/$defs/response" } },
         "distortion": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "#/$defs/distortion" } }
       },
-      "$comment": "No rows, or any unavailable primary gain, requires a point diagnostic.",
+      "dependentSchemas": { "delay": {
+        "if": { "properties": { "delay": { "properties": { "complete": { "const": true } } } } },
+        "then": { "properties": {
+          "reference": { "$ref": "#/$defs/complete_delay_side" }, "candidate": { "$ref": "#/$defs/complete_delay_side" }
+        } },
+        "allOf": [{
+          "if": { "properties": { "delay": { "properties": { "gates": { "minItems": 1 } } } } },
+          "then": { "properties": {
+            "reference": { "$ref": "#/$defs/gated_side" }, "candidate": { "$ref": "#/$defs/gated_side" }
+          } },
+          "else": { "properties": {
+            "reference": { "not": { "$ref": "#/$defs/gated_side" } }, "candidate": { "not": { "$ref": "#/$defs/gated_side" } }
+          } }
+        }]
+      } },
+      "$comment": "No rows, incomplete delay coverage or any unavailable primary gain requires a point diagnostic.",
       "if": { "properties": {
         "delay": { "properties": { "complete": { "const": false } } },
         "response": { "contains": { "properties": { "gain_db": { "$ref": "#/$defs/unavailable" } } } },
@@ -316,6 +339,15 @@
       } },
       "then": { "required": ["error"] },
       "else": { "properties": { "error": false } }
+    },
+    "gated_side": {
+      "properties": { "delay": { "required": ["details"], "properties": { "details": { "required": ["gates"] } } } }
+    },
+    "complete_delay_side": {
+      "properties": { "delay": { "properties": {
+        "outputs": { "items": { "properties": { "status": { "enum": ["detected", "absent"] } } } },
+        "details": { "properties": { "gates": { "items": { "properties": { "unavailable": { "type": "null" } } } } } }
+      } } }
     },
     "delay": {
       "type": "object", "additionalProperties": false, "required": ["input", "paths", "complete", "gates"],

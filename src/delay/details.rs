@@ -24,13 +24,7 @@ impl Options {
     pub(crate) fn validate(&self) -> Result<(), Diagnostic> {
         if self.gates.len() > 256
             || self.gates.iter().enumerate().any(|(i, g)| {
-                !g.valid_range()
-                    || self.gates[..i].iter().any(|prev| {
-                        g.input == prev.input
-                            && g.channel == prev.channel
-                            && g.lag_frames.start < prev.lag_frames.end
-                            && prev.lag_frames.start < g.lag_frames.end
-                    })
+                !g.valid_range() || self.gates[..i].iter().any(|prev| g.overlaps(prev))
             })
         {
             return Err(Diagnostic::invalid(

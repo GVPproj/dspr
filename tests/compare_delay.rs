@@ -140,6 +140,28 @@ fn gates_withhold_unsupported_readings_without_silently_shortening_the_window() 
 }
 
 #[test]
+fn invalid_audio_does_not_mask_an_independently_missing_gate() {
+    let gates = ["left:left:290:320"];
+    let a = observe(Side::Left, 0, &[], &gates);
+    let b = observe(Side::Left, 0, &[(0, 300, f32::NAN)], &gates);
+    let error = compare_delay(&a, &b, 0).err().unwrap();
+    assert_eq!((error.kind, error.exit), ("unavailable_gate", 2));
+}
+
+#[test]
+fn a_gate_inside_a_ringing_prompt_is_contaminated_even_without_a_delayed_packet() {
+    // The prompt at lag 0 and its next 20 samples form one cluster at 48 kHz.
+    let taps: Vec<_> = (1..=20).map(|lag| (0, lag, 0.25)).collect();
+    let a = observe(Side::Left, 0, &taps, &["left:left:5:15"]);
+    assert!(a.returns.is_empty());
+    assert_eq!(
+        a.gates()[0].unavailable,
+        Some(dspr::delay::GateProblem::Overlap)
+    );
+    assert!(a.gates()[0].energy.is_none());
+}
+
+#[test]
 fn an_early_cluster_spilling_into_the_gate_contaminates_an_otherwise_isolated_return() {
     let [plan, _] = PULSE.plans(SETTINGS).unwrap();
     let plan = plan

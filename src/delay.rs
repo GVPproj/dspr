@@ -475,6 +475,10 @@ fn loss(events: &[Return], change: impl Fn(&Return) -> Option<f64>) -> Option<f6
         .reduce(|left, right| (left + right) / 2.)
 }
 
+pub(crate) fn db(value: Option<f64>) -> String {
+    value.map_or_else(|| "—".into(), |x| format!("{x:+.4}"))
+}
+
 impl Capture {
     pub(crate) fn print(&self) {
         let input = self.input;
@@ -513,7 +517,6 @@ impl Capture {
                 }
             }
         }
-        let db = |v: Option<f64>| v.map_or_else(|| "—".into(), |x| format!("{x:+.4}"));
         println!(
             "  low {}–{} Hz · high {}–{} Hz · gain vs input (change vs previous), dB",
             self.low_hz[0], self.low_hz[1], self.high_hz[0], self.high_hz[1]

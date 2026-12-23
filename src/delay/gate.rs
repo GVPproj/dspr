@@ -36,8 +36,7 @@ impl FromStr for Gate {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GateProblem {
     InvalidAudio,
     CaptureLimit,
@@ -46,6 +45,12 @@ pub enum GateProblem {
     Truncated,
     Overlap,
     Weak,
+}
+
+impl Serialize for GateProblem {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name())
+    }
 }
 
 impl GateProblem {
@@ -77,7 +82,7 @@ impl Capture {
         self.details.as_ref().map_or(&[], |d| &d.gates)
     }
 
-    pub(super) fn gate_error(&self) -> Option<super::Diagnostic> {
+    pub(crate) fn gate_error(&self) -> Option<super::Diagnostic> {
         self.gates().iter().find_map(|g| {
             let problem = g.unavailable?;
             (problem != GateProblem::InvalidAudio).then(|| {
@@ -99,6 +104,13 @@ impl Capture {
 impl Gate {
     pub(super) fn valid_range(&self) -> bool {
         self.lag_frames.start > 0 && !self.lag_frames.is_empty()
+    }
+
+    pub(super) fn overlaps(&self, other: &Self) -> bool {
+        self.input == other.input
+            && self.channel == other.channel
+            && self.lag_frames.start < other.lag_frames.end
+            && other.lag_frames.start < self.lag_frames.end
     }
 
     pub(super) fn measure(
@@ -141,8 +153,8 @@ impl Gate {
         let [Some(left), Some(right)] = samples else {
             return Err(InvalidAudio);
         };
-        let audio = [left, right][self.channel as usize];
-        let packet = audio[pulse.offset_frames..]
+        let audio = [left, right].map(|channel| &channel[pulse.offset_frames..]);
+        let packet = audio[self.channel as usize]
             .get(self.lag_frames.clone())
             .ok_or(CaptureLimit)?;
         let start = capture.stimulus_frame + self.lag_frames.start;
@@ -154,9 +166,20 @@ impl Gate {
             .returns
             .iter()
             .filter(|r| intersects(&r.cluster.as_ref().unwrap().gate));
-        let Some(hit) = hits.next() else {
-            return Err(NoReturn);
-        };
+        // Prompt and early clusters are absent from the delayed timeline.
+        // Check for spill up to the first return, or throughout an empty gate.
+        let hit = hits.next();
+        let before_end = hit.map_or(self.lag_frames.end, |r| r.delay_frames);
+        if self.lag_frames.start < before_end
+            && audio.iter().any(|channel| {
+                channel[self.lag_frames.start..before_end]
+                    .iter()
+                    .any(|s| s.abs() >= pulse.threshold)
+            })
+        {
+            return Err(Overlap);
+        }
+        let hit = hit.ok_or(NoReturn)?;
         if hit.channel != self.channel
             || hits.next().is_some()
             || hit.unavailable == Some(Reason::Overlap)
@@ -166,14 +189,6 @@ impl Gate {
         let active = &hit.cluster.as_ref().unwrap().gate;
         if start > active.start || end < active.end {
             return Err(Truncated);
-        }
-        // A cluster starting before or at the stimulus can spill into
-        // this gate without appearing in the delayed timeline.
-        if [left, right].iter().any(|audio| {
-            let before = &audio[pulse.offset_frames..][self.lag_frames.start..hit.delay_frames];
-            before.iter().any(|s| s.abs() >= pulse.threshold)
-        }) {
-            return Err(Overlap);
         }
         if hit.unavailable == Some(Reason::CaptureLimit) {
             return Err(CaptureLimit);

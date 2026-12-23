@@ -513,7 +513,6 @@ impl Point {
         let kind = match mode {
             Mode::Curve(kind) => kind,
             Mode::Delay(tolerance) => {
-                validate_pair(left, right)?;
                 fn capture(report: &probe::Report) -> &crate::delay::Capture {
                     report
                         .analysis
@@ -521,7 +520,9 @@ impl Point {
                         .and_then(|a| a.delay.as_ref())
                         .expect("validated delay capture")
                 }
-                let result = super::compare_delay(capture(a), capture(b), tolerance)?;
+                let (a, b) = (capture(a), capture(b));
+                validate_pair(left, right).map_err(|e| super::delay::with_gate_error(a, b, e))?;
+                let result = super::compare_delay(a, b, tolerance)?;
                 let complete = result.complete;
                 self.delay = Some(result);
                 if !complete {
@@ -820,11 +821,14 @@ impl Side {
                     fault.channel, fault.raw_frame
                 );
             }
+            if let Some(delay) = &analysis.delay {
+                if report.rejection.is_some() {
+                    println!("  rejected capture · diagnostic readings only");
+                }
+                delay.print();
+            }
             if report.rejection.is_some() {
                 return;
-            }
-            if let Some(delay) = &analysis.delay {
-                delay.print();
             }
             for row in &analysis.channels {
                 if let Some(out) = row.output {

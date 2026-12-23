@@ -105,9 +105,13 @@ It may be `ambiguous_cluster`: the readings describe the window, not proof
 of a single echo. The original rejection, return count and fit never change.
 Check `unavailable`: `truncated` cuts through a cluster, `capture_limit`
 runs out of capture or quiet guard, and `overlap` includes or conflicts with
-other activity. A missing or weak packet has no energy reading. A
-`weak_band` leaves the unsupported band null but keeps energy and any
-supported band. Unavailable gate readings exit 2; non-finite audio exits 1.
+other activity, including a prompt that rings into the gate. A missing or
+weak packet has no energy reading. A `weak_band` leaves the unsupported band
+null but keeps energy and any supported band.
+
+Unavailable gate readings exit 2. Non-finite audio alone exits 1. If the
+other side of a comparison also lacks a return in the requested gate,
+[the higher code wins](automation.md#exit-codes): exit 2.
 
 ## Loop filter or output EQ?
 

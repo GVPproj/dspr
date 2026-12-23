@@ -79,6 +79,7 @@ fn stereo_delay_self_comparison_preserves_both_timelines_and_all_paths() {
             json!("unmatched"),
         ),
         ("/points/0/delay/complete", json!(false)),
+        ("/points/0/delay/gates", json!([])),
         ("/points/0/delay/gates/0/energy/delta", Value::Null),
         (
             "/points/0/reference/delay/details/gates/0/unavailable",
@@ -120,7 +121,13 @@ fn missing_taps_leave_gaps_after_compensating_each_build_once() {
     ]);
     let (doc, settings) = artifacts::capture(cmd, dir.path(), 2, SCHEMA);
     assert_eq!(settings["points"].as_array().unwrap().len(), 4);
-    assert_eq!(doc["artifacts"]["plots"].as_array().unwrap().len(), 4);
+    let mut missing_plot = doc.clone();
+    let plots = missing_plot["artifacts"]["plots"].as_array_mut().unwrap();
+    assert_eq!(plots.len(), 4);
+    plots.pop();
+    assert!(!COMPARE.is_valid(&missing_plot));
+    missing_plot["artifacts"]["plots"] = json!([]);
+    assert!(!COMPARE.is_valid(&missing_plot));
     let svg = std::fs::read_to_string(dir.path().join("case-1-reference-delay-left.svg")).unwrap();
     assert_eq!(
         doc["points"][0]["delay"]["paths"][0]["events"][1]["reference"]["peak"],
@@ -165,7 +172,20 @@ fn strict_and_mapped_controls_require_verified_readbacks_on_both_inputs() {
         );
     }
     let strict = series(&mut delay("gain", "level"), 2);
-    let drift = series(delay("gain", "level-drift").args(PAIR).args(UNITY), 2);
+    let mut cmd = delay("gain", "level-drift");
+    cmd.args(PAIR)
+        .args(UNITY)
+        .args(["--gate", "left:left:100:200"]);
+    let text = run(&mut cmd, 2);
+    let candidate = text.split_once("candidate:").unwrap().1;
+    assert!(candidate.contains("rejected capture"));
+    assert!(candidate.contains("left → left gate [100, 200)"));
+    assert!(!text.contains("Δ"));
+    let drift = series(&mut cmd, 2);
+    assert_eq!(
+        drift["points"][0]["candidate"]["delay"]["details"]["gates"][0]["unavailable"],
+        "no_return"
+    );
     for doc in [&strict, &drift] {
         for p in doc["points"].as_array().unwrap() {
             assert_eq!(p["error"]["kind"], "readback_mismatch");
@@ -176,11 +196,54 @@ fn strict_and_mapped_controls_require_verified_readbacks_on_both_inputs() {
 
 #[test]
 #[ignore = "requires native fixtures"]
+fn unavailable_gate_cannot_be_hidden_by_dropping_comparison_rows() {
+    let mut doc = series(
+        delay("echo", "echo").args([
+            "--gate",
+            "left:left:100:200",
+            "--gate",
+            "left:left:11990:12010",
+        ]),
+        2,
+    );
+    let point = &mut doc["points"][0];
+    assert_eq!(
+        point["delay"]["gates"][0]["energy"]["reference_unavailable"],
+        "no_return"
+    );
+    point.as_object_mut().unwrap().remove("error");
+    point["delay"]["complete"] = json!(true);
+    point["delay"]["gates"].as_array_mut().unwrap().remove(0);
+    assert!(!COMPARE.is_valid(&doc));
+    doc["points"][0]["delay"]["gates"] = json!([]);
+    assert!(!COMPARE.is_valid(&doc));
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn independent_missing_gate_outranks_invalid_audio() {
+    for (a, b) in [("zero", "nonfinite"), ("nonfinite", "zero")] {
+        let doc = series(delay(a, b).args(["--gate", "left:left:100:200"]), 2);
+        let first = &doc["points"][0];
+        assert_eq!(first["error"]["kind"], "unavailable_gate");
+        let message = first["error"]["message"].as_str().unwrap();
+        assert!(message.contains("non-finite") && message.contains("no_return"));
+        assert!(first.get("delay").is_none());
+        assert_eq!(doc["points"][1]["error"]["kind"], "invalid_audio");
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
 fn invalid_audio_and_execution_failures_leave_no_deltas() {
     for (name, exit) in [("nonfinite", 1), (CRASH, 3)] {
         let doc = series(
-            delay("zero", name).args(["--gate", "left:left:100:200"]),
+            delay("hidden37", name).args(["--gate", "left:left:30:40"]),
             exit,
+        );
+        assert_eq!(
+            doc["points"][0]["reference"]["delay"]["details"]["gates"][0]["energy"],
+            0.25
         );
         for p in doc["points"].as_array().unwrap() {
             assert!(p.get("delay").is_none());

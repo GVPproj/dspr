@@ -178,7 +178,7 @@ fn join(channel: Side, a: &Capture, b: &Capture, tolerance: usize) -> DelayPath 
 
 impl DelayComparison {
     pub(super) fn print(&self) {
-        let db = |v: Option<f64>| v.map_or_else(|| "—".into(), |x| format!("{x:+.4}"));
+        use crate::delay::db;
         for path in &self.paths {
             println!(
                 "{} → {}: {} matched · {} reference · {} candidate",
@@ -240,6 +240,20 @@ impl DelayComparison {
     }
 }
 
+// Invalid audio prevents pairing, but a missing gate on the finite side
+// is an independent failure with a higher exit code.
+pub(super) fn with_gate_error(a: &Capture, b: &Capture, error: Diagnostic) -> Diagnostic {
+    if error.exit == 1 {
+        for (side, capture) in [("reference", a), ("candidate", b)] {
+            if let Some(mut gate) = capture.gate_error() {
+                gate.message = format!("{side}: {}; {}", gate.message, error.message);
+                return gate;
+            }
+        }
+    }
+    error
+}
+
 /// Compare captures from the same validated delay plan. The caller checks
 /// stimulus, windows, fingerprints and controls before joining the observations.
 pub fn compare_delay(
@@ -257,11 +271,12 @@ pub fn compare_delay(
         .iter()
         .any(|c| c.unavailable == Some(Reason::InvalidAudio))
     {
-        return Err(Diagnostic {
+        let error = Diagnostic {
             kind: "invalid_audio",
             message: "non-finite delay output".into(),
             exit: 1,
-        });
+        };
+        return Err(with_gate_error(a, b, error));
     }
     let [first, second] = [a, b].map(Capture::gates);
     if first.len() != second.len()
