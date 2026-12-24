@@ -214,6 +214,62 @@ fn motion_compares_peak_only_and_does_not_pass_a_silent_route() {
     assert!(human.contains("Δ -37.000000"), "{human}");
 }
 
+fn signed_trajectory() -> Command {
+    let mut cmd = builds("lead17", "trail52");
+    cmd.arg("trajectory").args(trajectory::SIGNED_GATE);
+    cmd
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn signed_trajectory_compares_lags_after_removing_unequal_latencies() {
+    let args = ["--settle-ms", "50", "--measure-ms", "100"];
+    let doc = read(signed_trajectory().args(args), 0);
+    assert_eq!(doc["reference"]["latency_frames"], 92);
+    assert_eq!(doc["candidate"]["latency_frames"], 37);
+    assert_eq!(
+        doc["reference"]["sample_sha256"],
+        doc["candidate"]["sample_sha256"]
+    );
+    let trace = &doc["traces"][0];
+    assert_eq!(trace["metric"], "trajectory_lag_frames");
+    assert_eq!(trace["matched"], 15);
+    assert_eq!(trace["rows"][0]["frame"], 2912);
+    for row in trace["rows"].as_array().unwrap() {
+        let reading = &row["reading"];
+        close(&reading["reference"], -17., 0.01);
+        close(&reading["candidate"], 52., 0.01);
+        close(&reading["delta"], 69., 0.01);
+    }
+    let text = run(signed_trajectory().args(args), 0);
+    assert!(text.contains("Δ +69."), "{text}");
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn trajectory_plot_identifies_each_reading_at_its_exact_input_frame() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (doc, _) = artifacts::capture(
+        signed_trajectory().args(["--settle-ms", "2500", "--measure-ms", "100"]),
+        tmp.path(),
+        0,
+        SCHEMA,
+    );
+    let svg = std::fs::read_to_string(tmp.path().join("case-1-compare-time.svg")).unwrap();
+    let plot = roxmltree::Document::parse(&svg).unwrap();
+    for row in doc["traces"][0]["rows"].as_array().unwrap() {
+        for role in ["reference", "candidate", "delta"] {
+            let value = row["reading"][role].as_f64().unwrap();
+            let title = format!("Frame {}: {role} {value:+.2} frames", row["frame"]);
+            assert!(
+                plot.descendants()
+                    .any(|n| n.has_tag_name("title") && n.text() == Some(&title)),
+                "{title}"
+            );
+        }
+    }
+}
+
 #[test]
 #[ignore = "requires native fixtures"]
 fn trajectory_uses_one_shared_input_and_never_scores_prompt_as_delayed() {
@@ -418,19 +474,46 @@ fn wav_aliases_cannot_pass_a_trajectory_self_compare() {
     }
 }
 
-#[test]
-#[ignore = "requires native fixtures"]
-fn wav_trajectory_keeps_unsupported_history_separate_from_residual_windows() {
-    let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("noise.wav");
+fn stereo_noise(path: &Path, frames: usize) {
     let mut state = 0x32A9_u32;
-    let samples: Vec<i16> = (0..9600)
+    let samples: Vec<i16> = (0..2 * frames)
         .map(|_| {
             state = state.wrapping_mul(1664525).wrapping_add(1013904223);
             (state >> 16) as i16
         })
         .collect();
-    pcm(&path, 2, &samples);
+    pcm(path, 2, &samples);
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn signed_trajectory_excludes_both_wav_edges_from_the_delta() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("noise.wav");
+    // The last 1024-frame window ends exactly at EOF. Neither latency flush is input.
+    stereo_noise(&path, 4608);
+    let doc = read(signed_trajectory().arg("--wav").arg(&path), 0);
+    let trace = &doc["traces"][0];
+    assert_eq!(trace["total"], 15);
+    assert_eq!(trace["eligible"], 13);
+    assert_eq!(trace["matched"], 13);
+    for i in [0, 14] {
+        let row = &trace["rows"][i];
+        assert_eq!(row["eligible"], false);
+        let reading = &row["reading"];
+        assert_eq!(reading["reference_unavailable"], "truncated");
+        assert_eq!(reading["candidate_unavailable"], "truncated");
+        assert!(reading["delta"].is_null());
+    }
+    close(&trace["rows"][1]["reading"]["delta"], 69., 0.01);
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn wav_trajectory_keeps_unsupported_history_separate_from_residual_windows() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("noise.wav");
+    stereo_noise(&path, 4800);
     let doc = read(
         builds("hidden37", "hidden37")
             .args(["trajectory", "--wav"])

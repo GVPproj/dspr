@@ -82,7 +82,10 @@ floor can still cause `competing_peaks`. For broadband audio use:
 dspr compare "$ref" "$cand" trajectory --wav "$input" --input left --output right --window-frames 2048 --hop-frames 256 --max-lag-frames 2880 --residual --json
 ```
 
-Use `--seed 42` instead of `--wav` for isolated noise. Read `traces` at
+Use `--seed 42` instead of `--wav` for isolated noise. Add `--min-lag-frames -64`
+for leads after each build's own latency removal. In signed trajectories
+(`lag_version: 2`), −17 to +52 means +69 frames. Never realign or bridge
+a prompt collision. Check for truncated windows at both ends. Read `traces` at
 identical timestamps, never pair track IDs. Include matched/eligible/total,
 missing reasons, signed differences and median/p95/worst absolute errors.
 Below 95% eligible coverage don't claim agreement. Inspect both captures

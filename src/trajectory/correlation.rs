@@ -14,11 +14,11 @@ fn radius(distance: f64) -> usize {
 
 impl Options {
     pub(super) fn seed_fft_len(self) -> usize {
-        (SEED + self.max_lag_frames).next_power_of_two()
+        (SEED + self.span()).next_power_of_two()
     }
 
     pub(super) fn source_fft_len(self) -> usize {
-        (self.window_frames + self.max_lag_frames).next_power_of_two()
+        (self.window_frames + self.span()).next_power_of_two()
     }
 
     pub(super) fn refinement_work(self) -> usize {
@@ -55,7 +55,7 @@ impl Search {
         }
     }
 
-    // x includes the real history preceding y. The unpadded dot products
+    // x includes real samples on both sides of y. The unpadded dot products
     // and the overlapping input energies refer to exactly the same frames.
     fn correlations(&mut self, x: &[f32], y: &[f32]) -> Option<impl Fn(usize) -> f64 + '_> {
         let max = x.len() - y.len();
@@ -112,38 +112,49 @@ impl Search {
         // Seed around the center. A full-window constant lag can smear
         // a clean 5 Hz detune at 1 kHz across ten adjacent samples.
         let offset = (output.len() - SEED) / 2;
-        let x = &history[offset..offset + o.max_lag_frames + SEED];
+        let x = &history[offset..offset + o.span() + SEED];
         let y = &output[offset..offset + SEED];
         let Some(at) = self.correlations(x, y) else {
             return Row::missing(frame, Status::Silent);
         };
         let strength = |lag| at(lag).abs();
-        let prompt = score(history, output, 0., 0.);
+        let zero = o.lead();
+        let prompt = score(history, output, zero as f64, 0., o);
         if prompt.correlation.abs() >= 0.25 {
             row.prompt = Some(prompt);
         }
         let mut peaks = Vec::new();
-        for lag in o.min_lag_frames.max(1)..=o.max_lag_frames {
-            let c = strength(lag);
+        // Keep the correlation and interpolation coordinates nonnegative.
+        // A slice fit cannot drift through the prompt into the other lobe.
+        let positive = zero + o.min_lag_frames.max(1) as usize;
+        for bin in (0..zero).chain(positive..=o.span()) {
+            let (lo, hi) = if bin < zero {
+                (0, zero - 1)
+            } else {
+                (positive, o.span())
+            };
+            let c = strength(bin);
+            // The prompt is not a competing seed. On a signed search its
+            // strength must not hide the adjacent bins on either side.
             if c < 0.20
-                || c <= strength(lag - 1)
-                || (lag < o.max_lag_frames && c < strength(lag + 1))
+                || ((bin > lo || zero == 0) && c <= strength(bin - 1))
+                || (bin < hi && c < strength(bin + 1))
             {
                 continue;
             }
-            let mut seed = lag as f64;
-            if lag > o.min_lag_frames.max(1) && lag < o.max_lag_frames {
-                let (left, right) = (strength(lag - 1), strength(lag + 1));
+            let mut seed = bin as f64;
+            if bin > lo && bin < hi {
+                let (left, right) = (strength(bin - 1), strength(bin + 1));
                 seed += 0.5 * (right - left) / ((c - left) + (c - right));
             }
-            peaks.push((c, seed));
+            peaks.push((c, seed, lo, hi));
         }
         peaks.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
         // Refine the same seeds regardless of requested report detail.
         let mut peaks = peaks
             .into_iter()
             .take(super::MAX_PEAKS)
-            .map(|(_, lag)| refine(history, output, lag, o))
+            .map(|(_, seed, lo, hi)| refine(history, output, seed, lo, hi, o))
             .collect::<Vec<_>>();
         peaks.sort_unstable_by(|a, b| b.correlation.abs().total_cmp(&a.correlation.abs()));
         let mut distinct = Vec::<Peak>::new();
@@ -165,6 +176,13 @@ impl Search {
                 });
                 if row.coexisting || row.margin.is_some_and(|m| m < 0.15) {
                     row.status = Status::Ambiguous;
+                } else if zero > 0
+                    && ((row.prompt.is_some() && first.lag_frames.abs() < 2.)
+                        || peaks.get(1).is_some_and(|p| p.correlation.abs() >= 0.32))
+                {
+                    // Adjacent prompt evidence or a second strong match
+                    // too close to count as coexistence cannot identify a path.
+                    row.status = Status::Crossing;
                 } else {
                     row.status = Status::Supported;
                     row.lag_frames = Some(first.lag_frames);
@@ -188,12 +206,12 @@ fn sample(history: &[f32], window: usize, i: usize, lag: f64, slope: f64) -> f64
 
 /// Evaluate an affine lag model using linear interpolation of the measured
 /// input, not a resampled output. Both endpoints must be inside the search.
-fn score(x: &[f32], y: &[f32], lag: f64, slope: f64) -> Peak {
+fn score(x: &[f32], y: &[f32], bin: f64, slope: f64, o: Options) -> Peak {
     let mut xx = 0.;
     let mut yy = 0.;
     let mut xy = 0.;
     for (i, &v) in y.iter().enumerate() {
-        let sample = sample(x, y.len(), i, lag, slope);
+        let sample = sample(x, y.len(), i, bin, slope);
         let v = f64::from(v);
         xy += sample * v;
         xx += sample * sample;
@@ -201,7 +219,7 @@ fn score(x: &[f32], y: &[f32], lag: f64, slope: f64) -> Peak {
     }
     let enough = xx > 1e-12 * y.len() as f64 && yy > 1e-12 * y.len() as f64;
     Peak {
-        lag_frames: lag,
+        lag_frames: o.lag_frames(bin),
         local_slope: slope,
         correlation: if enough {
             (xy / (xx * yy).sqrt()).clamp(-1., 1.)
@@ -213,8 +231,8 @@ fn score(x: &[f32], y: &[f32], lag: f64, slope: f64) -> Peak {
     }
 }
 
-fn refine(x: &[f32], y: &[f32], seed: f64, o: Options) -> Peak {
-    let mut best = score(x, y, seed, 0.);
+fn refine(x: &[f32], y: &[f32], seed: f64, min: usize, max: usize, o: Options) -> Peak {
+    let mut best = score(x, y, seed, 0., o);
     if best.correlation.abs() > 0.995 {
         return best;
     }
@@ -229,10 +247,10 @@ fn refine(x: &[f32], y: &[f32], seed: f64, o: Options) -> Peak {
         let time = (a + len / 2) as f64 - (w / 2) as f64;
         let radius = radius(time);
         let mid = seed.round() as usize;
-        let lo = mid.saturating_sub(radius).max(o.min_lag_frames.max(1));
-        let hi = (mid + radius).min(o.max_lag_frames);
+        let lo = mid.saturating_sub(radius).max(min);
+        let hi = (mid + radius).min(max);
         let at = |lag: usize| {
-            let offset = o.max_lag_frames + a - lag;
+            let offset = x.len() - w + a - lag;
             let mut xy = 0.;
             let mut xx = 0.;
             for (&u, &v) in x[offset..offset + len].iter().zip(&y[a..a + len]) {
@@ -276,8 +294,8 @@ fn refine(x: &[f32], y: &[f32], seed: f64, o: Options) -> Peak {
         let slope = (count * td - t * d) / (count * tt - t * t);
         let lag = (d - t * slope) / count;
         let drift = slope.abs() * w as f64 / 2.;
-        if lag - drift >= o.min_lag_frames.max(1) as f64 && lag + drift <= o.max_lag_frames as f64 {
-            let fit = score(x, y, lag, slope);
+        if lag - drift >= min as f64 && lag + drift <= max as f64 {
+            let fit = score(x, y, lag, slope, o);
             if fit.correlation.abs() > best.correlation.abs() {
                 best = fit;
             }

@@ -122,7 +122,7 @@
 +    ("Selector", 5, 0.0, ParameterFlags_::kIsList),
 +    ("Large List", 512, 0.0, ParameterFlags_::kIsList),
  ];
-@@ -194,3 +308,177 @@
+@@ -194,3 +308,187 @@
 -fn class_id() -> TUID {
 -    uid(0x706C7567, 0x686F7374, 0x44656C61, variant().id())
 +#[derive(Default)]
@@ -250,6 +250,13 @@
 +    (2.0 * unit - 1.0) * 3.0_f64.sqrt() * 0.01
 +}
 +
++// Class ID, physical delay, declared latency. The delay line stays causal.
++const SIGNED_DELAY: Option<(u32, usize, u32)> = match env!("DSPR_DELAY").as_bytes() {
++    b"lead17" => Some((0x79000122, 75, 92)),
++    b"trail52" => Some((0x79000123, 89, 37)),
++    _ => None,
++};
++
 +struct DelayClass {
 +    cid: TUID,
 +    name: &'static str,
@@ -270,6 +277,9 @@
 +    }
 +    if let Some(config) = TAPS {
 +        return vec![class(config.id, name, config.latency, "Fx|Delay")];
++    }
++    if let Some((id, delay, _)) = SIGNED_DELAY {
++        return vec![class(id, name, delay, "Fx|Delay")];
 +    }
 +    match env!("DSPR_DELAY") {
 +        "gain" => vec![class(0x79000108, "plughost test gain", 0, "Fx")],
@@ -302,18 +312,18 @@
 +        }
 +    }
  }
-@@ -200,2 +488,4 @@
+@@ -200,2 +498,4 @@
  fn fail() {
 +    println!("plugin log on stdout");
 +    eprintln!("fixture fault pid={}", std::process::id());
      if matches!(
-@@ -254,2 +544,5 @@
+@@ -254,2 +554,5 @@
  struct Delay<L: Learn = NoLearn> {
 +    generator: bool,
 +    level: Mutex<f64>,
 +    history: Mutex<[ChannelHistory; 2]>,
      mapping_probe: mapping_probe::Probe,
-@@ -303,12 +596,30 @@
+@@ -303,12 +606,30 @@
 -    fn new() -> Delay<L> {
 +    fn has_bus(&self, media: i32, dir: i32) -> bool {
 +        media == MediaTypes_::kAudio as i32
@@ -348,11 +358,11 @@
 -            latency: Mutex::new((LATENCY, 0)),
 +            latency: Mutex::new((delay, 0)),
              unflushed: AtomicU32::new(0),
-@@ -404,2 +715,3 @@
+@@ -404,2 +725,3 @@
                      GAIN => *lock(&self.gain) = value,
 +                    id if LEVEL && id == DISPLAY_ID => *lock(&self.level) = value,
                      PROGRAM => *lock(&self.gain) = program_gain(value),
-@@ -425,5 +737,51 @@
+@@ -425,5 +747,51 @@
      ) {
 +        // On level variants the original per-frame gain is Output Trim.
 +        let mut level = if LEVEL { *lock(&self.level) } else { 1.0 };
@@ -404,7 +414,7 @@
          for (channel, line) in lines.iter_mut().enumerate() {
 +            let state = &mut history[channel];
              // SAFETY: the host passes `frames` samples in each of the bus's channels, which
-@@ -475,3 +833,35 @@
+@@ -475,3 +843,35 @@
 -                line.push_back(value);
 -                *out = from_f64(line.pop_front().unwrap_or_default() * gains[index]);
 +                let frame = block_start + index;
@@ -442,19 +452,19 @@
 +                    _ => delayed,
 +                });
              }
-@@ -532,4 +922,4 @@
+@@ -532,4 +932,4 @@
 -    unsafe fn getBusCount(&self, media: i32, _dir: i32) -> int32 {
 +    unsafe fn getBusCount(&self, media: i32, dir: i32) -> int32 {
          self.queried();
 -        i32::from(media == MediaTypes_::kAudio as i32)
 +        i32::from(self.has_bus(media, dir))
      }
-@@ -538,3 +928,3 @@
+@@ -538,3 +938,3 @@
          self.queried();
 -        if media != MediaTypes_::kAudio as i32 || index != 0 {
 +        if !self.has_bus(media, dir) || index != 0 {
              return kInvalidArgument;
-@@ -579,2 +969,15 @@
+@@ -579,2 +979,15 @@
              let mut latency = lock(&self.latency);
 +            if TIMING || MODULATION.is_some() {
 +                *lock(&self.history) = Default::default();
@@ -470,40 +480,41 @@
 +                latency.1 = 0;
 +            }
              if variant() == Variant::LatencyChange && latency.1 >= LATENCY_CHANGE_AFTER {
-@@ -586,2 +989,6 @@
+@@ -586,2 +999,6 @@
              }
 +            drop(latency);
 +            if was_readonly {
 +                self.metadata_changed();
 +            }
              // Some plugins announce the buses they settle on as they activate.
-@@ -610,2 +1017,4 @@
+@@ -610,2 +1027,4 @@
 -        lock(&self.values)[PROJECT_STATE as usize] = project;
 +        if !LEVEL {
 +            lock(&self.values)[PROJECT_STATE as usize] = project;
 +        }
          *lock(&self.gain) = gain;
-@@ -704,2 +1113,3 @@
+@@ -704,2 +1123,4 @@
      unsafe fn getLatencySamples(&self) -> u32 {
 +        if env!("DSPR_DELAY") == "hidden37" { return 0; }
++        if let Some((_, _, declared)) = SIGNED_DELAY { return declared; }
          match variant() {
-@@ -712,2 +1122,5 @@
+@@ -712,2 +1133,5 @@
      unsafe fn setupProcessing(&self, _setup: *mut ProcessSetup) -> tresult {
 +        if matches!(variant(), Variant::CrashOnDestroy | Variant::LatencyOverflow) {
 +            eprintln!("fixture fault pid={}", std::process::id());
 +        }
          if *lock(&self.gain) == 42.0 {
-@@ -789,3 +1202,3 @@
+@@ -789,3 +1213,3 @@
      unsafe fn getParameterCount(&self) -> int32 {
 -        PARAMETERS.len() as int32
 +        EXPOSED.len() as int32
      }
-@@ -793,3 +1206,3 @@
+@@ -793,3 +1217,3 @@
      unsafe fn getParameterInfo(&self, index: int32, info: *mut ParameterInfo) -> tresult {
 -        let Some(&(title, steps, default, flags)) = PARAMETERS.get(index as usize) else {
 +        let Some(&(title, steps, default, flags)) = EXPOSED.get(index as usize) else {
              return kInvalidArgument;
-@@ -809,3 +1222,12 @@
+@@ -809,3 +1233,12 @@
          copy_wide(title, &mut info.shortTitle);
 -        copy_wide(if index == 0 { "units" } else { "" }, &mut info.units);
 +        let units = if info.id != DISPLAY_ID || COMPRESSOR {
@@ -517,14 +528,14 @@
 +        };
 +        copy_wide(units, &mut info.units);
          info.stepCount = steps;
-@@ -818,2 +1240,6 @@
+@@ -818,2 +1251,6 @@
          info.flags = flags;
 +        if info.id == DISPLAY_ID && ((LEVEL_READONLY && transient(lock(&self.latency).1))
 +            || (LEVEL_GATED && lock(&self.values)[GAIN as usize] == 1.0)) {
 +            info.flags = ParameterFlags_::kIsReadOnly;
 +        }
          kResultOk
-@@ -828,10 +1254,13 @@
+@@ -828,10 +1265,13 @@
 -        if id == PROGRAM {
 +        if id == PROGRAM || (MULTI && matches!(id, SELECTOR | LARGE_LIST)) {
              // SAFETY: the host passes a String128 to fill, or null, which gives `None`.
@@ -543,11 +554,11 @@
 +                _ => copy_wide(["Unity", "Quarter", "Half"][index], string),
 +            }
              return kResultOk;
-@@ -847,2 +1276,2 @@
+@@ -847,2 +1287,2 @@
 -        if id != GAIN {
 +        if id != DISPLAY_ID {
              return kNotImplemented;
-@@ -853,3 +1282,12 @@
+@@ -853,3 +1293,12 @@
          };
 -        copy_wide(&format!("{:.3} units", value * value * 100.0), string);
 +        let (to_plain, _) = conversions(id);
@@ -561,16 +572,16 @@
 +            copy_wide(&format!("{plain:.3}{SUFFIX}"), string);
 +        }
          kResultOk
-@@ -864,2 +1302,2 @@
+@@ -864,2 +1313,2 @@
 -        if id != GAIN || string.is_null() || value.is_null() {
 +        if id != DISPLAY_ID || string.is_null() || value.is_null() {
              return kInvalidArgument;
-@@ -875,3 +1313,3 @@
+@@ -875,3 +1324,3 @@
              .trim()
 -            .strip_suffix(" units")
 +            .strip_suffix(SUFFIX)
              .and_then(|v| v.parse::<f64>().ok())
-@@ -881,7 +1319,8 @@
+@@ -881,7 +1330,8 @@
 -        if !plain.is_finite() || !(0.0..=100.0).contains(&plain) {
 +        let range = if EQ { 100.0..=10000.0 } else if COMPRESSOR { 2.0..=4.0 } else { 0.0..=100.0 };
 +        if !range.contains(&plain) {
@@ -581,7 +592,7 @@
 -            *value = (plain / 100.0).sqrt();
 +            *value = self.plainParamToNormalized(id, plain);
          }
-@@ -891,7 +1330,4 @@
+@@ -891,7 +1341,4 @@
      unsafe fn normalizedParamToPlain(&self, id: ParamID, value: ParamValue) -> ParamValue {
 -        if id == GAIN {
 -            value * value * 100.0
@@ -591,7 +602,7 @@
 +        let (to_plain, _) = conversions(id);
 +        to_plain(value)
      }
-@@ -899,7 +1335,4 @@
+@@ -899,7 +1346,4 @@
      unsafe fn plainParamToNormalized(&self, id: ParamID, value: ParamValue) -> ParamValue {
 -        if id == GAIN {
 -            (value / 100.0).sqrt()
@@ -601,7 +612,7 @@
 +        let (_, to_normalized) = conversions(id);
 +        to_normalized(value)
      }
-@@ -917,2 +1350,11 @@
+@@ -917,2 +1361,11 @@
 -        lock(&self.values).get(id as usize).copied().unwrap_or(0.0)
 +        let value = lock(&self.values).get(id as usize).copied().unwrap_or(0.0);
 +        // A continuous control with a coarser controller readback than its parser.
@@ -614,13 +625,13 @@
 +        }
 +        value
      }
-@@ -945,2 +1387,5 @@
+@@ -945,2 +1398,5 @@
          };
 +        if LEVEL_UNITS && id == GAIN && changed {
 +            self.metadata_changed();
 +        }
          let handler = lock(&self.handler).clone();
-@@ -1023,3 +1468,5 @@
+@@ -1023,3 +1479,5 @@
 -struct Factory;
 -
 +struct Factory {
@@ -628,12 +639,12 @@
 +}
 +
  impl Class for Factory {
-@@ -1040,3 +1487,3 @@
+@@ -1040,3 +1498,3 @@
      unsafe fn countClasses(&self) -> int32 {
 -        1
 +        self.classes.len() as int32
      }
-@@ -1044,11 +1491,11 @@
+@@ -1044,11 +1502,11 @@
      unsafe fn getClassInfo(&self, index: int32, info: *mut PClassInfo) -> tresult {
 -        if index != 0 {
 +        let Some(class) = self.classes.get(index as usize) else {
@@ -649,7 +660,7 @@
 -        copy_c(variant().name(), &mut info.name);
 +        copy_c(class.name, &mut info.name);
          kResultOk
-@@ -1063,12 +1510,13 @@
+@@ -1063,12 +1521,13 @@
          // SAFETY: the host passes a 16-byte class ID.
 -        if unsafe { *(cid as *const TUID) } != class_id() {
 +        let cid = unsafe { *(cid as *const TUID) };
@@ -667,7 +678,7 @@
 -            ComWrapper::new(Delay::<NoLearn>::new()).to_com_ptr::<FUnknown>()
 +            ComWrapper::new(Delay::<NoLearn>::new(class)).to_com_ptr::<FUnknown>()
          };
-@@ -1086,13 +1534,13 @@
+@@ -1086,13 +1545,13 @@
      unsafe fn getClassInfo2(&self, index: int32, info: *mut PClassInfo2) -> tresult {
 -        if index != 0 {
 +        let Some(class) = self.classes.get(index as usize) else {
@@ -686,13 +697,13 @@
 -        copy_c("Fx|Delay", &mut info.subCategories);
 +        copy_c(class.categories, &mut info.subCategories);
          copy_c("plughost", &mut info.vendor);
-@@ -1107,2 +1555,5 @@
+@@ -1107,2 +1566,5 @@
  extern "C" fn bundleEntry(_bundle: *mut c_void) -> bool {
 +    if let Some(path) = std::env::var_os("DSPR_LOAD_SENTINEL") {
 +        return std::fs::write(path, b"loaded\n").is_ok();
 +    }
      true
-@@ -1186,2 +1637,2 @@
+@@ -1186,2 +1648,2 @@
 -    ComWrapper::new(Factory)
 +    ComWrapper::new(Factory { classes: classes() })
          .to_com_ptr::<IPluginFactory>()

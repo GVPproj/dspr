@@ -166,7 +166,10 @@ dspr measure "$plugin" tone --class-id "$class_id" --json
   separately; don't silently pick the threshold that shows more taps.
 - **Between pulses:** `dspr measure "$plugin" trajectory --seed 42 --input left --output right --json`
   excites only left. Replace the seed with `--wav "$input"` to keep both
-  channels. Check the lag gate, window and hop, gaps and competing peaks.
+  channels. If pulse returns are inconclusive, try `--min-lag-frames -64 --max-lag-frames 96`.
+  In `trajectory.lag_version: 2`, negative leads after declared latency
+  removal, not a claim of noncausality. Check both edges, the prompt and
+  competing peaks. Never bridge a zero crossing or count nulls as zero.
   A repeated input can match the prompt; stereo channels can already
   contain a delayed copy. Don't use candidates from `periodic` or
   `indistinguishable` rows as detections. Check routing with isolated noise.

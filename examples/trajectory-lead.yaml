@@ -1,0 +1,12 @@
+version: 1
+plugin: ../target/fixtures/lead17/plughost-test-delay.vst3
+sample_rate_hz: 48000
+tests:
+  - id: steady-lead
+    settle_ms: 50
+    measure_ms: 400
+    signal: {type: noise, color: white, seed: 42, from_hz: 20, to_hz: 23040, level_dbfs_rms: -18}
+    analyze: [trajectory]
+    trajectory: {min_lag_frames: -64, max_lag_frames: 96}
+    expect:
+      trajectory_ratio: {channel: left, target: 1, tolerance: 0.0001}

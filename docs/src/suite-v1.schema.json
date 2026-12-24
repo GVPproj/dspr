@@ -183,7 +183,7 @@
         "input": { "enum": ["mono", "left", "right"] }, "output": { "enum": ["mono", "left", "right"] },
         "window_frames": { "type": "integer", "minimum": 256, "maximum": 8192 },
         "hop_frames": { "type": "integer", "minimum": 1, "maximum": 8192 },
-        "min_lag_frames": { "type": "integer", "minimum": 0, "maximum": 32768 },
+        "min_lag_frames": { "type": "integer", "minimum": -32768, "maximum": 32768 },
         "max_lag_frames": { "type": "integer", "minimum": 1, "maximum": 32768 },
         "candidates": { "type": "integer", "minimum": 1, "maximum": 8 }
       } }

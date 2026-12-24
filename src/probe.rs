@@ -173,10 +173,11 @@ pub enum Single {
         /// Local input file, up to 2,880,000 frames including latency flush.
         path: PathBuf,
     },
-    /// Track delayed copies of seeded broadband noise or an unchanged WAV.
+    /// Track leading or delayed copies of seeded broadband noise or an unchanged WAV.
     ///
     /// Generated stereo excites only the selected input. Correlate complete
     /// windows at one input → output pair, after removing declared latency.
+    /// When pulses are inconclusive, try --min-lag-frames -64 to include leads.
     /// Prompt gain is separate; ambiguous windows never form a trajectory.
     #[command(
         after_help = "Example: dspr measure ./Delay.vst3 trajectory --input left --output right --measure-ms 8000 --json"
@@ -442,6 +443,13 @@ impl Plan {
     }
 
     pub(crate) fn pair(mut self) -> Result<([Self; 2], String), Diagnostic> {
+        if let Some(options) = self.trajectory_plan {
+            // The stimulus is shared, but both searches run and both
+            // captures survive in the comparison report.
+            let mut budget = crate::trajectory::Budget::default();
+            budget.charge(&self, options)?;
+            budget.charge(&self, options)?;
+        }
         let digest = self.source.as_ref().map(|s| s.sample_sha256.clone());
         let input = self.prepare_shared()?;
         let digest = digest.unwrap_or_else(|| sample_sha256(input));

@@ -40,8 +40,12 @@ pub(super) fn segments(rows: &[Row], hop: usize) -> (Vec<Ramp>, Vec<Reset>) {
         while i < rows.len()
             && let Some(lag) = rows[i].lag_frames
         {
-            if polarity(&rows[i]) != polarity(&rows[i - 1])
-                || (lag - rows[i - 1].lag_frames.unwrap()).abs() > 2. + 0.012 * hop as f64
+            // Even when the hop skips zero, the two peaks on either
+            // side of the prompt do not establish a common identity.
+            let prior = rows[i - 1].lag_frames.unwrap();
+            if lag * prior < 0.
+                || polarity(&rows[i]) != polarity(&rows[i - 1])
+                || (lag - prior).abs() > 2. + 0.012 * hop as f64
             {
                 break;
             }
@@ -106,7 +110,9 @@ fn reset(a: &Ramp, b: &Ramp, rows: &[Row], start: usize, hop: usize) -> Option<R
     }
     let sign = rows[start].candidates[0].gain.is_sign_positive();
     let left = &rows[start - distance / hop];
-    if left.lag_frames.is_none() || left.candidates[0].gain.is_sign_positive() != sign {
+    if left.lag_frames? * rows[start].lag_frames? < 0.
+        || left.candidates[0].gain.is_sign_positive() != sign
+    {
         return None;
     }
     if distance > hop {

@@ -174,11 +174,23 @@ dspr compare "$late" "$late" trajectory --seed 73 --input right --output right \
    use starts and retain partial ends. A prompt alone or an ambiguous crossing
    is **not** a supported delayed reading.
 
+To compare a [lead and a delay](trajectory.md#look-on-both-sides-of-zero):
+
+```sh
+b=plughost-test-delay.vst3
+dspr compare "target/fixtures/lead17/$b" "target/fixtures/trail52/$b" trajectory \
+  --min-lag-frames -64 --max-lag-frames 96 --settle-ms 50 --measure-ms 100
+```
+
+Expect **+69 frames** at all 15 centers. The reference is 75 − 92 = −17;
+the candidate is 89 − 37 = +52. Each build loses only its own declared
+latency. The comparison doesn't shift either signal to improve agreement.
+
 Add `--json` for [compare v1](compare-v1.schema.json). `traces` joins each
 input, output `channel` and exact `frame`, never track IDs. Each `reading`
 keeps both values, signed candidate-minus-reference `delta` and missing
 reasons. `total` counts the union of timestamps. `eligible` excludes only
-common derivative endpoints or truncated lag history; missing timestamps,
+common derivative endpoints or shared truncated windows at either edge; missing timestamps,
 weak evidence and ambiguity still count against coverage. `matched` counts
 paired readings. `errors` describes their absolute differences: median,
 nearest-rank p95 and earliest worst frame. No matches means null errors.

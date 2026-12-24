@@ -128,7 +128,8 @@ enum Input {
         #[command(flatten)]
         mapping: Mapping,
     },
-    /// Compare supported delay lags at identical timestamps on seeded noise or --wav.
+    /// Compare supported lags at identical timestamps on seeded noise or --wav.
+    /// A negative minimum includes leads after each build’s own latency removal.
     /// Ambiguous rows remain gaps. Below 95% eligible coverage, exit 2.
     Trajectory {
         #[command(flatten)]

@@ -185,7 +185,13 @@ Preserve null bins, unresolved tracks and missing cycles. The signed prompt
 and return-fraction checks require usable rows, not a cycle. Confirm
 `coverage.ok == coverage.total` and, for the fraction, no unresolved routes.
 
-For [trajectory](trajectory.md) checks verify the input/output pair, gate
+For [trajectory](trajectory.md), a negative `trajectory_plan.min_lag_frames`
+opts into **`trajectory.lag_version: 2`** inside the v1 report. Expect
+`edge_policy: complete_output_full_lag_range` and signed candidate and
+supported lags. Older consumers must opt in to these semantics before
+using negative minima. Nonnegative minima keep the original positive-only
+contract without `lag_version`. Zero belongs only to `prompt`; a null lag is
+not zero. Check the input/output pair, gate
 and `fit_fraction` against the number of fitted observations and total rows.
 Require 95% coverage, one ramp for ratio or two ramps and one bounded reset
 for a jump. A compact measurement omits raw evidence: `compact: true`

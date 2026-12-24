@@ -308,6 +308,11 @@
             "else": { "properties": { "trajectory_plan": false } }
           }, { "$ref": "#/$defs/fft_plan" }, { "$ref": "#/$defs/wav_plan" }, { "$ref": "#/$defs/delay_plan" }]
         },
+        "trajectory_plan": {
+          "if": { "properties": { "trajectory_plan": { "properties": { "min_lag_frames": { "maximum": -1 } } } } },
+          "then": { "properties": { "trajectory": { "required": ["lag_version"] } } },
+          "else": { "properties": { "trajectory": { "properties": { "lag_version": false } } } }
+        },
         "distortion_plan": {
           "$ref": "#/$defs/distortion_tone",
           "if": { "required": ["channels"] },
@@ -1542,13 +1547,24 @@
         "input": { "enum": ["mono", "left", "right"] }, "output": { "enum": ["mono", "left", "right"] },
         "window_frames": { "type": "integer", "minimum": 256, "maximum": 8192 },
         "hop_frames": { "type": "integer", "minimum": 1, "maximum": 8192 },
-        "min_lag_frames": { "type": "integer", "minimum": 0, "maximum": 32768 },
+        "min_lag_frames": { "type": "integer", "minimum": -32768, "maximum": 32768 },
         "max_lag_frames": { "type": "integer", "minimum": 1, "maximum": 32768 },
         "candidates": { "type": "integer", "minimum": 1, "maximum": 8 }
       }
     },
     "frame_index": { "type": "integer", "minimum": 0 },
     "trajectory_capture": {
+      "allOf": [{
+        "if": { "required": ["lag_version"] },
+        "then": { "properties": { "edge_policy": { "const": "complete_output_full_lag_range" } } },
+        "else": { "properties": {
+          "edge_policy": { "const": "complete_output_full_lag_history" },
+          "rows": { "items": { "properties": {
+            "lag_frames": { "exclusiveMinimum": 0 },
+            "candidates": { "items": { "properties": { "lag_frames": { "exclusiveMinimum": 0 } } } }
+          } } }
+        } }
+      }],
       "if": { "required": ["compact"] },
       "then": { "properties": { "rows": { "const": [] } } },
       "else": { "properties": { "rows": { "minItems": 1 } } },
@@ -1559,7 +1575,7 @@
         "removed_frames": { "$ref": "#/$defs/frame_index" },
         "window_frames": { "$ref": "#/$defs/trajectory_plan/properties/window_frames" },
         "hop_frames": { "$ref": "#/$defs/trajectory_plan/properties/hop_frames" },
-        "lag_step_frames": { "const": 1 }, "edge_policy": { "const": "complete_output_full_lag_history" },
+        "lag_step_frames": { "const": 1 }, "lag_version": { "const": 2 }, "edge_policy": { "type": "string" },
         "supported": { "type": "integer", "minimum": 0, "maximum": 16384 },
         "fit_fraction": { "type": "number", "minimum": 0, "maximum": 1 },
         "total": { "type": "integer", "minimum": 1, "maximum": 16384 },
@@ -1594,11 +1610,11 @@
       "required": ["frame", "status", "prompt", "candidates", "margin", "coexisting", "lag_frames"],
       "properties": {
         "frame": { "$ref": "#/$defs/frame_index" },
-        "status": { "enum": ["supported", "truncated", "weak", "silent", "non_finite", "prompt_only", "periodic", "indistinguishable", "ambiguous", "crossing"] },
+        "status": { "enum": ["supported", "truncated", "weak", "silent", "non_finite", "prompt_only", "periodic", "indistinguishable", "insufficient_lookahead", "ambiguous", "crossing"] },
         "prompt": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/trajectory_peak", "properties": { "lag_frames": { "const": 0 } } }] },
-        "candidates": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/trajectory_peak" } },
+        "candidates": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/trajectory_peak", "properties": { "lag_frames": { "not": { "const": 0 } } } } },
         "margin": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
-        "coexisting": { "type": "boolean" }, "lag_frames": { "type": ["number", "null"], "exclusiveMinimum": 0 }
+        "coexisting": { "type": "boolean" }, "lag_frames": { "type": ["number", "null"], "minimum": -32768, "maximum": 32768, "not": { "const": 0 } }
       },
       "if": { "properties": { "status": { "const": "supported" } } },
       "then": { "properties": { "lag_frames": { "type": "number" }, "candidates": { "minItems": 1 }, "coexisting": { "const": false } } },
@@ -1608,7 +1624,7 @@
       "type": "object", "additionalProperties": false,
       "required": ["lag_frames", "correlation", "gain", "support_frames", "local_slope"],
       "properties": {
-        "lag_frames": { "type": "number", "minimum": 0 },
+        "lag_frames": { "type": "number", "minimum": -32768, "maximum": 32768 },
         "correlation": { "type": "number", "minimum": -1, "maximum": 1 },
         "gain": { "type": "number" }, "support_frames": { "type": "integer", "minimum": 256 },
         "local_slope": { "type": "number" }

@@ -66,12 +66,51 @@ plotting. A mono noise suite with `analyze: [response, trajectory]`, `fft`
 and `trajectory` settings saves both plots from the same render. For two builds,
 [compare trajectories and windowed nulls](compare.md) from the same pair of renders.
 
+## Look on both sides of zero
+
+If [motion](motion.md) finds usable pulses but no distinct delayed return,
+the moving peak might arrive **before** the compensated prompt. Repeat with
+continuous noise and a negative minimum. For example:
+
+```sh
+b=plughost-test-delay.vst3
+dspr measure "target/fixtures/lead17/$b" trajectory --settle-ms 50 --measure-ms 400 \
+  --min-lag-frames -64 --max-lag-frames 96 --artifacts target/lead-plot
+dspr test examples/trajectory-lead.yaml
+```
+
+At 48 kHz the fixture delays the signal by 75 frames and declares 92.
+After dspr removes those 92 frames once, expect **−17 frames** (output
+leads input), starting at input frame **2912**. This is a causal delay,
+not evidence that the plugin predicted its input. Positive lag means
+output trails input. The default gate remains **+1 to +2048**. Choose a
+minimum down to −32768 and a maximum from 1 to 32768. Keep the gate narrow
+enough to see the motion in the plot. The same flags work with `--wav` and
+[compare](compare.md).
+
+Expect **71 of 72** supported windows here. The last complete output window
+ends at the input end. It would need 64 more input frames to test the
+whole gate. A latency flush cannot supply them. The suite below checks
+a steady ratio (1 ± 0.0001), not the size of the lead.
+
+```yaml
+{{#include ../../examples/trajectory-lead.yaml}}
+```
+
+The plot shows the prompt
+separately when detected; hover a peak for the input frame and lag.
+At a merge, inspect the candidates but leave the gap. Even a hop that
+skips from one sign to the other cannot prove a single path, slope or reset.
+
 ## What a reading supports
 
 - Windows start at measurement start. The timestamp is the start plus half
   the window (rounded down), in absolute input frames. Incomplete final
   windows are omitted. Earlier real input, including settling, supplies lag
-  history. Without enough history the row is `truncated`, not padded.
+  history. Negative lags need later real input too. Missing either edge
+  makes the row `truncated`, not padded or wrapped. At least one window
+  must support the whole gate. A match requiring more lead than declared
+  latency at frame resolution is `insufficient_lookahead`, not scored.
 - The search uses normalized cross-correlation at integer lags on the
   central 256 frames. A local fit over four slices can recover a peak smeared
   by motion. Full-window correlation and signed gain use the actual input
@@ -83,6 +122,8 @@ and `trajectory` settings saves both plots from the same render. For two builds,
   competitors and unresolved crossings leave gaps. A delayed match needs
   absolute correlation ≥0.30 and a margin ≥0.15 when there is an alternative.
   Two separated peaks ≥0.32 are competing evidence, not two identified voices.
+  In a signed search, a second peak ≥0.32 too close to separate, or a match
+  less than two frames from a detected prompt, also leaves a gap.
   `coexistence` gives first and last centers where both were observed. Their
   difference is **not** a proven crossfade duration: one window can straddle
   an abrupt switch. Limiting reported candidates does not force a winner.
@@ -92,8 +133,8 @@ and `trajectory` settings saves both plots from the same render. For two builds,
   `periodic`. A stereo WAV can also contain its own delay: if R is L delayed
   by 37 frames, passing R through unchanged does not prove L → R routing.
   A copy on the other input makes the route `indistinguishable`.
-  Both checks compare full source windows at every integer lag from zero
-  through the maximum, including lags below the search minimum. Squared
+  Both checks compare full source windows at every integer lag from
+  the minimum or zero (whichever is smaller) through the maximum. Squared
   normalized correlation ≥0.999 counts as a copy regardless of gain or
   polarity. Inspect retained candidates, but don't score them. Check routing
   independently with isolated noise.
@@ -110,6 +151,7 @@ and `trajectory` settings saves both plots from the same render. For two builds,
   before comparing. A wider search costs more; increase the hop or shorten
   the capture if preflight rejects the work or report size. The limit of
   16384 windows, 49152 reported candidates and 8 million input frames is
-  shared across trajectory cases in a suite. The search also bounds FFT
+  shared across trajectory cases in a suite. A comparison charges both
+  builds against one budget. The search also bounds FFT
   sizes and refinement work, including a full-window search for
   each active input.

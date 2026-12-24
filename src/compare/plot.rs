@@ -177,7 +177,11 @@ fn write_time(
             Row {
                 channel: t.channel,
                 metric: format!("{} input · {}", t.input, t.metric.label()),
-                unit: "",
+                unit: if t.metric == super::TraceMetric::TrajectoryLagFrames {
+                    "frames"
+                } else {
+                    ""
+                },
                 samples: t
                     .rows
                     .iter()
@@ -361,7 +365,11 @@ fn panel(out: &mut impl Write, row: &Row<'_>, axis: Axis, view: Panel) -> io::Re
         let t = f64::from(i) / 4.;
         let x = 440. * t;
         let value = start + (end - start) * t;
-        let label = tick(if log { 10_f64.powf(value) } else { value });
+        let label = if row.unit == "frames" {
+            value.to_string()
+        } else {
+            tick(if log { 10_f64.powf(value) } else { value })
+        };
         writeln!(
             out,
             r##"<path stroke="#e6edf2" d="M{x} 0V148"/><text x="{x}" y="169" text-anchor="middle">{label}</text>"##
@@ -435,6 +443,18 @@ fn panel(out: &mut impl Write, row: &Row<'_>, axis: Axis, view: Panel) -> io::Re
             .filter_map(|&(x, r)| read(r).filter(|v| v.is_finite()).map(|level| (x, level)))
             .peekable();
         if samples.peek().is_none() {
+            return Ok(());
+        }
+        if row.unit == "frames" {
+            let radius = width as f64 / 2.;
+            for (frame, level) in samples {
+                let x = position(frame);
+                let y = 148. * (1. - fraction(level, (lo, hi)));
+                writeln!(
+                    out,
+                    r#"<circle class="{class}" cx="{x:.3}" cy="{y:.3}" r="{radius}" fill="{color}"><title>Frame {frame}: {class} {level:+.2} frames</title></circle>"#
+                )?;
+            }
             return Ok(());
         }
         write!(
