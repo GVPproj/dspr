@@ -595,6 +595,23 @@
       "type": "object", "additionalProperties": false, "required": ["start", "end"],
       "properties": { "start": { "type": "integer", "minimum": 1 }, "end": { "type": "integer", "minimum": 2 } }
     },
+    "band_minimum": {
+      "description": "Smallest of nine linear output magnitudes (before input normalization). Exact ties use the lowest frequency.",
+      "type": "object", "additionalProperties": false, "required": ["frequency_hz", "magnitude"],
+      "properties": {
+        "frequency_hz": { "type": "number", "exclusiveMinimum": 0 },
+        "magnitude": { "type": "number", "minimum": 0 }
+      }
+    },
+    "band_support": {
+      "description": "A band is supported at or above floor, four times the largest linear bound. Exact ties prefer the first source listed.",
+      "type": "object", "additionalProperties": false, "required": ["floor", "floor_source", "low", "high"],
+      "properties": {
+        "floor": { "type": "number", "exclusiveMinimum": 0 },
+        "floor_source": { "enum": ["threshold", "subthreshold_sum", "roundoff"] },
+        "low": { "$ref": "#/$defs/band_minimum" }, "high": { "$ref": "#/$defs/band_minimum" }
+      }
+    },
     "gated_packet": {
       "type": "object", "additionalProperties": false,
       "required": ["channel", "lag_frames", "energy", "low_db", "high_db", "unavailable"],
@@ -602,16 +619,17 @@
         "channel": { "enum": ["left", "right"] }, "lag_frames": { "$ref": "#/$defs/gate_lags" },
         "energy": { "type": ["number", "null"], "exclusiveMinimum": 0 },
         "low_db": { "type": ["number", "null"] }, "high_db": { "type": ["number", "null"] },
+        "support": { "description": "Null only when the packet itself is unavailable. Older v1 reports omit this field." },
         "unavailable": { "enum": [null, "weak_band", "weak", "invalid_audio", "capture_limit", "overlap", "truncated", "no_return"] }
       },
       "if": { "properties": { "unavailable": { "enum": [null, "weak_band"] } } },
       "then": {
-        "properties": { "energy": { "type": "number" } },
+        "properties": { "energy": { "type": "number" }, "support": { "$ref": "#/$defs/band_support" } },
         "if": { "properties": { "low_db": { "type": "number" }, "high_db": { "type": "number" } } },
         "then": { "properties": { "unavailable": { "type": "null" } } },
         "else": { "properties": { "unavailable": { "const": "weak_band" } } }
       },
-      "else": { "properties": { "energy": { "type": "null" }, "low_db": { "type": "null" }, "high_db": { "type": "null" } } }
+      "else": { "properties": { "energy": { "type": "null" }, "low_db": { "type": "null" }, "high_db": { "type": "null" }, "support": { "type": "null" } } }
     },
     "delay_plan": {
       "dependentSchemas": {

@@ -14,6 +14,8 @@ pub struct Options {
     pub preview_thresholds: Vec<f32>,
     /// Inspect an isolated return, even if ringing. Half-open frame lags from the
     /// impulse, e.g. left:right:4790:4900. Up to 256; no overlap per path.
+    /// Shows each band's minimum linear magnitude, its frequency (Hz) and
+    /// the required floor (4× the largest of threshold, subthreshold sum and roundoff).
     /// Missing energy or bands exit 2. Never used for feedback fits.
     #[arg(long = "gate", value_name = "INPUT:OUTPUT:START:END")]
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -185,7 +187,7 @@ impl Delay {
                 .gates
                 .iter()
                 .filter(|g| g.input == input)
-                .map(|gate| gate.measure(self, &capture, samples))
+                .map(|gate| gate.measure(self, rate, &capture, samples))
                 .collect(),
         }));
         capture

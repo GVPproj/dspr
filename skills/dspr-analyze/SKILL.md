@@ -115,8 +115,12 @@ dspr measure "$plugin" tone --class-id "$class_id" --json
   For an isolated ringing cluster, `--gate left:right:4790:4900` requests
   a half-open interval in frames from the impulse. Choose bounds from
   `cluster.gate` minus `stimulus_frame`. Check `delay.details.gates` for
-  energy, supported bands and reasons, not a new repeat or fit. Use
-  `dspr-compare` to pair individual returns across effects.
+  energy, supported bands and reasons, not a new repeat or fit. For
+  `weak_band`, report the affected `support.low` or `support.high` minimum
+  (`magnitude`, `frequency_hz`) against the linear `support.floor` and
+  `floor_source`. Extra subthreshold samples can raise the floor. Don't
+  silently resize gates or change the primary threshold; previews only
+  rerun detection. Use `dspr-compare` to pair individual returns across effects.
 - **Step:** for DC rejection compare signed changes, not just steady levels.
   Keep pre-roll, band and hold fixed. Settling starts at final band entry.
 - **Envelope:** compare static gains first. Match detector, windows, levels,

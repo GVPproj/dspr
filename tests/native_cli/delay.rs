@@ -31,7 +31,83 @@ fn explicit_gate_does_not_short_circuit_the_other_excitation_or_change_feedback(
             assert_eq!(doc["error"]["kind"], "unavailable_gate");
             assert_eq!(reading["unavailable"], "no_return");
             assert!(reading["energy"].is_null());
+            assert_eq!(reading.get("support"), Some(&Value::Null));
+            let mut bad = doc.clone();
+            bad["captures"][0]["delay"]["details"]["gates"][0]["support"] = json!({
+                "floor": 0.1, "floor_source": "threshold",
+                "low": {"frequency_hz": 750, "magnitude": 1},
+                "high": {"frequency_hz": 12000, "magnitude": 1}
+            });
+            assert!(!measure::MEASURE.is_valid(&bad));
         }
+    }
+}
+
+pub(super) fn assert_support_text(text: &str, support: &Value) {
+    let floor = support["floor"].as_f64().unwrap();
+    let source = support["floor_source"].as_str().unwrap();
+    assert!(
+        text.contains(&format!("linear floor {floor:.6e} ({source})")),
+        "{text}"
+    );
+    for band in ["low", "high"] {
+        let magnitude = support[band]["magnitude"].as_f64().unwrap();
+        let hz = support[band]["frequency_hz"].as_f64().unwrap();
+        assert!(
+            text.contains(&format!("{band} min {magnitude:.6e} at {hz} Hz")),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn wider_gate_explains_a_weak_high_band_without_changing_detection_or_fit() {
+    let mut previous = None;
+    for (end, exit, source, floor, minimum) in [
+        (144008, 0, "threshold", 4e-6, 4.170935e-6),
+        (144020, 2, "subthreshold_sum", 4.311038e-6, 3.282250e-6),
+    ] {
+        let mut cmd = Command::new(DSPR);
+        cmd.args([
+            "measure",
+            &fixture("ping-pong"),
+            "delay",
+            "--measure-ms",
+            "3100",
+            "--threshold",
+            "0.000001",
+            "--preview-thresholds",
+            "0.001",
+            "--gate",
+            &format!("left:right:144000:{end}"),
+        ]);
+        let text = run(&mut cmd, exit);
+        let doc: Value = serde_json::from_str(&run(cmd.arg("--json"), exit)).unwrap();
+        measure::MEASURE.validate(&doc).unwrap();
+        let d = &doc["captures"][0]["delay"];
+        let gate = &d["details"]["gates"][0];
+        assert_eq!(d["returns"].as_array().unwrap().len(), 12);
+        assert_eq!(
+            d["details"]["previews"][0]["returns"]
+                .as_array()
+                .unwrap()
+                .len(),
+            9
+        );
+        let timeline = (&d["returns"], &d["fit"]);
+        if let Some((returns, fit)) = previous {
+            assert_eq!(timeline, (&returns, &fit));
+        }
+        previous = Some((d["returns"].clone(), d["fit"].clone()));
+        assert!(gate["energy"].is_number() && gate["low_db"].is_number());
+        assert_eq!(gate["high_db"].is_null(), exit == 2);
+        let s = &gate["support"];
+        assert_eq!(s["floor_source"], source);
+        assert!((s["floor"].as_f64().unwrap() - floor).abs() < 1e-12);
+        assert_eq!(s["high"]["frequency_hz"], 18000.);
+        assert!((s["high"]["magnitude"].as_f64().unwrap() - minimum).abs() < 1e-12);
+        assert_support_text(&text, s);
     }
 }
 

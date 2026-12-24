@@ -74,6 +74,7 @@ pub struct Gated {
     pub energy: Option<f64>,
     pub low_db: Option<f64>,
     pub high_db: Option<f64>,
+    pub support: Option<super::BandSupport>,
     pub unavailable: Option<GateProblem>,
 }
 
@@ -116,6 +117,7 @@ impl Gate {
     pub(super) fn measure(
         &self,
         pulse: Delay,
+        rate: u32,
         capture: &Capture,
         samples: [Option<&[f32]>; 2],
     ) -> Gated {
@@ -125,16 +127,18 @@ impl Gate {
             energy: None,
             low_db: None,
             high_db: None,
+            support: None,
             unavailable: None,
         };
         match self.packet(pulse, capture, samples) {
             Err(reason) => result.unavailable = Some(reason),
             Ok(packet) => {
-                let (energy, low, high) = readings(packet, pulse);
-                result.energy = Some(energy);
-                result.low_db = low;
-                result.high_db = high;
-                if low.is_none() || high.is_none() {
+                let measured = readings(packet, pulse, rate);
+                result.support = Some(measured.support);
+                result.energy = Some(measured.energy);
+                result.low_db = measured.low_db;
+                result.high_db = measured.high_db;
+                if result.low_db.is_none() || result.high_db.is_none() {
                     result.unavailable = Some(GateProblem::WeakBand);
                 }
             }

@@ -68,6 +68,10 @@ packets visible. A partial comparison exits 2, not a match. For isolated
 ringing, add e.g. `--gate left:right:4790:4900` only after checking the
 impulse-relative bounds. Report `delay.gates` energy and supported bands
 separately; never use a gate to clear a rejection or infer feedback.
+For `weak_band`, check `delay.details.gates[].support` under both
+`points[].reference` and `points[].candidate`. Quote each side's minimum
+magnitude and Hz against its own linear floor and source. Keep missing
+deltas null; null support means no measurable packet.
 
 For signed pitch deviations use `compare "$ref" "$cand" modulation`.
 For pulses use `motion --input left` and repeat with right. The peak-only
