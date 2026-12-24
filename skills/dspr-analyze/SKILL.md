@@ -170,6 +170,8 @@ dspr measure "$plugin" tone --class-id "$class_id" --json
   In `trajectory.lag_version: 2`, negative leads after declared latency
   removal, not a claim of noncausality. Check both edges, the prompt and
   competing peaks. Never bridge a zero crossing or count nulls as zero.
+  Compact signed `trajectory.readings` gives the first and last supported
+  centers, not evidence that the path continued between them.
   A repeated input can match the prompt; stereo channels can already
   contain a delayed copy. Don't use candidates from `periodic` or
   `indistinguishable` rows as detections. Check routing with isolated noise.

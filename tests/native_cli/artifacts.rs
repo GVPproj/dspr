@@ -18,6 +18,14 @@ pub(super) fn capture(cmd: &mut Command, dir: &Path, exit: i32, schema: &str) ->
     (report, settings)
 }
 
+pub(super) fn assert_title(plot: &roxmltree::Document<'_>, title: &str) {
+    assert!(
+        plot.descendants()
+            .any(|n| n.has_tag_name("title") && n.text() == Some(title)),
+        "missing {title}"
+    );
+}
+
 pub(super) const TEST: &str = include_str!("../../docs/src/test-v1.schema.json");
 const MEASURE: &str = include_str!("../../docs/src/measure-v1.schema.json");
 const CURVE: &str = include_str!("../../docs/src/curve-v1.schema.json");

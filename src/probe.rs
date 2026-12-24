@@ -984,8 +984,7 @@ impl Analysis {
     /// Discard raw rows only after all plots and checks have consumed them.
     pub fn compact_traces(&mut self) {
         if let Some(c) = &mut self.trajectory {
-            c.compact = true;
-            c.rows.clear();
+            c.compact();
         }
         if let Some(c) = &mut self.modulation {
             for o in &mut c.outputs {

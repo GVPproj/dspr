@@ -28,6 +28,18 @@ impl Options {
     }
 }
 
+struct Seed {
+    strength: f64,
+    bin: f64,
+    min: usize,
+    max: usize,
+}
+
+// A scaled or inverted copy accounts for essentially all the window energy.
+fn is_copy(correlation: f64) -> bool {
+    correlation.powi(2) >= 0.999
+}
+
 pub(super) struct Search {
     forward: Arc<dyn Fft<f64>>,
     inverse: Arc<dyn Fft<f64>>,
@@ -104,7 +116,7 @@ impl Search {
     pub fn has_copy(&mut self, history: &[f32], selected: &[f32], skip: Option<usize>) -> bool {
         let max = history.len() - selected.len();
         self.correlations(history, selected)
-            .is_some_and(|at| (0..=max).any(|lag| Some(lag) != skip && at(lag).powi(2) >= 0.999))
+            .is_some_and(|at| (0..=max).any(|lag| Some(lag) != skip && is_copy(at(lag))))
     }
 
     pub fn row(&mut self, frame: usize, history: &[f32], output: &[f32], o: Options) -> Row {
@@ -143,18 +155,25 @@ impl Search {
                 continue;
             }
             let mut seed = bin as f64;
-            if bin > lo && bin < hi {
+            // A perfect integer match needs no interpolation. Unequal
+            // neighbors could otherwise push it past the lookahead limit.
+            if bin > lo && bin < hi && (zero == 0 || c < 1. - 1e-12) {
                 let (left, right) = (strength(bin - 1), strength(bin + 1));
                 seed += 0.5 * (right - left) / ((c - left) + (c - right));
             }
-            peaks.push((c, seed, lo, hi));
+            peaks.push(Seed {
+                strength: c,
+                bin: seed,
+                min: lo,
+                max: hi,
+            });
         }
-        peaks.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+        peaks.sort_unstable_by(|a, b| b.strength.total_cmp(&a.strength));
         // Refine the same seeds regardless of requested report detail.
         let mut peaks = peaks
             .into_iter()
             .take(super::MAX_PEAKS)
-            .map(|(_, seed, lo, hi)| refine(history, output, seed, lo, hi, o))
+            .map(|seed| refine(history, output, seed, o))
             .collect::<Vec<_>>();
         peaks.sort_unstable_by(|a, b| b.correlation.abs().total_cmp(&a.correlation.abs()));
         let mut distinct = Vec::<Peak>::new();
@@ -174,14 +193,22 @@ impl Search {
                 row.coexisting = peaks.iter().skip(1).any(|p| {
                     p.correlation.abs() >= 0.32 && (p.lag_frames - first.lag_frames).abs() >= 3.
                 });
-                if row.coexisting || row.margin.is_some_and(|m| m < 0.15) {
-                    row.status = Status::Ambiguous;
+                if zero > 0 && row.prompt.as_ref().is_some_and(|p| is_copy(p.correlation)) {
+                    // A prompt alone also matches sidelobes of the input's
+                    // autocorrelation, even if the gate excludes their mirror.
+                    row.reject(Status::PromptOnly);
                 } else if zero > 0
-                    && ((row.prompt.is_some() && first.lag_frames.abs() < 2.)
-                        || peaks.get(1).is_some_and(|p| p.correlation.abs() >= 0.32))
+                    && row.prompt.is_some()
+                    && peaks
+                        .iter()
+                        .any(|p| p.lag_frames.abs() < 2. && p.correlation.abs() >= 0.30)
                 {
-                    // Adjacent prompt evidence or a second strong match
-                    // too close to count as coexistence cannot identify a path.
+                    // A prompt collision must not become a mixed reset window
+                    // just because there is also a more distant competitor.
+                    row.status = Status::Crossing;
+                } else if row.coexisting || row.margin.is_some_and(|m| m < 0.15) {
+                    row.status = Status::Ambiguous;
+                } else if zero > 0 && peaks.get(1).is_some_and(|p| p.correlation.abs() >= 0.32) {
                     row.status = Status::Crossing;
                 } else {
                     row.status = Status::Supported;
@@ -231,8 +258,9 @@ fn score(x: &[f32], y: &[f32], bin: f64, slope: f64, o: Options) -> Peak {
     }
 }
 
-fn refine(x: &[f32], y: &[f32], seed: f64, min: usize, max: usize, o: Options) -> Peak {
-    let mut best = score(x, y, seed, 0., o);
+fn refine(x: &[f32], y: &[f32], seed: Seed, o: Options) -> Peak {
+    let Seed { bin, min, max, .. } = seed;
+    let mut best = score(x, y, bin, 0., o);
     if best.correlation.abs() > 0.995 {
         return best;
     }
@@ -246,7 +274,7 @@ fn refine(x: &[f32], y: &[f32], seed: f64, min: usize, max: usize, o: Options) -
         let a = (2 * part + 1) * w / (2 * SLICES) - len / 2;
         let time = (a + len / 2) as f64 - (w / 2) as f64;
         let radius = radius(time);
-        let mid = seed.round() as usize;
+        let mid = bin.round() as usize;
         let lo = mid.saturating_sub(radius).max(min);
         let hi = (mid + radius).min(max);
         let at = |lag: usize| {

@@ -60,7 +60,7 @@ fn signed_trajectory_removes_declared_latency_on_each_isolated_channel() {
 #[test]
 #[ignore = "requires native fixtures"]
 fn signed_lags_require_an_explicit_gate_and_version_and_zero_stays_prompt_only() {
-    let default = measure::json_report(
+    let mut default = measure::json_report(
         Command::new(DSPR).args(["measure", LEAD, "trajectory", "--measure-ms", "100"]),
         0,
     );
@@ -68,6 +68,10 @@ fn signed_lags_require_an_explicit_gate_and_version_and_zero_stays_prompt_only()
     assert_eq!(default["trajectory_plan"]["max_lag_frames"], 2048);
     assert!(default["trajectory"].get("lag_version").is_none());
     assert_eq!(default["trajectory"]["supported"], 0);
+    let status = &mut default["trajectory"]["rows"][0]["status"];
+    assert_ne!(*status, "supported");
+    *status = "insufficient_lookahead".into();
+    assert!(!measure::MEASURE.is_valid(&default));
 
     let doc = measure::json_report(&mut signed_measure(LEAD, "left"), 0);
     assert_eq!(doc["trajectory"]["lag_version"], 2);
@@ -84,24 +88,49 @@ fn signed_lags_require_an_explicit_gate_and_version_and_zero_stays_prompt_only()
     }
 }
 
+fn single_signed_window() -> Command {
+    let mut cmd = Command::new(DSPR);
+    cmd.args([
+        "measure",
+        LEAD,
+        "trajectory",
+        "--settle-ms",
+        "50",
+        "--measure-ms",
+        "25",
+    ])
+    .args(SIGNED_GATE);
+    cmd
+}
+
 #[test]
 #[ignore = "requires native fixtures"]
 fn a_single_signed_window_prints_the_measured_center_even_without_a_fit() {
-    let text = run(
-        Command::new(DSPR)
-            .args([
-                "measure",
-                LEAD,
-                "trajectory",
-                "--settle-ms",
-                "50",
-                "--measure-ms",
-                "25",
-            ])
-            .args(SIGNED_GATE),
-        0,
-    );
+    let text = run(&mut single_signed_window(), 0);
     assert!(text.contains("frame 2912: -17.00 frames"), "{text}");
+}
+
+fn assert_compact_lead(t: &Value, frames: &[u64]) {
+    assert_eq!(t["compact"], true);
+    assert_eq!(t["rows"], json!([]));
+    let readings = t["readings"].as_array().unwrap();
+    assert_eq!(readings.len(), frames.len());
+    for (reading, &frame) in readings.iter().zip(frames) {
+        assert_eq!(reading["frame"], frame);
+        assert!(
+            (reading["lag_frames"].as_f64().unwrap() + 17.).abs() < 0.01,
+            "{reading}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn a_single_signed_window_keeps_one_compact_reading_without_a_fit() {
+    let doc = measure::json_report(single_signed_window().arg("--compact"), 0);
+    let t = &doc["trajectory"];
+    assert_eq!(t["supported"], 1);
+    assert_compact_lead(t, &[2912]);
 }
 
 #[test]
@@ -119,8 +148,7 @@ fn signed_trajectory_keeps_the_lead_in_compact_fits_and_plot_points() {
     assert_eq!(plan["max_lag_frames"], 96);
     assert_eq!(settings["points"][0]["trajectory_plan"], *plan);
     let t = &doc["trajectory"];
-    assert_eq!(t["compact"], true);
-    assert_eq!(t["rows"], json!([]));
+    assert_compact_lead(t, &[2912, 6496]);
     let ramp = &t["ramps"][0];
     assert_eq!(ramp["observations"], 15);
     for key in ["first_lag_frames", "last_lag_frames"] {
@@ -136,12 +164,7 @@ fn signed_trajectory_keeps_the_lead_in_compact_fits_and_plot_points() {
         "missing negative lag tick"
     );
     for frame in [2912, 6496] {
-        let title = format!("Frame {frame}: -17.00 frames");
-        assert!(
-            plot.descendants()
-                .any(|n| n.has_tag_name("title") && n.text() == Some(&title)),
-            "missing {title}"
-        );
+        artifacts::assert_title(&plot, &format!("Frame {frame}: -17.00 frames"));
     }
 }
 

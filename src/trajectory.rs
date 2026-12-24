@@ -266,9 +266,9 @@ impl Options {
                 row.reject(Status::Indistinguishable);
             } else if let Some(lag) = row.lag_frames {
                 // The raw output cannot have seen input beyond the declared
-                // lookahead. Check the earliest lag of the fit at frame resolution.
+                // lookahead, even at the earliest point of a fractional fit.
                 let drift = row.candidates[0].local_slope.abs() * (w.len() / 2) as f64;
-                if (lag - drift).round() < -(latency as f64) {
+                if lag - drift < -(latency as f64) {
                     row.reject(Status::InsufficientLookahead);
                 }
             }
@@ -279,7 +279,16 @@ impl Options {
         // persisted. Keep all measured peaks, but don't name a winner.
         let mut previous = None;
         for i in 0..rows.len() {
-            if !rows[i].coexisting {
+            let row = &rows[i];
+            // Close competitors can merge too, even when too near to
+            // report a resolved coexistence span.
+            let close_pair = self.lead() > 0
+                && matches!(row.status, Status::Ambiguous | Status::Crossing)
+                && row
+                    .candidates
+                    .get(1)
+                    .is_some_and(|p| p.correlation.abs() >= 0.32);
+            if !row.coexisting && !close_pair {
                 continue;
             }
             if let Some(left) = previous
@@ -312,6 +321,7 @@ impl Options {
         }
         Capture {
             compact: false,
+            readings: Vec::new(),
             coexistence,
             fit_fraction: ramps.iter().map(|r| r.observations).sum::<usize>() as f64
                 / rows.len() as f64,
@@ -353,11 +363,21 @@ pub struct Capture {
     pub total: usize,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub compact: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub readings: Vec<Reading>,
     pub rows: Vec<Row>,
     pub ramps: Vec<Ramp>,
     pub resets: Vec<Reset>,
     pub coexistence: Vec<Span>,
 }
+
+/// First and last supported centers retained in compact signed captures.
+#[derive(Debug, Serialize)]
+pub struct Reading {
+    pub frame: usize,
+    pub lag_frames: f64,
+}
+
 /// Centers of consecutive windows with two resolved competing peaks, not
 /// endpoints of a presumed physical crossfade.
 #[derive(Debug, Serialize)]
@@ -387,21 +407,34 @@ impl Capture {
         }
     }
 
+    fn endpoints(&self) -> impl Iterator<Item = Reading> {
+        let mut readings = self.rows.iter().filter_map(|r| {
+            Some(Reading {
+                frame: r.frame,
+                lag_frames: r.lag_frames?,
+            })
+        });
+        [readings.next(), readings.next_back()]
+            .into_iter()
+            .flatten()
+    }
+
+    pub(crate) fn compact(&mut self) {
+        if self.lag_version.is_some() && !self.compact {
+            self.readings = self.endpoints().collect();
+        }
+        self.compact = true;
+        self.rows.clear();
+    }
+
     pub(crate) fn print(&self) {
         println!(
             "  trajectory {} → {}: {}/{} supported windows (hop {} frames)",
             self.input, self.output, self.supported, self.total, self.hop_frames
         );
         if self.lag_version.is_some() {
-            let mut readings = self
-                .rows
-                .iter()
-                .filter_map(|r| Some((r.frame, r.lag_frames?)));
-            for (frame, lag) in [readings.next(), readings.next_back()]
-                .into_iter()
-                .flatten()
-            {
-                println!("    input frame {frame}: {lag:+.2} frames");
+            for Reading { frame, lag_frames } in self.endpoints() {
+                println!("    input frame {frame}: {lag_frames:+.2} frames");
             }
         }
         for r in &self.ramps {

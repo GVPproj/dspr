@@ -42,6 +42,7 @@ pub enum Command {
         #[command(flatten)]
         settings: crate::probe::Options,
         /// With --json omit raw modulation, motion or trajectory rows after plotting.
+        /// Signed trajectories retain the first and last supported readings.
         #[arg(long, global = true)]
         compact: bool,
         /// Include the per-channel signed pitch summary alongside raw modulation points in JSON.

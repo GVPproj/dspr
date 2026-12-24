@@ -261,11 +261,7 @@ fn trajectory_plot_identifies_each_reading_at_its_exact_input_frame() {
         for role in ["reference", "candidate", "delta"] {
             let value = row["reading"][role].as_f64().unwrap();
             let title = format!("Frame {}: {role} {value:+.2} frames", row["frame"]);
-            assert!(
-                plot.descendants()
-                    .any(|n| n.has_tag_name("title") && n.text() == Some(&title)),
-                "{title}"
-            );
+            artifacts::assert_title(&plot, &title);
         }
     }
 }

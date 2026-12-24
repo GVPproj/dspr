@@ -195,7 +195,10 @@ not zero. Check the input/output pair, gate
 and `fit_fraction` against the number of fitted observations and total rows.
 Require 95% coverage, one ramp for ratio or two ramps and one bounded reset
 for a jump. A compact measurement omits raw evidence: `compact: true`
-marks the cleared point or row array, not a silent signal.
+marks the cleared point or row array, not a silent signal. For compact signed
+trajectories with support, `trajectory.readings` retains the first and last
+supported `{frame, lag_frames}` pairs (just one for a single supported center).
+These are measurements, not fitted ramp endpoints.
 
 Validate parsed YAML, not its source text. Keep schemas together under their
 original filenames so relative `$ref` links work offline. See the

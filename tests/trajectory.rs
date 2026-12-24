@@ -173,9 +173,8 @@ fn overlapping_prompt_and_leading_lobes_keep_both_readings_but_no_identity() {
     }
 }
 
-#[test]
-fn a_sign_change_between_centers_cannot_establish_motion_or_a_reset_across_prompt() {
-    let p = plan(
+fn signed_blocks() -> Plan {
+    plan(
         48000,
         127,
         Options {
@@ -185,7 +184,49 @@ fn a_sign_change_between_centers_cannot_establish_motion_or_a_reset_across_promp
             hop_frames: 256,
             ..Default::default()
         },
-    );
+    )
+}
+
+#[test]
+fn signed_prompt_collision_cannot_bound_a_reset() {
+    let p = signed_blocks();
+    let start = p.measurement.start;
+    let c = observe(p, |x, i| {
+        let block = i.saturating_sub(start) / 256;
+        match block {
+            0..=3 => x[i + 6 - block],
+            4 => x[i] + x[i + 1] + x[i + 20],
+            5..=8 => x[i + 24 - block],
+            _ => 0.,
+        }
+    });
+    assert_eq!(c.ramps.len(), 2);
+    let collision = &c.rows[4];
+    assert!(collision.prompt.is_some() && collision.coexisting);
+    assert!(c.resets.is_empty(), "{:?}", c.resets);
+    assert_eq!(collision.status, dspr::trajectory::Status::Crossing);
+}
+
+#[test]
+fn signed_close_competitors_leave_a_gap_when_they_merge() {
+    let p = signed_blocks();
+    let start = p.measurement.start;
+    let c = observe(p, |x, i| match i.saturating_sub(start) / 256 {
+        0 | 2 => x[i + 18] + x[i + 16],
+        1 => 2. * x[i + 17],
+        _ => 0.,
+    });
+    for i in [0, 2] {
+        assert!(!c.rows[i].coexisting && c.rows[i].candidates.len() >= 2);
+    }
+    assert_eq!(c.supported, 0, "{:?}", c.rows[1]);
+    assert_eq!(c.rows[1].status, dspr::trajectory::Status::Crossing);
+    assert!((c.rows[1].candidates[0].lag_frames + 17.).abs() < 0.01);
+}
+
+#[test]
+fn a_sign_change_between_centers_cannot_establish_motion_or_a_reset_across_prompt() {
+    let p = signed_blocks();
     let start = p.measurement.start;
     let crossing = start + 32 * 256;
     for jump in [4, 12] {
@@ -224,6 +265,34 @@ fn signed_comparison_pairs_only_supported_centers_after_each_latency_removal() {
     for r in &sparse.rows[2..7] {
         assert_eq!(r.reading.candidate_unavailable, Some("missing_timestamp"));
         assert!(r.reading.delta.is_none());
+    }
+}
+
+#[test]
+fn signed_lookahead_distinguishes_an_exact_match_from_a_fractional_overrun() {
+    let p = signed_plan();
+    let input = p.input(8).unwrap();
+    let x = &input[0];
+    for fraction in [0., 0.35] {
+        let mut output = vec![vec![0.; x.len() + 8]; 2];
+        for (y, pair) in output[0].iter_mut().zip(x.windows(2)) {
+            *y = pair[0] + fraction * (pair[1] - pair[0]);
+        }
+        let c = analyze_channels(&p, &input, &output, 8, 0)
+            .unwrap()
+            .trajectory
+            .unwrap();
+        for row in &c.rows[..71] {
+            if fraction == 0. {
+                assert!((row.lag_frames.unwrap() + 8.).abs() < 0.01);
+            } else {
+                assert_eq!(
+                    row.status,
+                    dspr::trajectory::Status::InsufficientLookahead,
+                    "{row:?}"
+                );
+            }
+        }
     }
 }
 
@@ -499,6 +568,32 @@ fn wav_route(left: &[f32], right: &[f32], gate: Options, delay: Delay) -> Captur
     inputs[1][1] += 0.1;
     assert!(analyze_channels(&p, &inputs, &output, latency, 0).is_err());
     c
+}
+
+#[test]
+fn signed_prompt_only_wav_does_not_score_an_autocorrelation_lobe() {
+    let mut x = [0.; 1536];
+    x[768] = 1.;
+    x[776] = 0.5;
+    let gate = Options {
+        min_lag_frames: -64,
+        max_lag_frames: 4,
+        ..Default::default()
+    };
+    let c = wav_route(
+        &[0.; 1536],
+        &x,
+        gate,
+        Delay {
+            declared: 92,
+            physical: 92,
+        },
+    );
+    let r = &c.rows[1];
+    assert_eq!(r.prompt.as_ref().unwrap().correlation, 1.);
+    assert_eq!(r.candidates[0].lag_frames, -8.);
+    assert_eq!(r.status, dspr::trajectory::Status::PromptOnly);
+    assert_eq!(c.supported, 0);
 }
 
 #[test]

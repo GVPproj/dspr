@@ -97,8 +97,10 @@ a steady ratio (1 ± 0.0001), not the size of the lead.
 {{#include ../../examples/trajectory-lead.yaml}}
 ```
 
-The plot shows the prompt
-separately when detected; hover a peak for the input frame and lag.
+The plot shows the prompt separately when detected; hover a peak for the
+input frame and lag. With `--compact --json`, `trajectory.readings` keeps
+the first and last supported input frames and their measured lags, even
+without a fit. A single reading appears once; no support omits the field.
 At a merge, inspect the candidates but leave the gap. Even a hop that
 skips from one sign to the other cannot prove a single path, slope or reset.
 
@@ -109,8 +111,9 @@ skips from one sign to the other cannot prove a single path, slope or reset.
   windows are omitted. Earlier real input, including settling, supplies lag
   history. Negative lags need later real input too. Missing either edge
   makes the row `truncated`, not padded or wrapped. At least one window
-  must support the whole gate. A match requiring more lead than declared
-  latency at frame resolution is `insufficient_lookahead`, not scored.
+  must support the whole gate. If any part of the fitted window leads by
+  more than the declared latency, even by a fraction of a frame, the match
+  is `insufficient_lookahead`, not scored.
 - The search uses normalized cross-correlation at integer lags on the
   central 256 frames. A local fit over four slices can recover a peak smeared
   by motion. Full-window correlation and signed gain use the actual input
@@ -123,7 +126,10 @@ skips from one sign to the other cannot prove a single path, slope or reset.
   absolute correlation ≥0.30 and a margin ≥0.15 when there is an alternative.
   Two separated peaks ≥0.32 are competing evidence, not two identified voices.
   In a signed search, a second peak ≥0.32 too close to separate, or a match
-  less than two frames from a detected prompt, also leaves a gap.
+  less than two frames from a detected prompt, also leaves a gap. A prompt
+  collision cannot bound a reset. If the prompt alone explains the output
+  (squared correlation ≥0.999), other peaks may just be the input matching
+  itself. Inspect the candidates; don't count them as returns.
   `coexistence` gives first and last centers where both were observed. Their
   difference is **not** a proven crossfade duration: one window can straddle
   an abrupt switch. Limiting reported candidates does not force a winner.
