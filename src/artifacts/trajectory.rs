@@ -11,9 +11,11 @@ pub(super) fn write(
 ) -> io::Result<()> {
     let plan = &report.plan;
     let frames = &plan.measurement;
-    let max = plan.trajectory_plan.unwrap().max_lag_frames;
+    let gate = plan.trajectory_plan.unwrap();
+    let min = f64::from(gate.min_lag_frames.min(0));
+    let max = gate.max_lag_frames as f64;
     let x = |i: usize| 88. + 760. * (i - frames.start) as f64 / frames.len() as f64;
-    let y = |d: f64| 390. - 258. * d / max as f64;
+    let y = |d: f64| 390. - 258. * (d - min) / (max - min);
     let name = label(&report.plugin.name);
     writeln!(
         out,
@@ -32,8 +34,16 @@ pub(super) fn write(
         c.supported,
         c.total
     )?;
+    if min < 0. {
+        writeln!(
+            out,
+            r##"<text x="28" y="106">Negative leads · positive trails · green: prompt at zero</text>
+<path d="M88 {}h760" stroke="#709982"/>"##,
+            y(0.)
+        )?;
+    }
     for i in 0..=4 {
-        let delay = max as f64 * f64::from(i) / 4.;
+        let delay = min + (max - min) * f64::from(i) / 4.;
         let py = y(delay);
         writeln!(
             out,
@@ -50,6 +60,14 @@ pub(super) fn write(
     }
     for row in &c.rows {
         let px = x(row.frame);
+        if min < 0. && row.prompt.is_some() {
+            writeln!(
+                out,
+                r##"<circle cx="{px:.2}" cy="{:.2}" r="2" fill="#19704a"><title>Frame {}: prompt</title></circle>"##,
+                y(0.),
+                row.frame
+            )?;
+        }
         for p in row.candidates.iter().filter(|p| p.correlation.abs() >= 0.3) {
             let color = if Some(p.lag_frames) == row.lag_frames {
                 "#1767a9"
@@ -58,8 +76,10 @@ pub(super) fn write(
             };
             writeln!(
                 out,
-                r#"<circle cx="{px:.2}" cy="{:.2}" r="2" fill="{color}"/>"#,
-                y(p.lag_frames)
+                r#"<circle cx="{px:.2}" cy="{:.2}" r="2" fill="{color}"><title>Frame {}: {:.2} frames</title></circle>"#,
+                y(p.lag_frames),
+                row.frame,
+                p.lag_frames
             )?;
         }
     }

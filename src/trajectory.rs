@@ -74,10 +74,11 @@ pub struct Options {
     /// Center spacing, 1 frame through one window.
     #[arg(long, default_value_t = Options::default().hop_frames)]
     pub hop_frames: usize,
-    /// First delayed lag to search (zero is always inspected separately).
-    #[arg(long, default_value_t = Options::default().min_lag_frames)]
-    pub min_lag_frames: usize,
-    /// Last delayed lag to search, at most 32768 frames.
+    /// First lag (≥ −32768). Negative = output leads input after declared
+    /// latency removal; positive = trails. Zero is a separate prompt.
+    #[arg(long, allow_negative_numbers = true, default_value_t = Options::default().min_lag_frames)]
+    pub min_lag_frames: i32,
+    /// Last lag (1–32768). Each window needs real input for the entire range.
     #[arg(long, default_value_t = Options::default().max_lag_frames)]
     pub max_lag_frames: usize,
     /// Retain 1–8 competing peaks per window. Does not relax ambiguity checks.
@@ -158,6 +159,24 @@ impl Options {
         usize::from(matches!(self.output, Some(Channel::Right)))
     }
 
+    /// Real input required after each window. FFT bin zero compares
+    /// against the latest source window; bin `lead` is the prompt.
+    fn lead(self) -> usize {
+        self.min_lag_frames.min(0).unsigned_abs() as usize
+    }
+
+    fn span(self) -> usize {
+        self.max_lag_frames + self.lead()
+    }
+
+    fn lag_frames(self, bin: f64) -> f64 {
+        bin - self.lead() as f64
+    }
+
+    fn nearest_bin(self, lag_frames: f64) -> usize {
+        (lag_frames.round() + self.lead() as f64) as usize
+    }
+
     pub(crate) fn validate(self, plan: &Plan) -> Result<(), Diagnostic> {
         if !matches!(plan.probe, Probe::Wav | Probe::Noise(_)) || plan.trajectory_plan.is_some() {
             return Err(invalid("trajectory requires one noise or WAV reference"));
@@ -182,17 +201,19 @@ impl Options {
         if !(256..=8192).contains(&w)
             || !(1..=w).contains(&h)
             || !(1..=32768).contains(&max)
-            || min > max
+            || !(-32768..=max as i32).contains(&min)
             || !(1..=MAX_PEAKS).contains(&candidates)
         {
             return Err(invalid(
-                "expected window 256–8192, 1 ≤ hop ≤ window, 0 ≤ min lag ≤ max lag ≤ 32768 and 1–8 candidates",
+                "expected window 256–8192, 1 ≤ hop ≤ window, −32768 ≤ min lag ≤ max lag (1–32768) and 1–8 candidates",
             ));
         }
-        let rows = plan.measurement.len().saturating_sub(w) / h + 1;
-        if plan.measurement.len() < w || plan.measurement.start + (rows - 1) * h < max {
+        // The first grid point with enough history must also have room
+        // for the entire leading side of the gate, before the input ends.
+        let first = max.saturating_sub(plan.measurement.start).div_ceil(h) * h;
+        if first + w + self.lead() > plan.measurement.len() {
             return Err(invalid(
-                "allow a full window with enough preceding input for max lag",
+                "allow a full window with enough input before and after it for the lag range",
             ));
         }
         Budget::default().charge(plan, self)
@@ -225,24 +246,31 @@ impl Options {
                 return Row::missing(frame, Status::Truncated);
             };
             let offset = w.start - plan.measurement.start;
-            let history = &x[start..w.end];
+            let end = w.end + self.lead();
+            let Some(history) = x.get(start..end) else {
+                return Row::missing(frame, Status::Truncated);
+            };
             let mut row = search.row(frame, history, &output[offset..offset + w.len()], self);
             if row.status == Status::Silent {
                 return row;
             }
-            let lag = row
-                .candidates
-                .first()
-                .map_or(0, |p| p.lag_frames.round() as usize);
-            let selected = &x[w.start - lag..w.end - lag];
+            let bin = self.nearest_bin(row.candidates.first().map_or(0., |p| p.lag_frames));
+            let selected = &x[end - bin - w.len()..end - bin];
             // A real echo can produce two strong output peaks. Check for
             // copies in the input instead, before inferring coexistence.
-            if single_carrier(selected) || sources.has_copy(history, selected, Some(lag)) {
+            if single_carrier(selected) || sources.has_copy(history, selected, Some(bin)) {
                 row.reject(Status::Periodic);
             } else if let Some(other) = other
-                && sources.has_copy(&other[start..w.end], selected, None)
+                && sources.has_copy(&other[start..end], selected, None)
             {
                 row.reject(Status::Indistinguishable);
+            } else if let Some(lag) = row.lag_frames {
+                // The raw output cannot have seen input beyond the declared
+                // lookahead, even at the earliest point of a fractional fit.
+                let drift = row.candidates[0].local_slope.abs() * (w.len() / 2) as f64;
+                if lag - drift < -(latency as f64) {
+                    row.reject(Status::InsufficientLookahead);
+                }
             }
             row
         })
@@ -251,7 +279,16 @@ impl Options {
         // persisted. Keep all measured peaks, but don't name a winner.
         let mut previous = None;
         for i in 0..rows.len() {
-            if !rows[i].coexisting {
+            let row = &rows[i];
+            // Close competitors can merge too, even when too near to
+            // report a resolved coexistence span.
+            let close_pair = self.lead() > 0
+                && matches!(row.status, Status::Ambiguous | Status::Crossing)
+                && row
+                    .candidates
+                    .get(1)
+                    .is_some_and(|p| p.correlation.abs() >= 0.32);
+            if !row.coexisting && !close_pair {
                 continue;
             }
             if let Some(left) = previous
@@ -284,6 +321,7 @@ impl Options {
         }
         Capture {
             compact: false,
+            readings: Vec::new(),
             coexistence,
             fit_fraction: ramps.iter().map(|r| r.observations).sum::<usize>() as f64
                 / rows.len() as f64,
@@ -295,7 +333,12 @@ impl Options {
             window_frames: self.window_frames,
             hop_frames: self.hop_frames,
             lag_step_frames: 1,
-            edge_policy: "complete_output_full_lag_history",
+            lag_version: (self.lead() > 0).then_some(2),
+            edge_policy: if self.lead() > 0 {
+                "complete_output_full_lag_range"
+            } else {
+                "complete_output_full_lag_history"
+            },
             supported,
             total: rows.len(),
             rows,
@@ -311,17 +354,30 @@ pub struct Capture {
     pub window_frames: usize,
     pub hop_frames: usize,
     pub lag_step_frames: usize,
+    /// Absent for the original positive-only trajectory contract.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lag_version: Option<u8>,
     pub edge_policy: &'static str,
     pub supported: usize,
     pub fit_fraction: f64,
     pub total: usize,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub compact: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub readings: Vec<Reading>,
     pub rows: Vec<Row>,
     pub ramps: Vec<Ramp>,
     pub resets: Vec<Reset>,
     pub coexistence: Vec<Span>,
 }
+
+/// First and last supported centers retained in compact signed captures.
+#[derive(Debug, Serialize)]
+pub struct Reading {
+    pub frame: usize,
+    pub lag_frames: f64,
+}
+
 /// Centers of consecutive windows with two resolved competing peaks, not
 /// endpoints of a presumed physical crossfade.
 #[derive(Debug, Serialize)]
@@ -351,11 +407,36 @@ impl Capture {
         }
     }
 
+    fn endpoints(&self) -> impl Iterator<Item = Reading> {
+        let mut readings = self.rows.iter().filter_map(|r| {
+            Some(Reading {
+                frame: r.frame,
+                lag_frames: r.lag_frames?,
+            })
+        });
+        [readings.next(), readings.next_back()]
+            .into_iter()
+            .flatten()
+    }
+
+    pub(crate) fn compact(&mut self) {
+        if self.lag_version.is_some() && !self.compact {
+            self.readings = self.endpoints().collect();
+        }
+        self.compact = true;
+        self.rows.clear();
+    }
+
     pub(crate) fn print(&self) {
         println!(
             "  trajectory {} → {}: {}/{} supported windows (hop {} frames)",
             self.input, self.output, self.supported, self.total, self.hop_frames
         );
+        if self.lag_version.is_some() {
+            for Reading { frame, lag_frames } in self.endpoints() {
+                println!("    input frame {frame}: {lag_frames:+.2} frames");
+            }
+        }
         for r in &self.ramps {
             println!(
                 "    {}–{}: {:.2} → {:.2} frames, ratio {:.6}, fit RMS {:.3} frames",
@@ -381,6 +462,7 @@ impl Capture {
 pub enum Status {
     Crossing,
     Indistinguishable,
+    InsufficientLookahead,
     Periodic,
     Supported,
     Truncated,

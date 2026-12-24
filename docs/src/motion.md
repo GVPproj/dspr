@@ -33,6 +33,8 @@ open "$out"/*/case-1-motion.svg
   window instead: at 187.5 Hz/bin the teeth are too close to resolve.
 
 For a moving delay between pulses, [track a continuous broadband signal](trajectory.md).
+If no delayed return resolves, [search both sides of zero](trajectory.md#look-on-both-sides-of-zero)
+before concluding that the path is missing.
 Use `--compact --json` for coverage and fits without the raw motion rows.
 
 ## Which input feeds this return?

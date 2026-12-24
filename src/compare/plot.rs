@@ -49,6 +49,7 @@ struct Row<'a> {
     channel: &'static str,
     metric: String,
     unit: &'static str,
+    trajectory: bool,
     samples: Vec<(f64, &'a Reading)>,
 }
 
@@ -72,6 +73,7 @@ fn rows(kind: Kind, data: Data<'_>) -> Vec<Row<'_>> {
             channel,
             metric: metric.into(),
             unit: "dB",
+            trajectory: false,
             samples,
         });
     }
@@ -81,6 +83,7 @@ fn rows(kind: Kind, data: Data<'_>) -> Vec<Row<'_>> {
                 channel,
                 metric,
                 unit,
+                trajectory: false,
                 samples,
             })
         };
@@ -178,6 +181,7 @@ fn write_time(
                 channel: t.channel,
                 metric: format!("{} input · {}", t.input, t.metric.label()),
                 unit: "",
+                trajectory: t.metric == super::TraceMetric::TrajectoryLagFrames,
                 samples: t
                     .rows
                     .iter()
@@ -235,6 +239,7 @@ fn write_time(
                     channel,
                     metric: "Output RMS (linear)".into(),
                     unit: "",
+                    trajectory: false,
                     samples: data.iter().map(|(x, r)| (*x, r)).collect(),
                 },
                 "Window start (input frame)",
@@ -361,7 +366,11 @@ fn panel(out: &mut impl Write, row: &Row<'_>, axis: Axis, view: Panel) -> io::Re
         let t = f64::from(i) / 4.;
         let x = 440. * t;
         let value = start + (end - start) * t;
-        let label = tick(if log { 10_f64.powf(value) } else { value });
+        let label = if row.trajectory {
+            value.to_string()
+        } else {
+            tick(if log { 10_f64.powf(value) } else { value })
+        };
         writeln!(
             out,
             r##"<path stroke="#e6edf2" d="M{x} 0V148"/><text x="{x}" y="169" text-anchor="middle">{label}</text>"##
@@ -435,6 +444,18 @@ fn panel(out: &mut impl Write, row: &Row<'_>, axis: Axis, view: Panel) -> io::Re
             .filter_map(|&(x, r)| read(r).filter(|v| v.is_finite()).map(|level| (x, level)))
             .peekable();
         if samples.peek().is_none() {
+            return Ok(());
+        }
+        if row.trajectory {
+            let radius = width as f64 / 2.;
+            for (frame, level) in samples {
+                let x = position(frame);
+                let y = 148. * (1. - fraction(level, (lo, hi)));
+                writeln!(
+                    out,
+                    r#"<circle class="{class}" cx="{x:.3}" cy="{y:.3}" r="{radius}" fill="{color}"><title>Frame {frame}: {class} {level:+.2} frames</title></circle>"#
+                )?;
+            }
             return Ok(());
         }
         write!(

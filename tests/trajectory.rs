@@ -32,6 +32,290 @@ fn observe(plan: Plan, sample: impl Fn(&[f32], usize) -> f32) -> Capture {
         .unwrap()
 }
 
+fn signed_plan() -> Plan {
+    plan(
+        48000,
+        127,
+        Options {
+            min_lag_frames: -64,
+            max_lag_frames: 96,
+            ..Default::default()
+        },
+    )
+}
+
+struct Delay {
+    declared: usize,
+    physical: usize,
+}
+
+const LEAD: Delay = Delay {
+    declared: 92,
+    physical: 75,
+};
+const TRAIL: Delay = Delay {
+    declared: 37,
+    physical: 89,
+};
+
+impl Delay {
+    // Raw host time; no negative indexing or synthetic future samples.
+    fn render(&self, source: &[f32]) -> Vec<Vec<f32>> {
+        let mut output = vec![vec![0.; source.len() + self.declared]; 2];
+        for (y, &x) in output[0][self.physical..].iter_mut().zip(source) {
+            *y = x;
+        }
+        output
+    }
+
+    fn analyze(&self, p: &Plan) -> dspr::probe::Analysis {
+        let input = p.input(self.declared as u32).unwrap();
+        let output = self.render(&input[0]);
+        analyze_channels(p, &input, &output, self.declared, 0).unwrap()
+    }
+}
+
+#[test]
+fn causal_lead_uses_real_input_after_the_window_not_the_latency_flush() {
+    let p = signed_plan();
+    let c = LEAD.analyze(&p).trajectory.unwrap();
+    assert_eq!((c.removed_frames, c.supported, c.total), (92, 71, 72));
+    for (i, r) in c.rows.iter().enumerate() {
+        assert_eq!(r.frame, 2912 + 256 * i);
+        if i == 71 {
+            assert_eq!(r.status, dspr::trajectory::Status::Truncated);
+            assert!(r.candidates.is_empty() && r.lag_frames.is_none());
+        } else {
+            assert!((r.lag_frames.unwrap() + 17.).abs() < 0.25, "{r:?}");
+            assert!(r.prompt.is_none());
+        }
+    }
+}
+
+#[test]
+fn a_sweep_through_prompt_preserves_the_gap_not_a_splice_or_a_continuous_fit() {
+    let p = signed_plan();
+    let input = p.input(92).unwrap();
+    let x = &input[0];
+    let lag = |i: usize| (i as f64 - 10080.) / 200.;
+    for dry in [0., 0.6] {
+        let mut output = vec![vec![0.; x.len() + 92]; 2];
+        for (i, sample) in output[0][92..].iter_mut().enumerate() {
+            let t = i as f64 - lag(i);
+            let j = t.floor() as usize;
+            *sample = dry * x[i] + x[j] + t.fract() as f32 * (x[j + 1] - x[j]);
+        }
+        let c = analyze_channels(&p, &input, &output, 92, 0)
+            .unwrap()
+            .trajectory
+            .unwrap();
+        assert!(c.supported >= 65, "{dry}: {}", c.supported);
+        let center = &c.rows[28];
+        assert_eq!(center.frame, 10080);
+        assert!(
+            center.prompt.is_some() && center.lag_frames.is_none(),
+            "{center:?}"
+        );
+        assert!(c.resets.is_empty());
+        assert_eq!(c.ramps.len(), 2, "{:?}", c.ramps);
+        assert!(c.ramps[0].last_frame < center.frame && c.ramps[1].first_frame > center.frame);
+        for r in &c.rows[..71] {
+            if lag(r.frame).abs() >= 4. {
+                assert!((r.lag_frames.unwrap() - lag(r.frame)).abs() <= 1., "{r:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn competing_returns_on_opposite_sides_of_prompt_are_not_a_supported_trace() {
+    let c = observe(signed_plan(), |x, i| {
+        x.get(i + 17).copied().unwrap_or_default() + x[i.saturating_sub(52)]
+    });
+    assert_eq!(c.supported, 0);
+    assert!(c.ramps.is_empty() && c.resets.is_empty());
+    for r in &c.rows[..71] {
+        assert!(r.coexisting && r.lag_frames.is_none(), "{r:?}");
+        for expected in [-17., 52.] {
+            assert!(
+                r.candidates
+                    .iter()
+                    .any(|p| (p.lag_frames - expected).abs() <= 1.)
+            );
+        }
+    }
+}
+
+#[test]
+fn unequal_returns_one_frame_either_side_of_zero_do_not_resolve_a_winner() {
+    let c = observe(signed_plan(), |x, i| {
+        x.get(i + 1).copied().unwrap_or_default() + 0.65 * x[i.saturating_sub(1)]
+    });
+    for r in &c.rows[..71] {
+        assert!(r.lag_frames.is_none() && r.candidates.len() >= 2, "{r:?}");
+        assert!(r.candidates[..2].iter().all(|p| p.lag_frames.abs() == 1.));
+    }
+    assert!(c.ramps.is_empty() && c.resets.is_empty());
+}
+
+#[test]
+fn overlapping_prompt_and_leading_lobes_keep_both_readings_but_no_identity() {
+    for (dry, wet) in [(0.5, 1.), (1., 0.5)] {
+        let c = observe(signed_plan(), |x, i| {
+            dry * x[i] + wet * x.get(i + 1).copied().unwrap_or_default()
+        });
+        for r in &c.rows[..71] {
+            assert!(r.prompt.is_some() && r.lag_frames.is_none(), "{r:?}");
+            assert_eq!(r.status, dspr::trajectory::Status::Crossing, "{r:?}");
+            assert_eq!(r.candidates[0].lag_frames, -1.);
+        }
+        assert!(c.ramps.is_empty() && c.resets.is_empty());
+    }
+}
+
+fn signed_blocks() -> Plan {
+    plan(
+        48000,
+        127,
+        Options {
+            min_lag_frames: -64,
+            max_lag_frames: 96,
+            window_frames: 256,
+            hop_frames: 256,
+            ..Default::default()
+        },
+    )
+}
+
+#[test]
+fn signed_prompt_collision_cannot_bound_a_reset() {
+    let p = signed_blocks();
+    let start = p.measurement.start;
+    let c = observe(p, |x, i| {
+        let block = i.saturating_sub(start) / 256;
+        match block {
+            0..=3 => x[i + 6 - block],
+            4 => x[i] + x[i + 1] + x[i + 20],
+            5..=8 => x[i + 24 - block],
+            _ => 0.,
+        }
+    });
+    assert_eq!(c.ramps.len(), 2);
+    let collision = &c.rows[4];
+    assert!(collision.prompt.is_some() && collision.coexisting);
+    assert!(c.resets.is_empty(), "{:?}", c.resets);
+    assert_eq!(collision.status, dspr::trajectory::Status::Crossing);
+}
+
+#[test]
+fn signed_close_competitors_leave_a_gap_when_they_merge() {
+    let p = signed_blocks();
+    let start = p.measurement.start;
+    let c = observe(p, |x, i| match i.saturating_sub(start) / 256 {
+        0 | 2 => x[i + 18] + x[i + 16],
+        1 => 2. * x[i + 17],
+        _ => 0.,
+    });
+    for i in [0, 2] {
+        assert!(!c.rows[i].coexisting && c.rows[i].candidates.len() >= 2);
+    }
+    assert_eq!(c.supported, 0, "{:?}", c.rows[1]);
+    assert_eq!(c.rows[1].status, dspr::trajectory::Status::Crossing);
+    assert!((c.rows[1].candidates[0].lag_frames + 17.).abs() < 0.01);
+}
+
+#[test]
+fn a_sign_change_between_centers_cannot_establish_motion_or_a_reset_across_prompt() {
+    let p = signed_blocks();
+    let start = p.measurement.start;
+    let crossing = start + 32 * 256;
+    for jump in [4, 12] {
+        let c = observe(p.clone(), |x, i| {
+            let step = i.saturating_sub(start) as isize / 256;
+            let lag = step - 34 + if i >= crossing { jump } else { 0 };
+            0.5 * x[i]
+                + x.get(i.wrapping_add_signed(-lag))
+                    .copied()
+                    .unwrap_or_default()
+        });
+        assert!(c.resets.is_empty(), "{:?}", c.resets);
+        assert_eq!(c.ramps.len(), 2, "{:?}", c.ramps);
+        assert!(c.ramps[0].last_frame < crossing && c.ramps[1].first_frame > crossing);
+    }
+}
+
+#[test]
+fn signed_comparison_pairs_only_supported_centers_after_each_latency_removal() {
+    use dspr::compare::compare_traces;
+    let p = signed_plan();
+    let a = LEAD.analyze(&p);
+    let mut b = TRAIL.analyze(&p);
+    let pairs = &compare_traces(&a, &b).unwrap()[0];
+    assert_eq!((pairs.total, pairs.eligible, pairs.matched), (72, 71, 71));
+    assert!(pairs.coverage_ok);
+    for (i, row) in pairs.rows[..71].iter().enumerate() {
+        assert_eq!(row.frame, 2912 + i * 256);
+        assert!((row.reading.delta.unwrap() - 69.).abs() <= 0.25);
+    }
+    assert!(!pairs.rows[71].eligible && pairs.rows[71].reading.delta.is_none());
+    b.trajectory.as_mut().unwrap().rows.drain(2..7);
+    let sparse = &compare_traces(&a, &b).unwrap()[0];
+    assert!(!sparse.coverage_ok);
+    assert_eq!(sparse.matched, 66);
+    for r in &sparse.rows[2..7] {
+        assert_eq!(r.reading.candidate_unavailable, Some("missing_timestamp"));
+        assert!(r.reading.delta.is_none());
+    }
+}
+
+#[test]
+fn signed_lookahead_distinguishes_an_exact_match_from_a_fractional_overrun() {
+    let p = signed_plan();
+    let input = p.input(8).unwrap();
+    let x = &input[0];
+    for fraction in [0., 0.35] {
+        let mut output = vec![vec![0.; x.len() + 8]; 2];
+        for (y, pair) in output[0].iter_mut().zip(x.windows(2)) {
+            *y = pair[0] + fraction * (pair[1] - pair[0]);
+        }
+        let c = analyze_channels(&p, &input, &output, 8, 0)
+            .unwrap()
+            .trajectory
+            .unwrap();
+        for row in &c.rows[..71] {
+            if fraction == 0. {
+                assert!((row.lag_frames.unwrap() + 8.).abs() < 0.01);
+            } else {
+                assert_eq!(
+                    row.status,
+                    dspr::trajectory::Status::InsufficientLookahead,
+                    "{row:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_match_beyond_declared_lookahead_is_evidence_not_a_supported_route() {
+    // Simulate an impossible observation by pairing a 17-frame advance
+    // with only 8 frames of latency. Do not clamp the lag or score it.
+    let p = signed_plan();
+    let input = p.input(8).unwrap();
+    let mut output = vec![vec![0.; input[0].len() + 8]; 2];
+    output[0][..input[0].len() - 9].copy_from_slice(&input[0][9..]);
+    let a = analyze_channels(&p, &input, &output, 8, 0).unwrap();
+    let c = a.trajectory.as_ref().unwrap();
+    assert_eq!(c.supported, 0);
+    assert!((c.rows[0].candidates[0].lag_frames + 17.).abs() < 0.25);
+    let trace = &dspr::compare::compare_traces(&a, &a).unwrap()[0];
+    assert_eq!(
+        trace.rows[0].reading.reference_unavailable,
+        Some("insufficient_lookahead")
+    );
+    assert!(!trace.coverage_ok && trace.errors.is_none());
+}
+
 #[test]
 fn isolated_noise_requires_the_channel_interface_and_measured_stimulus() {
     let p = plan(
@@ -225,6 +509,21 @@ fn stereo_wav(left: &[f32], right: &[f32]) -> Capture {
 }
 
 fn wav_capture(left: &[f32], right: &[f32], max_lag_frames: usize, lag: usize) -> Capture {
+    wav_route(
+        left,
+        right,
+        Options {
+            max_lag_frames,
+            ..Default::default()
+        },
+        Delay {
+            declared: 0,
+            physical: lag,
+        },
+    )
+}
+
+fn wav_route(left: &[f32], right: &[f32], gate: Options, delay: Delay) -> Capture {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("ref.wav");
     let mut writer = hound::WavWriter::create(
@@ -246,8 +545,7 @@ fn wav_capture(left: &[f32], right: &[f32], max_lag_frames: usize, lag: usize) -
         wav: Some(file),
         options: Options {
             input: Some(dspr::trajectory::Channel::Right),
-            max_lag_frames,
-            ..Default::default()
+            ..gate
         },
         ..Default::default()
     }
@@ -261,16 +559,77 @@ fn wav_capture(left: &[f32], right: &[f32], max_lag_frames: usize, lag: usize) -
     .unwrap();
     let mut inputs = p.input(0).unwrap();
     assert_eq!(inputs[1], right);
-    let mut output = inputs.clone();
-    output.swap(0, 1);
-    output[0].rotate_right(lag);
-    let c = analyze_channels(&p, &inputs, &output, 0, 0)
+    let latency = delay.declared;
+    let output = delay.render(right);
+    let c = analyze_channels(&p, &inputs, &output, latency, 0)
         .unwrap()
         .trajectory
         .unwrap();
     inputs[1][1] += 0.1;
-    assert!(analyze_channels(&p, &inputs, &output, 0, 0).is_err());
+    assert!(analyze_channels(&p, &inputs, &output, latency, 0).is_err());
     c
+}
+
+#[test]
+fn signed_prompt_only_wav_does_not_score_an_autocorrelation_lobe() {
+    let mut x = [0.; 1536];
+    x[768] = 1.;
+    x[776] = 0.5;
+    let gate = Options {
+        min_lag_frames: -64,
+        max_lag_frames: 4,
+        ..Default::default()
+    };
+    let c = wav_route(
+        &[0.; 1536],
+        &x,
+        gate,
+        Delay {
+            declared: 92,
+            physical: 92,
+        },
+    );
+    let r = &c.rows[1];
+    assert_eq!(r.prompt.as_ref().unwrap().correlation, 1.);
+    assert_eq!(r.candidates[0].lag_frames, -8.);
+    assert_eq!(r.status, dspr::trajectory::Status::PromptOnly);
+    assert_eq!(c.supported, 0);
+}
+
+#[test]
+fn signed_wav_needs_both_edges_and_a_unique_source_on_either_side() {
+    use dspr::trajectory::Status;
+    let noise = signed_plan().input(0).unwrap();
+    let x = &noise[0][..8192];
+    let y = &noise[0][8192..16384];
+    let silence = [0.; 8192];
+    // Repeated blocks offer a second leading lag at -145, not a
+    // positive one inside this asymmetric gate.
+    let periodic = x[..128].repeat(64);
+    for (left, right, status) in [
+        (x, y, Status::Supported),
+        (y, y, Status::Indistinguishable),
+        (x, &periodic[..], Status::Periodic),
+        (x, &silence[..], Status::Silent),
+    ] {
+        let gate = Options {
+            min_lag_frames: -160,
+            max_lag_frames: 64,
+            ..Default::default()
+        };
+        let c = wav_route(left, right, gate, LEAD);
+        assert_eq!(c.total, 29);
+        assert_eq!(c.rows[0].status, Status::Truncated);
+        assert_eq!(c.rows[28].status, Status::Truncated);
+        for r in &c.rows[1..28] {
+            assert_eq!(r.status, status, "{r:?}");
+            if status == Status::Supported {
+                assert!((r.lag_frames.unwrap() + 17.).abs() <= 0.25);
+            } else {
+                assert!(r.lag_frames.is_none());
+            }
+        }
+    }
 }
 
 #[test]
@@ -381,6 +740,40 @@ fn multiple_individually_valid_searches_share_the_suite_budget() {
 }
 
 #[test]
+fn compare_charges_both_searches_before_loading_either_build() {
+    // 450 windows × two 65536-point FFTs fit once but not twice.
+    let flags = [
+        "trajectory",
+        "--min-lag-frames",
+        "-32768",
+        "--max-lag-frames",
+        "96",
+        "--window-frames",
+        "256",
+        "--measure-ms",
+        "2400",
+        "--json",
+    ];
+    for (command, over_budget) in [
+        (&["measure", "missing.vst3"][..], false),
+        (&["compare", "a.vst3", "b.vst3"][..], true),
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_dspr"))
+            .args(command)
+            .args(flags)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            doc["error"]["kind"] == "invalid_trajectory",
+            over_budget,
+            "{doc}"
+        );
+    }
+}
+
+#[test]
 fn invalid_searches_fail_before_both_host_paths() {
     for flags in [
         &["--input", "mono"][..],
@@ -388,6 +781,30 @@ fn invalid_searches_fail_before_both_host_paths() {
         &["--window-frames", "0"],
         &["--hop-frames", "0"],
         &["--max-lag-frames", "32769"],
+        &["--min-lag-frames", "-32769"],
+        // Window 0 lacks history. The next needs input through 1441,
+        // one frame beyond the end, though both sides fit separately.
+        &[
+            "--settle-ms",
+            "0",
+            "--measure-ms",
+            "30",
+            "--min-lag-frames",
+            "-161",
+            "--max-lag-frames",
+            "96",
+        ],
+        // The leading side alone takes both FFTs to 65536 points.
+        &[
+            "--min-lag-frames",
+            "-32768",
+            "--max-lag-frames",
+            "96",
+            "--window-frames",
+            "256",
+            "--measure-ms",
+            "4000",
+        ],
         &["--hop-frames", "1", "--measure-ms", "8000"],
         // 750 windows × 65536 FFT points fits for the seed search alone,
         // not with the extra full-window check for aliases.
