@@ -8,7 +8,7 @@ pub mod wav;
 
 use assert_cmd::Command;
 use render_contract::{SCHEMA, report};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
 use wav::float;
@@ -29,6 +29,75 @@ fn render_help_matches_the_json_contract() {
     let doc: Value = serde_json::from_slice(&result.stdout).unwrap();
     SCHEMA.validate(&doc).unwrap();
     assert!(doc["help"].as_str().unwrap().contains("--output"));
+}
+
+fn schedule() -> Value {
+    json!([{
+        "requested_frame": 512, "dispatched_frame": 512, "id": 0, "title": "Gain",
+        "setting": {"mode": "normalized", "request": "Gain=0.5", "resolved_normalized": 0.5, "quantized": false},
+        "readback": {"processed_frames": 512, "effective_normalized": 0.5, "display": null}
+    }])
+}
+
+#[test]
+fn saved_render_requires_complete_schedule_readback() {
+    let mut recipe: Value =
+        serde_json::from_str(include_str!("../docs/src/recipes/response/report.json")).unwrap();
+    let doc = &mut recipe["results"][0]["points"][0]["observation"];
+    doc["probe"] = json!({"type": "wav"});
+    doc["settings"]["settle_ms"] = json!(0);
+    doc["settling"]["end"] = json!(0);
+    doc["measurement"] = json!({"start": 0, "end": 24000});
+    doc["source"] = json!({"format": "float32", "frames": 24000, "encoding": "float32_le_interleaved",
+        "file_sha256": "ab".repeat(32), "sample_sha256": "cd".repeat(32)});
+    doc["destination"] = json!("wet.wav");
+    doc["output"] = doc["source"].clone();
+    SCHEMA.validate(doc).unwrap();
+    doc["schedule"] = schedule();
+    SCHEMA.validate(doc).unwrap();
+    for path in [
+        "/schedule/0/dispatched_frame",
+        "/schedule/0/readback",
+        "/schedule/0/readback/effective_normalized",
+    ] {
+        let mut bad = doc.clone();
+        *bad.pointer_mut(path).unwrap() = Value::Null;
+        assert!(!SCHEMA.is_valid(&bad), "accepted null {path}");
+    }
+    doc["schedule"][0]["first_mismatch"] = doc["schedule"][0]["readback"].clone();
+    assert!(!SCHEMA.is_valid(doc));
+}
+
+#[test]
+fn failed_render_preserves_mismatches_and_undispatched_events() {
+    let mut doc = json!({"version": 1, "schedule": schedule(),
+        "error": {"kind": "readback_mismatch", "message": "Gain drifted"}});
+    let mut pending = doc["schedule"][0].clone();
+    pending["requested_frame"] = json!(1536);
+    pending["dispatched_frame"] = Value::Null;
+    pending["readback"] = Value::Null;
+    doc["schedule"].as_array_mut().unwrap().push(pending);
+    doc["schedule"][0]["first_mismatch"] =
+        json!({"processed_frames": 1024, "effective_normalized": null, "display": null});
+    SCHEMA.validate(&doc).unwrap();
+    contract::reject_missing(
+        &SCHEMA,
+        &doc,
+        &[
+            "/schedule/0/requested_frame",
+            "/schedule/0/id",
+            "/schedule/0/title",
+            "/schedule/0/setting",
+            "/schedule/0/setting/quantized",
+            "/schedule/0/readback/processed_frames",
+            "/schedule/0/readback/display",
+            "/schedule/0/first_mismatch/effective_normalized",
+            "/schedule/1/dispatched_frame",
+            "/schedule/1/readback",
+        ],
+    );
+    doc["schedule"] = json!([]);
+    assert!(!SCHEMA.is_valid(&doc));
 }
 
 #[test]

@@ -15,7 +15,7 @@ pub(in crate::host) fn probe_control(
     plan: &Plan,
     request: &Request,
 ) -> Result<Sample, Diagnostic> {
-    with_prepared(path, class_id, plan, |chain, plugin| {
+    with_prepared(path, class_id, plan, None, |chain, plugin| {
         let starting_parameters = read_parameters(chain, &mut Edits::default())?;
         let parameters = chain.parameters(0)?;
         let id = request.select(parameters.iter().map(|(p, _)| (p.id, p.title.as_str())))?;
@@ -63,11 +63,18 @@ pub(in crate::host) fn probe_control(
         };
         observe(&initial);
         let mut final_readback = initial.clone();
-        let audio = process_blocks(chain, plan, latency_frames, |chain, end| {
-            final_readback = read_boundary(chain, id, end)?;
-            observe(&final_readback);
-            Ok(())
-        })?;
+        let audio = process_blocks(
+            chain,
+            plan,
+            latency_frames,
+            &[],
+            &mut [],
+            |chain, end, _, _| {
+                final_readback = read_boundary(chain, id, end)?;
+                observe(&final_readback);
+                Ok(())
+            },
+        )?;
         let analysis = analyze_channels(
             plan,
             &audio.input,

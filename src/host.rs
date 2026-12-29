@@ -5,6 +5,8 @@ pub use catalog::*;
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::Duration;
 
 pub const SAMPLE_RATE_HZ: u32 = 48_000;
 pub const BLOCK_FRAMES: usize = 512;
@@ -103,6 +105,7 @@ mod native {
         _: &crate::probe::Plan,
         _: &[crate::controls::Request],
         _: Option<&crate::grid::Identity>,
+        _: Option<super::Preflight<'_>>,
     ) -> Result<crate::probe::Rendered, Diagnostic> {
         Err(unavailable())
     }
@@ -131,6 +134,23 @@ mod native {
     ) -> Result<Experiment, Diagnostic> {
         Err(unavailable())
     }
+}
+
+pub(crate) const STARTUP_TIMEOUT_MS: std::ops::RangeInclusive<i64> = 1..=300_000;
+static STARTUP_TIMEOUT: OnceLock<Duration> = OnceLock::new();
+
+/// Set once at CLI startup, before any grid workers or helpers are launched.
+/// Each inspection and fresh instance gets its own stall limit.
+pub fn set_startup_timeout_ms(ms: u32) -> Result<(), Diagnostic> {
+    if !STARTUP_TIMEOUT_MS.contains(&i64::from(ms)) {
+        return Err(Diagnostic::invalid(
+            "usage",
+            "--startup-timeout-ms must be in 1..=300000",
+        ));
+    }
+    STARTUP_TIMEOUT
+        .set(Duration::from_millis(u64::from(ms)))
+        .map_err(|_| Diagnostic::invalid("usage", "startup timeout already set"))
 }
 
 /// Call at program startup. The same executable serves as its isolated plugin helper.
@@ -165,15 +185,30 @@ pub(crate) fn probe_control(
     })
 }
 
+/// Called on prepared controls before either side of a scheduled comparison
+/// processes audio. Dropping the callback aborts the other side's preflight.
+pub(crate) type Startup = Box<dyn FnOnce() -> Result<(), Diagnostic>>;
+pub(crate) type Preflight<'a> = (
+    Startup,
+    Box<
+        dyn FnOnce(
+                &[crate::probe::EffectiveParameter],
+                &[crate::schedule::Event],
+            ) -> Result<(), Diagnostic>
+            + 'a,
+    >,
+);
+
 pub(crate) fn render(
     path: &Path,
     class_id: Option<&str>,
     plan: &crate::probe::Plan,
     controls: &[crate::controls::Request],
     expected: Option<&crate::grid::Identity>,
+    preflight: Option<Preflight<'_>>,
 ) -> Result<crate::probe::Rendered, Diagnostic> {
     with_bundle(path, || {
-        native::render(path, class_id, plan, controls, expected)
+        native::render(path, class_id, plan, controls, expected, preflight)
     })
 }
 

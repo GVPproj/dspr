@@ -62,6 +62,31 @@ folder. Bash and Zsh completions are under `share/` too.
 `dspr scan` lists candidates without loading them. Only load
 plugins you trust. The helper runs plugin code and isn’t a sandbox.
 
+### Give a trusted plugin more time to start
+
+If inspection or loading times out while you’re answering a prompt, allow
+up to 30 seconds without progress:
+
+```sh
+dspr inspect ./build/Filter.vst3 --startup-timeout-ms 30000
+dspr measure ./build/Filter.vst3 tone --startup-timeout-ms 30000 --json
+```
+
+Answer any license prompt yourself. dspr doesn’t respond to it or retry a
+failed load. The option accepts 1–300000 whole milliseconds (default 2000)
+and limits each stall during native inspection and each fresh instance’s
+load, not the whole command. This includes bus and parameter queries and
+layout preparation in `inspect`. A grid or comparison can start many helpers.
+
+Without the option, loading counts toward the five-second render deadline.
+With it, that deadline starts after loading and still covers preparation,
+processing and shutdown. During a render, a stalled control call or audio
+block still gets only two seconds. Increasing the startup limit won’t fix
+a stalled render.
+
+Helper startup failures name the stage and elapsed time in milliseconds.
+A timeout exits 3 with `helper_timeout`. An unsupported effect still exits 2.
+
 ## Remove the download
 
 Save any reports elsewhere, leave the extracted folder and move only

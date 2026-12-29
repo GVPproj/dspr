@@ -4,13 +4,25 @@
   "type": "object", "required": ["version"],
   "properties": { "version": { "const": 1 } },
   "if": { "required": ["comparison"] },
-  "then": { "$ref": "#/$defs/series" },
+  "then": {
+    "if": { "properties": { "comparison": { "const": "motion_spectrum_grid" } } },
+    "then": { "$ref": "#/$defs/motion_grid" }, "else": { "$ref": "#/$defs/series" }
+  },
   "else": {
     "if": { "anyOf": [{ "required": ["windows"] }, { "required": ["traces"] }] },
     "then": { "properties": { "artifacts": { "$ref": "#/$defs/series_artifacts", "properties": {
       "plots": { "const": [{ "case_index": 1, "svg": "case-1-compare-time.svg" }] }
     } } } },
-    "else": { "properties": { "artifacts": { "$ref": "measure-v1.schema.json#/$defs/artifacts", "properties": { "plots": false } } } },
+    "else": {
+      "if": { "required": ["motion_spectrum"] },
+      "then": { "properties": { "artifacts": { "$ref": "#/$defs/series_artifacts", "properties": {
+        "plots": { "type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": {
+          "type": "object", "additionalProperties": false, "required": ["case_index", "svg"],
+          "properties": { "case_index": { "const": 1 }, "svg": { "type": "string", "pattern": "^case-1-compare-motion-(mono|left|right)[.]svg$" } }
+        } }
+      } } } },
+      "else": { "properties": { "artifacts": { "$ref": "measure-v1.schema.json#/$defs/artifacts", "properties": { "plots": false } } } }
+    },
     "oneOf": [
       {
         "required": ["error"], "additionalProperties": false,
@@ -30,12 +42,16 @@
         "reference": { "$ref": "#/$defs/sample_side" }, "candidate": { "$ref": "#/$defs/sample_side" },
         "channels": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "#/$defs/comparison" } },
         "windows": { "$ref": "#/$defs/windows" },
+        "motion_spectrum": { "$ref": "#/$defs/motionSpectrum" },
         "traces": { "type": "array", "minItems": 1, "maxItems": 6, "items": { "$ref": "#/$defs/trace" } },
         "artifacts": { "properties": { "audio": { "$ref": "#/$defs/pair_audio" } } }
       },
-      "if": { "required": ["traces"], "properties": { "traces": { "contains": { "properties": { "coverage_ok": { "const": false } } } } } },
+      "if": { "anyOf": [
+        { "required": ["traces"], "properties": { "traces": { "$ref": "#/$defs/low_coverage" } } },
+        { "required": ["motion_spectrum"], "properties": { "motion_spectrum": { "properties": { "outputs": { "$ref": "#/$defs/low_coverage" } } } } }
+      ] },
       "then": { "required": ["error"], "properties": { "error": { "properties": { "kind": { "const": "low_coverage" } } } } },
-      "else": { "oneOf": [{ "required": ["error"] }, { "required": ["channels"] }] },
+      "else": { "oneOf": [{ "required": ["error"] }, { "required": ["channels"] }, { "required": ["motion_spectrum"] }] },
       "allOf": [{
         "if": { "required": ["channels"], "properties": { "reference": { "required": ["modulation"] } } },
         "then": {
@@ -60,9 +76,27 @@
         "if": { "required": ["channels"], "properties": { "reference": { "required": ["motion"] } } },
         "then": {
           "required": ["traces"], "properties": {
-            "windows": false, "candidate": { "required": ["motion"] },
-            "traces": { "items": { "properties": { "metric": { "const": "motion_peak_lag_frames" } } } }
+            "windows": false, "candidate": { "required": ["motion"] }
           },
+          "allOf": [{
+            "if": { "properties": { "reference": { "$ref": "#/$defs/signed_motion" } } },
+            "then": { "properties": {
+              "candidate": { "$ref": "#/$defs/signed_motion" },
+              "traces": { "items": { "properties": {
+                "metric": { "const": "motion_signed_return_lag_frames" },
+                "rows": { "items": { "properties": {
+                  "eligible": { "const": true },
+                  "reading": { "properties": {
+                    "reference": { "$ref": "#/$defs/return_lag" }, "candidate": { "$ref": "#/$defs/return_lag" }
+                  } }
+                } } }
+              } } }
+            } },
+            "else": { "properties": {
+              "candidate": { "not": { "$ref": "#/$defs/signed_motion" } },
+              "traces": { "items": { "properties": { "metric": { "const": "motion_peak_lag_frames" } } } }
+            } }
+          }],
           "if": { "$ref": "#/$defs/mono_pair" },
           "then": { "properties": { "traces": { "$ref": "#/$defs/mono_rows" } } },
           "else": { "properties": { "traces": { "$ref": "#/$defs/stereo_rows" } } }
@@ -77,7 +111,38 @@
         }
       }],
       "dependentSchemas": {
-        "channels": { "anyOf": [{ "$ref": "#/$defs/mono_pair" }, { "$ref": "#/$defs/stereo_pair" }] },
+        "channels": {
+          "anyOf": [{ "$ref": "#/$defs/mono_pair" }, { "$ref": "#/$defs/stereo_pair" }],
+          "if": { "properties": { "reference": { "required": ["schedule"] } } },
+          "then": { "properties": { "candidate": { "required": ["schedule"] } } },
+          "else": { "properties": { "candidate": { "properties": { "schedule": false } } } }
+        },
+        "motion_spectrum": {
+          "properties": {
+            "channels": false, "windows": false, "traces": false,
+            "reference": { "required": ["motion"], "not": { "$ref": "#/$defs/signed_motion" } },
+            "candidate": { "required": ["motion"], "not": { "$ref": "#/$defs/signed_motion" } }
+          },
+          "allOf": [{
+            "if": { "properties": { "motion_spectrum": { "properties": { "input": { "const": "shared" } } } } },
+            "then": { "properties": { "reference": { "$ref": "#/$defs/shared_pulses" }, "candidate": { "$ref": "#/$defs/shared_pulses" } } },
+            "else": {
+              "if": { "properties": { "motion_spectrum": { "properties": { "input": { "const": "left" } } } } },
+              "then": { "properties": { "reference": { "$ref": "#/$defs/left_pulses" }, "candidate": { "$ref": "#/$defs/left_pulses" } } },
+              "else": { "properties": { "reference": { "$ref": "#/$defs/right_pulses" }, "candidate": { "$ref": "#/$defs/right_pulses" } } }
+            }
+          }, {
+            "if": { "properties": { "artifacts": { "properties": { "error": false } } } },
+            "then": { "$ref": "#/$defs/spectral_plots" }
+          }],
+          "if": { "$ref": "#/$defs/mono_pair" },
+          "then": { "properties": { "motion_spectrum": { "properties": {
+            "input": { "const": "shared" }, "outputs": { "$ref": "#/$defs/mono_rows" }
+          } } } },
+          "else": { "$ref": "#/$defs/stereo_pair", "properties": { "motion_spectrum": { "properties": {
+            "outputs": { "items": { "properties": { "channel": { "enum": ["left", "right"] } } } }
+          } } } }
+        },
         "traces": { "required": ["channels"], "properties": { "reference": { "oneOf": [{ "required": ["modulation"] }, { "required": ["motion"] }, { "required": ["trajectory"] }] } } },
         "windows": {
           "required": ["channels"],
@@ -104,6 +169,87 @@
         }
       }
     },
+    "shared_pulses": { "properties": { "motion": { "properties": { "input": false } } } },
+    "left_pulses": { "properties": { "motion": { "required": ["input"], "properties": { "input": { "const": "left" } } } } },
+    "right_pulses": { "properties": { "motion": { "required": ["input"], "properties": { "input": { "const": "right" } } } } },
+    "spectral_plots": {
+      "if": { "properties": { "motion_spectrum": { "properties": { "outputs": { "minItems": 2 } } } } },
+      "then": { "properties": { "artifacts": { "properties": { "plots": { "const": [
+        { "case_index": 1, "svg": "case-1-compare-motion-left.svg" }, { "case_index": 1, "svg": "case-1-compare-motion-right.svg" }
+      ] } } } } },
+      "else": {
+        "if": { "$ref": "#/$defs/mono_pair" },
+        "then": { "properties": { "artifacts": { "properties": { "plots": { "const": [{ "case_index": 1, "svg": "case-1-compare-motion-mono.svg" }] } } } } },
+        "else": {
+          "if": { "properties": { "motion_spectrum": { "properties": { "outputs": { "items": { "$ref": "#/$defs/left" } } } } } },
+          "then": { "properties": { "artifacts": { "properties": { "plots": { "const": [{ "case_index": 1, "svg": "case-1-compare-motion-left.svg" }] } } } } },
+          "else": { "properties": { "artifacts": { "properties": { "plots": { "const": [{ "case_index": 1, "svg": "case-1-compare-motion-right.svg" }] } } } } }
+        }
+      }
+    },
+    "low_coverage": { "contains": { "properties": { "coverage_ok": { "const": false } } } },
+    "count": { "type": "integer", "minimum": 0 },
+    "magnitude": { "type": "number", "minimum": 0 },
+    "motionSpectrum": {
+      "type": "object", "additionalProperties": false,
+      "required": ["version", "input", "weighting", "unit", "window_frames", "bin_hz", "band_hz", "first_bin", "last_bin", "outputs"],
+      "properties": {
+        "version": { "const": 1 }, "input": { "enum": ["shared", "left", "right"] },
+        "weighting": { "const": "equal_matched_cells" }, "unit": { "const": "dB" },
+        "window_frames": { "type": "integer", "minimum": 256, "maximum": 16384, "multipleOf": 2 },
+        "bin_hz": { "type": "number", "exclusiveMinimum": 0 },
+        "band_hz": { "$ref": "measure-v1.schema.json#/$defs/fft/properties/band_hz" },
+        "first_bin": { "$ref": "#/$defs/count" }, "last_bin": { "$ref": "#/$defs/count" },
+        "outputs": {
+          "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "#/$defs/spectral_score" },
+          "if": { "minItems": 2 }, "then": { "$ref": "#/$defs/stereo_rows" }
+        }
+      }
+    },
+    "spectral_score": {
+      "type": "object", "additionalProperties": false,
+      "required": ["channel", "planned", "matched", "coverage_ok", "matched_windows", "full_windows", "reference", "candidate", "errors", "windows"],
+      "properties": {
+        "channel": { "enum": ["mono", "left", "right"] },
+        "planned": { "type": "integer", "minimum": 1 }, "matched": { "$ref": "#/$defs/count" }, "coverage_ok": { "type": "boolean" },
+        "matched_windows": { "$ref": "#/$defs/count" }, "full_windows": { "$ref": "#/$defs/count" },
+        "reference": { "$ref": "#/$defs/spectral_support" }, "candidate": { "$ref": "#/$defs/spectral_support" },
+        "errors": true,
+        "windows": { "type": "array", "minItems": 1, "items": {
+          "type": "object", "additionalProperties": false, "required": ["frame", "matched", "rms_db"],
+          "properties": { "frame": { "$ref": "#/$defs/count" }, "matched": { "$ref": "#/$defs/count" }, "rms_db": true },
+          "if": { "properties": { "matched": { "const": 0 } } },
+          "then": { "properties": { "rms_db": { "type": "null" } } },
+          "else": { "properties": { "rms_db": { "$ref": "#/$defs/magnitude" } } }
+        } }
+      },
+      "if": { "properties": { "matched": { "const": 0 } } },
+      "then": { "properties": { "errors": { "type": "null" }, "coverage_ok": { "const": false }, "matched_windows": { "const": 0 }, "full_windows": { "const": 0 } } },
+      "else": { "properties": { "errors": {
+        "type": "object", "additionalProperties": false, "required": ["rms_db", "median_abs_db", "p95_abs_db", "worst_abs_db", "worst"],
+        "properties": {
+          "rms_db": { "$ref": "#/$defs/magnitude" }, "median_abs_db": { "$ref": "#/$defs/magnitude" },
+          "p95_abs_db": { "$ref": "#/$defs/magnitude" }, "worst_abs_db": { "$ref": "#/$defs/magnitude" },
+          "worst": {
+            "type": "object", "additionalProperties": false, "required": ["frame", "bin", "frequency_hz", "reference_db", "candidate_db", "delta_db"],
+            "properties": {
+              "frame": { "$ref": "#/$defs/count" }, "bin": { "$ref": "#/$defs/count" }, "frequency_hz": { "$ref": "#/$defs/magnitude" },
+              "reference_db": { "type": "number", "minimum": -120 }, "candidate_db": { "type": "number", "minimum": -120 }, "delta_db": { "type": "number" }
+            }
+          }
+        }
+      } } }
+    },
+    "spectral_support": {
+      "type": "object", "additionalProperties": false, "required": ["floor_hits", "exclusions"],
+      "properties": {
+        "floor_hits": { "$ref": "#/$defs/count" },
+        "exclusions": { "type": "object", "propertyNames": { "enum": ["missing_row", "missing_gain", "non_finite_gain", "silent", "weak_input", "overlap"] },
+          "additionalProperties": { "type": "integer", "minimum": 1 } }
+      }
+    },
+    "signed_motion": { "properties": { "motion": { "required": ["return_gate"] } } },
+    "return_lag": { "$ref": "measure-v1.schema.json#/$defs/signed_return/properties/lag_frames" },
     "deviation": { "properties": { "metric": { "const": "deviation_hz" } } },
     "amplitude": { "properties": { "metric": { "const": "amplitude_peak" } } },
     "phase": { "properties": { "metric": { "const": "phase_rad" } } },
@@ -182,6 +328,34 @@
         "properties": { "side_mid_ratio": { "type": "number", "minimum": 0 }, "unavailable": { "type": "null" } },
         "if": { "properties": { "side": { "properties": { "silent": { "const": true } } } } },
         "then": { "properties": { "side_mid_ratio": { "const": 0 } } }
+      }
+    },
+    "motion_grid": {
+      "required": ["axis_row", "points"], "additionalProperties": false,
+      "properties": {
+        "version": true, "comparison": { "const": "motion_spectrum_grid" },
+        "axis_row": { "description": "One-based control_map row varied in every report.", "type": "integer", "minimum": 1 },
+        "points": { "type": "array", "minItems": 1, "maxItems": 256, "items": {
+          "type": "object", "additionalProperties": false, "required": ["index", "id", "role", "exit_code", "report"],
+          "properties": {
+            "index": { "type": "integer", "minimum": 1, "maximum": 256 },
+            "id": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "role": { "enum": ["calibration", "held_out"] },
+            "exit_code": { "enum": [0, 1, 2, 3] },
+            "report": {
+              "type": "object", "$ref": "#/$defs/samples", "required": ["version", "control_map"],
+              "anyOf": [{ "required": ["motion_spectrum"] }, { "required": ["error"] }],
+              "properties": {
+                "version": { "const": 1 }, "artifacts": false, "windows": false, "traces": false,
+                "reference": { "properties": { "probe": { "properties": { "type": { "const": "motion" } } } } },
+                "candidate": { "properties": { "probe": { "properties": { "type": { "const": "motion" } } } } }
+              }
+            }
+          },
+          "if": { "properties": { "report": { "required": ["error"] } } },
+          "then": { "properties": { "exit_code": { "minimum": 1 } } },
+          "else": { "properties": { "exit_code": { "const": 0 } } }
+        } }
       }
     },
     "series": {
@@ -534,7 +708,7 @@
           }
         }
       },
-      "if": { "anyOf": [{ "required": ["channels"] }, { "required": ["response"] }, { "required": ["distortion"] }, { "required": ["delay"] }] },
+      "if": { "anyOf": [{ "required": ["channels"] }, { "required": ["response"] }, { "required": ["distortion"] }, { "required": ["delay"] }, { "required": ["motion_spectrum"] }] },
       "then": { "properties": {
         "control_map": { "items": { "properties": {
           "reference": { "$ref": "#/$defs/resolved" }, "candidate": { "$ref": "#/$defs/resolved" }
@@ -578,6 +752,32 @@
         } }
       } }
     },
+    "schedule": {
+      "description": "WAV control changes in absolute input frames. Omitted for fixed controls. Undispatched events retain null dispatch and readback.",
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["requested_frame", "dispatched_frame", "id", "title", "setting", "readback"],
+        "properties": {
+          "requested_frame": { "type": "integer", "minimum": 0 },
+          "dispatched_frame": { "type": ["integer", "null"], "minimum": 0 },
+          "id": { "$ref": "measure-v1.schema.json#/$defs/parameter/properties/id" },
+          "title": { "type": "string" },
+          "setting": { "$ref": "measure-v1.schema.json#/$defs/parameter/properties/setting" },
+          "readback": { "anyOf": [
+            { "$ref": "measure-v1.schema.json#/$defs/parameter/properties/first_mismatch" }, { "type": "null" }
+          ] },
+          "first_mismatch": { "$ref": "measure-v1.schema.json#/$defs/parameter/properties/first_mismatch" }
+        }
+      }
+    },
+    "complete_schedule": {
+      "$ref": "#/$defs/schedule",
+      "items": { "properties": {
+        "dispatched_frame": { "type": "integer" }, "first_mismatch": false,
+        "readback": { "type": "object", "properties": { "effective_normalized": { "type": "number" } } }
+      } }
+    },
     "side": {
       "type": "object", "unevaluatedProperties": false,
       "properties": { "error": { "$ref": "measure-v1.schema.json#/properties/error" } },
@@ -586,6 +786,7 @@
         {
           "$ref": "measure-v1.schema.json#observation",
           "required": ["sample_sha256", "frames", "editable_ids"],
+          "dependentRequired": { "schedule": ["source"] },
           "properties": {
             "editable_ids": {
               "description": "IDs in parameters representing editable controls, not read-only meters.",
@@ -603,6 +804,10 @@
             "frames": { "$ref": "measure-v1.schema.json#/$defs/source/properties/frames" }
           },
           "allOf": [{ "$ref": "measure-v1.schema.json#delay_observation" }, {
+            "if": { "required": ["error"] },
+            "then": { "properties": { "schedule": { "$ref": "#/$defs/schedule" } } },
+            "else": { "properties": { "schedule": { "$ref": "#/$defs/complete_schedule" } } }
+          }, {
             "if": { "required": ["channels"], "properties": { "probe": { "properties": { "type": { "const": "modulation" } } } } },
             "then": { "required": ["modulation"] }, "else": { "properties": { "modulation": false } }
           }, {

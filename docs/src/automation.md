@@ -95,6 +95,27 @@ Don't score the remaining points as agreement. For `comparison: delay`, `respons
    their values are always numbers. The `peak_dbfs`, `rms_dbfs` and
    `gain_db` differences are in dB and can be `null` (unavailable, not zero).
 
+For a [scheduled WAV comparison](compare.md#compare-a-control-transition),
+`parameters` and `control_map` describe the **initial** settings. Read
+`schedule` in order on each side and in each saved settings point. Match
+`requested_frame`, `dispatched_frame`, `id` and `setting` to the plan.
+Dispatch records the host call, not acceptance. A crash during that block
+can leave a dispatch without a readback; a null dispatch means no attempt. Check `readback.processed_frames`,
+`effective_normalized`, `display` and any `first_mismatch`. These are host
+observations, not sample-accurate response times. On failure only resolved
+steps may be available. Fixed-control reports omit `schedule`.
+
+For a [motion spectrum](compare.md#compare-a-moving-comb), check
+`motion_spectrum.version` (1), `input`, `band_hz` and inclusive bin indices.
+Join `outputs[].windows[].frame` to each side’s `motion.outputs[].rows[].frame`
+by channel. Pulse frames are staggered: don't multiply the row index by the
+hop. Index the full `gain_db` array by bin (DC is 0). Check `matched` against
+`planned`, `matched_windows` and `full_windows`. Each side's `exclusions` counts
+cells, so both sides may report a reason for the same gap. With no matches,
+`errors` and each window’s `rms_db` are null. For `motion_spectrum_grid`,
+check the role and exit status of every point and read each pair under
+`points[].report`.
+
 For [stereo delay](compare.md#which-stereo-echoes-changed), expect two
 points in left/right input order. Check `lag_tolerance_frames` and
 `points[].delay.complete`. Verify each path’s `matched` against both
@@ -127,8 +148,8 @@ over non-finite audio on another channel (1). Check both sides for
   points. Both `dbfs_peak` and `dbc` deltas are dB, with different references.
   Check both `distortion_plan` fields and the input `level_dbfs_peak`.
 
-As with `measure`, `--artifacts` saves the report and settings, plus a
-comparison SVGs for curves, residual windows and time traces. Settings and audio use point indices 1 and 2
+As with `measure`, `--artifacts` saves the report and settings, plus
+comparison SVGs for curves, residual windows, time traces and local spectra. Settings and audio use point indices 1 and 2
 for the first reference and candidate, 3 and 4 for the next pair, and so on.
 A processing crash leaves the prepared point in settings with `rendered: false`. Only non-finite audio triggers failure WAVs,
 not a nonzero residual. The input copy can contain the entire source file’s
@@ -141,7 +162,8 @@ audio. Keep it private and never play invalid output.
 - [WAV renders](render-v1.schema.json)
 - [Fixed-control noise and scalar grids](grid-v1.schema.json) ([row keys and point failures](grid.md#choose-controls-and-read-rows))
 - [Tone, WAV, silence, spectrum, noise, sweep, impulse, stereo delay, step, stepped tones, envelope, modulation, motion, trajectory, IMD and foldback](measure-v1.schema.json)
-- [Sample, stereo delay, time-trace, response and distortion comparisons](compare-v1.schema.json)
+- [Sample, stereo delay, time-trace, motion spectrum, grid, response and distortion comparisons](compare-v1.schema.json)
+- [Offline comparisons of saved motion spectra](diff-v1.schema.json) ([workflow](diff.md))
 - [Response, transfer and distortion](curve-v1.schema.json)
 - [Suite input](suite-v1.schema.json) and [test report](test-v1.schema.json)
 - [Resolved settings](settings-v1.schema.json)

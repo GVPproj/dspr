@@ -13,6 +13,60 @@ fn run(args: &[&str], expected: i32) -> String {
 }
 
 #[test]
+fn motion_rejects_unscorable_requests_before_hosting() {
+    let base = ["compare", "a.vst3", "b.vst3", "motion", "--json"];
+    for option in ["--output", "--band-from-hz", "--band-to-hz"] {
+        let value = if option == "--output" { "left" } else { "100" };
+        error(&[&base[..], &[option, value]].concat(), "invalid_metric");
+    }
+    let spectrum = [&base[..], &["--metric", "spectrum"]].concat();
+    for (low, high) in [("1", "2"), ("10", "9"), ("0", "24001"), ("NaN", "inf")] {
+        error(
+            &[
+                spectrum.as_slice(),
+                &["--band-from-hz", low, "--band-to-hz", high],
+            ]
+            .concat(),
+            "invalid_band",
+        );
+    }
+    error(
+        &[spectrum.as_slice(), &["--output", "mono"]].concat(),
+        "invalid_layout",
+    );
+    error(
+        &[
+            spectrum.as_slice(),
+            &[
+                "--measure-ms",
+                "50000",
+                "--output",
+                "left",
+                "--band-to-hz",
+                "1",
+            ],
+        ]
+        .concat(),
+        "spectrum_budget",
+    );
+    error(
+        &[
+            spectrum.as_slice(),
+            &[
+                "--min-lag-frames",
+                "10",
+                "--max-lag-frames",
+                "50",
+                "--exclude-prompt-frames",
+                "5",
+            ],
+        ]
+        .concat(),
+        "invalid_metric",
+    );
+}
+
+#[test]
 fn help_is_available_without_a_host() {
     let top = run(&["--help"], 0);
     assert!(top.contains("scan") && top.contains("inspect"));
@@ -57,6 +111,36 @@ fn error(args: &[&str], kind: &str) {
     assert_eq!(report["version"], 1);
     assert_eq!(report["error"]["kind"], kind);
     assert!(!report["error"]["message"].as_str().unwrap().is_empty());
+}
+
+#[test]
+fn startup_timeout_is_bounded_and_available_before_or_after_a_probe() {
+    let help = run(&["inspect", "--help"], 0);
+    assert!(help.contains("--startup-timeout-ms <MS>"), "{help}");
+    for args in [
+        &["--startup-timeout-ms", "1", "inspect", "fixture.vst3"][..],
+        &[
+            "measure",
+            "fixture.vst3",
+            "tone",
+            "--startup-timeout-ms",
+            "300000",
+        ],
+    ] {
+        Cli::try_parse_from(std::iter::once("dspr").chain(args.iter().copied())).unwrap();
+    }
+    for value in ["0", "-1", "NaN", "1.5", "300001", "18446744073709551615"] {
+        error(
+            &[
+                "inspect",
+                "missing.vst3",
+                "--startup-timeout-ms",
+                value,
+                "--json",
+            ],
+            "usage",
+        );
+    }
 }
 
 #[test]

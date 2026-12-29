@@ -1,10 +1,12 @@
 //! Sample a moving system with isolated broadband pulses. The lag origin and
 //! local spectrum belong to the same pulse, in already compensated input time.
 
+mod returns;
 mod spectrum;
 use crate::host::Diagnostic;
 use crate::modulation::cycle::Recurrence;
 use clap::Args;
+pub use returns::{Packet, ReturnCoverage, ReturnGate, ReturnReason, SignedReturn};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
@@ -19,6 +21,65 @@ pub struct Options {
     /// Include per-window routing, cluster gates and tracking diagnostics in JSON.
     #[arg(long)]
     pub pulse_details: bool,
+    /// First signed return lag, inclusive. Negative leads the pulse after
+    /// latency removal. Supply both lag bounds and --exclude-prompt-frames.
+    /// Leads need real room before each pulse and enough declared lookahead.
+    #[arg(long, allow_negative_numbers = true)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_lag_frames: Option<i32>,
+    /// Last signed return lag, inclusive (at most 3/4 window minus one).
+    #[arg(long, allow_negative_numbers = true)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_lag_frames: Option<i32>,
+    /// Exclude lags from −N through +N (0 excludes just the prompt).
+    /// Compare only isolated signed returns, not the dominant peak.
+    #[arg(long, value_name = "N")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exclude_prompt_frames: Option<u32>,
+}
+
+impl Options {
+    pub(crate) fn needs_details(self) -> bool {
+        self.input.is_some() || self.pulse_details || self.signed()
+    }
+
+    pub fn signed(&self) -> bool {
+        self.min_lag_frames.is_some()
+            || self.max_lag_frames.is_some()
+            || self.exclude_prompt_frames.is_some()
+    }
+
+    pub(crate) fn validate(self, motion: Motion) -> Result<(), Diagnostic> {
+        if !self.signed() {
+            return Ok(());
+        }
+        let (Some(min), Some(max), Some(radius)) = (
+            self.min_lag_frames,
+            self.max_lag_frames,
+            self.exclude_prompt_frames,
+        ) else {
+            return Err(Diagnostic::invalid(
+                "invalid_gate",
+                "supply --min-lag-frames, --max-lag-frames and --exclude-prompt-frames together",
+            ));
+        };
+        let n = motion.window_frames as i32;
+        if min <= -n
+            || min > max
+            || max >= 3 * n / 4
+            || min.unsigned_abs().max(max.unsigned_abs()) <= radius
+        {
+            return Err(Diagnostic::invalid(
+                "invalid_gate",
+                format!(
+                    "expected {} ≤ min lag ≤ max lag ≤ {} and at least one lag outside the prompt exclusion",
+                    1 - n,
+                    3 * n / 4 - 1
+                ),
+            ));
+        }
+        Ok(())
+    }
 }
 
 const MIN_STRENGTH: f64 = 0.02;
@@ -50,6 +111,8 @@ impl std::fmt::Display for Motion {
 pub struct Capture {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input: Option<Side>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub return_gate: Option<ReturnGate>,
     #[serde(skip)]
     details: bool,
     pub window_frames: usize,
@@ -77,7 +140,7 @@ pub struct Output {
     pub sweeps: Vec<Sweep>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     Ok,
@@ -86,7 +149,7 @@ pub enum Status {
     Overlap,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Coverage {
     pub total: usize,
     pub ok: usize,
@@ -97,7 +160,28 @@ pub struct Coverage {
     pub delayed_detected: usize,
     pub delayed_absent: usize,
     pub delayed_unresolved: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signed_returns: Option<ReturnCoverage>,
     pub suggested_window_frames: Option<usize>,
+}
+
+impl Coverage {
+    pub(crate) fn record(&mut self, status: Status, signed: Option<&SignedReturn>) {
+        match status {
+            Status::Ok => self.ok += 1,
+            Status::Silent => self.silent += 1,
+            Status::WeakInput => self.weak_input += 1,
+            Status::Overlap => self.overlap += 1,
+        }
+        if let Some(r) = signed {
+            let summary = self.signed_returns.get_or_insert_default();
+            if let Some(reason) = r.unavailable {
+                *summary.rejected.entry(reason).or_default() += 1;
+            } else {
+                summary.detected += 1;
+            }
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -128,6 +212,8 @@ pub struct Observation {
 pub struct Row {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub routing: Option<Routing>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signed_return: Option<Box<SignedReturn>>,
     pub frame: usize,
     pub status: Status,
     pub paths: Vec<Path>,
@@ -229,7 +315,7 @@ impl Motion {
     /// Stagger within each fixed window at the golden angle. A fast
     /// sweep an integer multiple of the nominal sampling rate away
     /// no longer has the same sequence of phases as a slow one.
-    fn pulse_offset(self, i: usize) -> usize {
+    pub(crate) fn pulse_offset(self, i: usize) -> usize {
         let angle = std::f64::consts::PI * (3. - 5_f64.sqrt());
         let jitter = (i as f64 * angle).sin();
         (self.window_frames as f64 * (2. + jitter) / 16.).floor() as usize
@@ -263,7 +349,8 @@ impl Motion {
         let fft = rustfft::FftPlanner::new().plan_fft_forward(n);
         let mut capture = Capture {
             input: options.input,
-            details: options.pulse_details || options.input.is_some(),
+            return_gate: options.return_gate(),
+            details: options.needs_details(),
             window_frames: n,
             hop_frames: n,
             removed_frames,
@@ -330,6 +417,9 @@ impl Capture {
         };
         let isolated = peak(&x[..offset]) == 0. && peak(&x[offset + 1..]) == 0.;
         let mut row = Row {
+            signed_return: self
+                .return_gate
+                .map(|gate| Box::new(gate.measure(self, offset, x[offset], y, status, isolated))),
             routing: self.details.then(|| {
                 let unavailable = match status {
                     Status::Overlap => Some(Rejection::Overlap),
@@ -512,19 +602,31 @@ fn links<T>(
         .collect()
 }
 
-fn paths(samples: &[f32], pulse: f32, separation: usize, frame: Option<usize>) -> Vec<Path> {
+struct PacketPeak {
+    start: usize,
+    end: usize,
+    lag_frames: usize,
+    strength: f64,
+    resolved: bool,
+}
+
+fn packet_peaks(
+    samples: &[f32],
+    pulse: f32,
+    separation: usize,
+) -> impl Iterator<Item = PacketPeak> {
     let mut hits = samples
         .iter()
         .enumerate()
-        .filter_map(|(i, &sample)| {
+        .filter_map(move |(i, &sample)| {
             let strength = f64::from(sample) / f64::from(pulse);
             // Keep quieter competitors through clustering and association:
             // two fixed taps trading level must not look like one moving tap.
             (strength.abs() >= MIN_STRENGTH / 2.).then_some((i, strength))
         })
         .peekable();
-    let mut paths = Vec::new();
-    while let Some((start, mut strength)) = hits.next() {
+    std::iter::from_fn(move || {
+        let (start, mut strength) = hits.next()?;
         let mut end = start;
         let mut lag_frames = start;
         while let Some((i, v)) = hits.next_if(|&(i, _)| i - end < separation) {
@@ -536,13 +638,33 @@ fn paths(samples: &[f32], pulse: f32, separation: usize, frame: Option<usize>) -
         }
         // Ignore small interpolation side lobes. A competing peak beyond
         // the adjacent samples makes this cluster unsafe to associate.
-        let resolved = (start != 0 || lag_frames == 0)
-            && start.abs_diff(lag_frames) <= 3
+        let resolved = start.abs_diff(lag_frames) <= 3
             && end.abs_diff(lag_frames) <= 3
             && (start..=end).all(|i| {
                 i.abs_diff(lag_frames) <= 1
                     || f64::from(samples[i].abs()) < 0.3 * strength.abs() * f64::from(pulse.abs())
             });
+        Some(PacketPeak {
+            start,
+            end,
+            lag_frames,
+            strength,
+            resolved,
+        })
+    })
+}
+
+fn paths(samples: &[f32], pulse: f32, separation: usize, frame: Option<usize>) -> Vec<Path> {
+    let mut paths = Vec::new();
+    for PacketPeak {
+        start,
+        end,
+        lag_frames,
+        strength,
+        resolved,
+    } in packet_peaks(samples, pulse, separation)
+    {
+        let resolved = resolved && (start != 0 || lag_frames == 0);
         paths.push(Path {
             observation: frame.map(|frame| {
                 Box::new(Observation {
@@ -655,15 +777,11 @@ impl Output {
             let mut c = Coverage {
                 total,
                 invalid_audio: total - rows.len(),
+                signed_returns: grid.return_gate.map(|_| ReturnCoverage::default()),
                 ..Default::default()
             };
             for row in &rows {
-                match row.status {
-                    Status::Ok => c.ok += 1,
-                    Status::Silent => c.silent += 1,
-                    Status::WeakInput => c.weak_input += 1,
-                    Status::Overlap => c.overlap += 1,
-                }
+                c.record(row.status, row.signed_return.as_deref());
                 match row.routing.as_ref().unwrap().delayed {
                     Route::Detected => c.delayed_detected += 1,
                     Route::Absent => c.delayed_absent += 1,
@@ -723,6 +841,10 @@ impl Output {
 
 impl Capture {
     pub(crate) fn print(&self) {
+        if self.return_gate.is_some() {
+            self.print_signed();
+            return;
+        }
         println!(
             "  lag 0–{} frames ({:.4} ms/frame), local gain every {:.3} Hz",
             self.max_lag_frames, self.lag_step_ms, self.bin_hz

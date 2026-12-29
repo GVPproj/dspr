@@ -3,7 +3,8 @@
 How much does an EQ change 1 kHz when you move **both** gain and frequency?
 `dspr grid` runs a fresh [seeded-noise measurement](noise.md) at every
 combination. The controls stay fixed during each render. This isn't an
-automation ramp or a [swept sine](sweep.md).
+automation ramp or a [swept sine](sweep.md). To compare **two builds**,
+[step a mapped control](#compare-a-mapped-control) with `compare` instead.
 
 [Build the example plugins](gain.md#try-the-example-plugins) and run from
 the repository root. The stereo test EQ has linear Gain and a one-pole
@@ -142,3 +143,61 @@ Keep the directory private: checksums detect damage, not deliberate forgery.
 `manifest.json` and `point-N.json` are restart files, including full spectra
 under `data.spectrum`. Use the [versioned JSON export](grid-v1.schema.json)
 for downstream analysis.
+
+## Compare a mapped control
+
+Does a difference persist at settings you didn't tune against? Use one
+`--axis` with [motion spectra](compare.md#compare-a-moving-comb). Here the
+example plugins display the same values at different normalized positions.
+Pin the candidate's Output Trim at half gain and reserve the last two
+positions as held out:
+
+```sh
+ref=target/fixtures/gain/plughost-test-delay.vst3
+cand=target/fixtures/level/plughost-test-delay.vst3
+out=$(mktemp -d)
+dspr compare "$ref" "$cand" motion --metric spectrum \
+  --input left --output left --settle-ms 0 --measure-ms 100 \
+  --axis normalized:Gain=1,0.5,0.25,0.75,0.125 \
+         normalized:Level=1,0.25,0.0625,0.5625,0.015625 \
+  --map - 'normalized:Output Trim=0.5' --held-out 4,5 \
+  --json > "$out/pairs.json"
+jq '.points[] | [.index, .role, .exit_code, .report.error.kind,
+    .report.motion_spectrum.outputs[0].errors.rms_db]' "$out/pairs.json"
+```
+
+Expect **6.0206 dB RMS** at all five positions. Each left output matches
+2,050 cells (two complete pulses × 1,025 bins). Check the second position:
+Gain at 0.5 and Level at 0.25 both display **25 units**. Extract the full
+[comparison](compare-v1.schema.json) with `jq '.points[1].report' "$out/pairs.json"`.
+It should match a fresh comparison with the same motion flags and
+`--map normalized:Gain=0.5 normalized:Level=0.25 --map - 'normalized:Output Trim=0.5'`
+in place of the axis, pin and held-out flags.
+
+- Give one list for identical requests on both sides or two equal-length
+  lists paired **by position**, not a Cartesian product. Each list uses
+  distinct display values or `normalized:` positions. The axis supplies one
+  [map row](compare.md#pair-controls-on-different-plugins). Cover the other
+  editable controls with `--map`, not `--set`. Rows before `motion` are
+  applied before the axis; all rows after `motion` are applied after it.
+- `--held-out` lists one-based **indices**, not control values. It labels
+  positions without changing their order, scores or pass criteria. All other
+  positions are `calibration`. Compare the groups separately; dspr doesn't
+  choose a winner.
+- In `comparison: motion_spectrum_grid`, `axis_row` is the one-based row in
+  each `report.control_map`. Join its IDs to the corresponding side's
+  `parameters` for the effective settings. The point `id` includes the plan,
+  map and available build and stimulus fingerprints, not the index or role.
+  Check every `exit_code` and `report.error`. For example, set the second
+  value in **both** lists to 0: silence leaves no score, point 2 exits 2,
+  and points 3–5 still run. The highest exit code wins.
+- Each position runs a fresh pair. Each side must keep the same plugin and
+  editable control IDs and titles as its first successful render. A changed
+  build fails that position without replacing the baseline. Values and
+  readbacks are checked independently at each position. Since every editable
+  control is mapped, no extra render is needed to check defaults.
+- Limit the grid to 256 positions,
+  28,800,000 input frames per build including settling and 6,000,000 gains
+  across both builds. All outputs and bins count, even with `--output` or a
+  narrower band. Shorten `--measure-ms` or split the list. For `--artifacts`,
+  rerun an individual comparison without the grid flags.

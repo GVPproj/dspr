@@ -92,6 +92,57 @@ delayed detections on the selected **output**. Every window must be usable;
 return fraction also requires no unresolved decisions. Neither check needs
 a cycle. A silent output does not pass as a measured zero.
 
+## Search outside the prompt
+
+A loud prompt can hide a quieter return in a peak comparison. To search
+on either side of the pulse, give **all three** frame settings. The gate
+and exclusion include both endpoints. Here dspr searches −32 through −5
+and +5 through +96; `--exclude-prompt-frames 0` excludes only lag zero.
+
+These bounds are for the fixtures below. For another effect, convert the
+interval of interest to frames at the input rate (1 ms is 48 frames at
+48 kHz). Inspect the prompt on each output before choosing the exclusion.
+It masks lags, not audio: it can’t separate a return from the prompt or
+tell you how many paths contributed to a merged packet. To check routing,
+repeat with `--input left` and `--input right` instead of shared pulses.
+
+```sh
+b=plughost-test-delay.vst3
+for mode in lead17 trail52; do
+  dspr measure "target/fixtures/$mode/$b" motion --measure-ms 100 \
+    --min-lag-frames -32 --max-lag-frames 96 --exclude-prompt-frames 4 --json |
+    jq '.motion.outputs[0].rows[0] | {frame, prompt: .routing.prompt_gain, signed_return}'
+done
+dspr compare "target/fixtures/lead17/$b" "target/fixtures/trail52/$b" motion \
+  --measure-ms 100 --min-lag-frames -32 --max-lag-frames 96 --exclude-prompt-frames 4
+```
+
+At input frame 24256 both prompts are zero. After each plugin's own
+latency removal the first return **leads by 17 frames** and the second
+**trails by 52**. Both have positive polarity: lag sign says *when*, not
+whether the pulse inverted. The [comparison](compare.md) scores only these
+signed lags (candidate minus reference: +69 frames). A prompt or a usable
+spectrum can't fill a gap. Do not combine gates with `--metric spectrum`.
+
+- Check `motion.return_gate` and each row's `signed_return.supported_lag_frames`.
+  The requested lead must fit **both** the plugin's declared latency
+  (`insufficient_lookahead`) and the space between the window's quiet guard
+  and that pulse (`insufficient_window`). Staggering changes this space.
+  Narrow the gate, use a longer window, or set the minimum to 0 for trails
+  only. No samples come from settling or another window.
+- Read `signed_return.lag_frames` only when `unavailable` is null. The
+  detector groups 1% hits **before** masking; seven quiet samples separate
+  packets. A packet crossing the exclusion (`merged_prompt`) or a gate
+  boundary (`clipped_packet`) cannot win. Wide or multi-peaked packets
+  stay `ambiguous_packet`. A peak needs 2% strength and more than a √2
+  advantage over its nearest rival in level (`competing_packets`).
+- `packet_count` counts packets considered; `packets` shows up to eight,
+  strongest first, with inclusive first and last hits, peak lag, signed
+  strength and polarity (+1 or −1). `coverage.signed_returns` counts
+  detections and rejections even with `--compact`. The ordinary `paths`,
+  `routing.delayed`, fits and measurement lag plot still describe the
+  **nonnegative** search, not the signed gate.
+
 ## Choose the window
 
 After silent settling, dspr sends one −12 dBFS peak impulse in each

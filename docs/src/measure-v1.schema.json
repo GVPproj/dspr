@@ -15,6 +15,19 @@
     "envelope": { "$ref": "#/$defs/envelope_capture" },
     "modulation": { "$ref": "#/$defs/modulation_capture" },
     "motion": { "$ref": "#/$defs/motion_capture" },
+    "sample_sha256": { "$ref": "#/$defs/source/properties/sample_sha256" },
+    "frames": { "$ref": "#/$defs/source/properties/frames" },
+    "editable_ids": { "type": "array", "uniqueItems": true, "items": { "type": "integer", "minimum": 0 } },
+    "control_edits": {
+      "description": "Verified edits in application order. Join to parameters by ID for requests and readbacks.",
+      "type": "array", "uniqueItems": true, "items": {
+        "type": "object", "additionalProperties": false, "required": ["id", "units", "discrete", "intervals"],
+        "properties": {
+          "id": { "type": "integer", "minimum": 0 }, "units": { "type": ["string", "null"] },
+          "discrete": { "type": "boolean" }, "intervals": { "type": "integer", "minimum": 0, "maximum": 4294967295 }
+        }
+      }
+    },
     "fft": { "$ref": "#/$defs/fft" },
     "line_source": { "$ref": "#/$defs/line_source" },
     "spectrum": { "$ref": "#/$defs/spectrum" },
@@ -28,6 +41,10 @@
     }
   },
   "unevaluatedProperties": false,
+  "dependentRequired": {
+    "sample_sha256": ["frames", "editable_ids", "control_edits", "motion"],
+    "frames": ["sample_sha256"], "editable_ids": ["sample_sha256"], "control_edits": ["sample_sha256"]
+  },
   "dependentSchemas": {
     "line_source": {
       "if": { "properties": { "settings": { "properties": { "layout": { "const": "mono" } } } } },
@@ -579,7 +596,15 @@
     },
     "motion_options": {
       "type": "object", "additionalProperties": false, "required": ["input", "pulse_details"],
-      "properties": { "input": { "enum": [null, "left", "right"] }, "pulse_details": { "type": "boolean" } }
+      "properties": {
+        "input": { "enum": [null, "left", "right"] }, "pulse_details": { "type": "boolean" },
+        "min_lag_frames": { "$ref": "#/$defs/pulse_lag" }, "max_lag_frames": { "$ref": "#/$defs/pulse_lag" },
+        "exclude_prompt_frames": { "type": "integer", "minimum": 0, "maximum": 16382 }
+      },
+      "dependentRequired": {
+        "min_lag_frames": ["max_lag_frames", "exclude_prompt_frames"],
+        "max_lag_frames": ["min_lag_frames"], "exclude_prompt_frames": ["min_lag_frames"]
+      }
     },
     "preview_thresholds": { "type": "array", "maxItems": 4, "uniqueItems": true, "items": { "$ref": "#/$defs/positive" } },
     "delay_options": {
@@ -637,6 +662,11 @@
       "else": { "properties": { "energy": { "type": "null" }, "low_db": { "type": "null" }, "high_db": { "type": "null" }, "support": { "type": "null" } } }
     },
     "delay_plan": {
+      "allOf": [{
+        "if": { "required": ["motion_options"], "properties": { "motion_options": { "required": ["min_lag_frames"] } } },
+        "then": { "properties": { "motion": { "required": ["return_gate"] } } },
+        "else": { "properties": { "motion": { "properties": { "return_gate": false } } } }
+      }],
       "dependentSchemas": {
         "delay_options": { "properties": {
           "probe": { "properties": { "type": { "const": "delay" } } },
@@ -1363,11 +1393,66 @@
       "required": ["motion"],
       "properties": { "error": false }
     },
+    "pulse_lag": { "type": "integer", "minimum": -16383, "maximum": 12287 },
+    "lag_range": {
+      "description": "Inclusive signed frame lags relative to this row's input pulse.",
+      "type": "array", "minItems": 2, "items": false,
+      "prefixItems": [{ "type": "integer", "minimum": -16383, "maximum": 0 }, { "type": "integer", "minimum": 0, "maximum": 16383 }]
+    },
+    "return_gate": {
+      "type": "object", "additionalProperties": false,
+      "required": ["min_lag_frames", "max_lag_frames", "excluded_lag_frames"],
+      "properties": {
+        "min_lag_frames": { "$ref": "#/$defs/pulse_lag" }, "max_lag_frames": { "$ref": "#/$defs/pulse_lag" },
+        "excluded_lag_frames": { "$ref": "#/$defs/lag_range" }
+      }
+    },
+    "pulse_packet": {
+      "type": "object", "additionalProperties": false,
+      "required": ["first_lag_frames", "last_lag_frames", "peak_lag_frames", "strength", "polarity"],
+      "properties": {
+        "first_lag_frames": { "type": "integer" }, "last_lag_frames": { "type": "integer" },
+        "peak_lag_frames": { "type": "integer" }, "strength": { "type": "number" }, "polarity": { "enum": [-1, 1] }
+      },
+      "if": { "properties": { "polarity": { "const": 1 } } },
+      "then": { "properties": { "strength": { "minimum": 0.01 } } },
+      "else": { "properties": { "strength": { "maximum": -0.01 } } }
+    },
+    "signed_return": {
+      "type": "object", "additionalProperties": false,
+      "required": ["supported_lag_frames", "lag_frames", "unavailable", "packet_count", "packets"],
+      "properties": {
+        "supported_lag_frames": { "$ref": "#/$defs/lag_range" },
+        "lag_frames": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/pulse_lag", "not": { "const": 0 } }] },
+        "unavailable": { "enum": [null, "weak_input", "silent", "overlap", "not_isolated", "insufficient_window", "insufficient_lookahead", "merged_prompt", "clipped_packet", "ambiguous_packet", "prompt_only", "no_return", "weak_return", "competing_packets"] },
+        "packet_count": { "type": "integer", "minimum": 0 },
+        "packets": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/pulse_packet" } }
+      },
+      "if": { "properties": { "unavailable": { "type": "null" } } },
+      "then": { "properties": {
+        "lag_frames": { "type": "integer" }, "packet_count": { "minimum": 1 },
+        "packets": { "minItems": 1, "prefixItems": [{ "properties": {
+          "peak_lag_frames": { "not": { "const": 0 } }, "strength": { "anyOf": [{ "minimum": 0.02 }, { "maximum": -0.02 }] }
+        } }] }
+      } },
+      "else": { "properties": { "lag_frames": { "type": "null" } },
+        "if": { "properties": { "unavailable": { "const": "competing_packets" } } },
+        "then": { "properties": { "packet_count": { "minimum": 2 }, "packets": { "minItems": 2 } } }
+      }
+    },
     "motion_capture": {
       "type": "object", "additionalProperties": false,
+      "if": { "required": ["return_gate"] },
+      "then": { "properties": { "outputs": { "items": { "required": ["coverage"], "properties": {
+        "coverage": { "required": ["signed_returns"] }, "rows": { "items": { "required": ["routing", "signed_return"] } }
+      } } } } },
+      "else": { "properties": { "outputs": { "items": { "properties": {
+        "coverage": { "properties": { "signed_returns": false } }, "rows": { "items": { "properties": { "signed_return": false } } }
+      } } } } },
       "required": ["window_frames", "hop_frames", "removed_frames", "lag_step_ms", "max_lag_frames", "bin_hz", "excited_band_hz", "min_separation_frames", "min_relative_strength", "min_prominence_db", "outputs"],
       "properties": {
         "input": { "enum": ["left", "right"] },
+        "return_gate": { "$ref": "#/$defs/return_gate" },
         "window_frames": { "$ref": "#/$defs/motion/properties/window_frames" },
         "hop_frames": { "$ref": "#/$defs/motion/properties/window_frames" },
         "removed_frames": { "type": "integer", "minimum": 0 },
@@ -1387,6 +1472,16 @@
       "type": "object", "required": ["total", "ok", "silent", "weak_input", "overlap", "invalid_audio", "delayed_detected", "delayed_absent", "delayed_unresolved", "suggested_window_frames"],
       "properties": {
         "total": { "type": "integer", "minimum": 1 },
+        "signed_returns": {
+          "type": "object", "additionalProperties": false, "required": ["detected", "rejected"],
+          "properties": {
+            "detected": { "$ref": "#/$defs/pulse_count" },
+            "rejected": {
+              "type": "object", "propertyNames": { "$ref": "#/$defs/signed_return/properties/unavailable" },
+              "additionalProperties": { "type": "integer", "minimum": 1 }
+            }
+          }
+        },
         "suggested_window_frames": { "type": ["integer", "null"], "minimum": 256, "maximum": 16384, "multipleOf": 2 }
       }, "additionalProperties": false,
       "patternProperties": { "^(ok|silent|weak_input|overlap|invalid_audio|delayed_detected|delayed_absent|delayed_unresolved)$": { "$ref": "#/$defs/pulse_count" } }
@@ -1415,6 +1510,7 @@
       "properties": {
         "frame": { "type": "integer", "minimum": 0 },
         "status": { "enum": ["ok", "weak_input", "silent", "overlap"] },
+        "signed_return": { "$ref": "#/$defs/signed_return" },
         "routing": {
           "type": "object", "additionalProperties": false, "required": ["prompt_gain", "delayed", "unavailable"],
           "properties": { "prompt_gain": { "type": ["number", "null"] }, "delayed": { "enum": ["detected", "unresolved", "absent"] }, "unavailable": { "$ref": "#/$defs/motion_rejection" } },
@@ -1430,6 +1526,7 @@
       "if": { "properties": { "status": { "const": "ok" } } },
       "then": { "properties": { "gain_db": { "minItems": 129 } } },
       "else": { "properties": {
+        "signed_return": { "properties": { "unavailable": { "enum": ["weak_input", "silent", "overlap"] }, "packets": { "const": [] } } },
         "gain_db": { "const": [] }, "paths": { "const": [] }, "features": { "const": [] }, "comb_spacing_hz": { "type": "null" }
       } }
     },

@@ -8,7 +8,7 @@ pub(super) use measure::{grid_identity, probe_control, render};
 
 use super::{
     BLOCK_FRAMES, Candidate, Diagnostic, Experiment, Format, GAIN_TOLERANCE_DB, Inspection, Render,
-    SAMPLE_RATE_HZ, UnsupportedClass,
+    SAMPLE_RATE_HZ, STARTUP_TIMEOUT, UnsupportedClass,
 };
 use plughost::{
     Chain, ChainCanceller, Events, FailureKind, HostIdentity, Layout, ParameterInfo, PluginFormat,
@@ -19,7 +19,7 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 // A wall-clock stall budget, independent of the number of audio frames. plughost
 // terminates the helper on timeout; it discards plugin stdout and inherits stderr.
@@ -85,9 +85,34 @@ fn identity() -> HostIdentity {
     HostIdentity::new("dspr", "dspr", env!("CARGO_PKG_VERSION"))
 }
 
+fn startup_timeout() -> Duration {
+    STARTUP_TIMEOUT.get().copied().unwrap_or(STALL)
+}
+
+// Time the failed helper stage, not earlier instances, analysis or reporting.
+fn timed<T>(stage: &str, run: impl FnOnce() -> Result<T, Diagnostic>) -> Result<T, Diagnostic> {
+    let start = Instant::now();
+    run().map_err(|error| stage_failure(stage, start, error))
+}
+
+fn stage_failure(stage: &str, start: Instant, mut error: Diagnostic) -> Diagnostic {
+    // Startup refusals can map to exit 2. During a render, leave input
+    // rejections and measurement failures unchanged.
+    if stage != "render" || error.exit == 3 {
+        let reason = if error.kind == "helper_timeout" {
+            "timed out"
+        } else {
+            "failed"
+        };
+        let ms = start.elapsed().as_millis();
+        error.message = format!("{stage} {reason} after {ms} ms: {}", error.message);
+    }
+    error
+}
+
 fn options() -> SpawnOptions {
     let mut timeouts = Timeouts::default();
-    timeouts.load = STALL;
+    timeouts.load = startup_timeout();
     timeouts.control = STALL;
     timeouts.process = STALL;
     SpawnOptions::new(identity(), timeouts)
@@ -95,7 +120,9 @@ fn options() -> SpawnOptions {
 
 pub(super) fn inspect(path: &Path, class_id: Option<&str>) -> Result<Inspection, Diagnostic> {
     let bundle = resolve(path, class_id)?;
-    let options = options();
+    let mut options = options();
+    // Bus, parameter and layout probes use control IPC, not the load call.
+    options.timeouts.control = startup_timeout();
     let mut effects = Vec::new();
     let mut unsupported_classes = Vec::new();
     for plugin in &bundle.effects {
@@ -133,7 +160,7 @@ pub(super) fn render_fixture(
     let plugin = bundle.selected()?;
     with_deadline(|options| {
         let render = |db| {
-            with_instance(&bundle.helper, options, plugin, |chain| {
+            with_instance(&bundle.helper, options, plugin, "render", |chain| {
                 process(chain, plugin.id().format(), input, db)
             })
         };
@@ -146,15 +173,44 @@ pub(super) fn render_fixture(
     })
 }
 
+fn with_render<T>(
+    helper: &Path,
+    plugin: &PluginRef,
+    startup: Option<super::Startup>,
+    run: impl FnOnce(&mut Chain) -> Result<T, Diagnostic>,
+) -> Result<T, Diagnostic> {
+    // Keep the original end-to-end deadline unless the caller explicitly
+    // budgets startup. Never give unused startup time to a render.
+    if STARTUP_TIMEOUT.get().is_none() {
+        if let Some(ready) = startup {
+            ready()?;
+        }
+        return with_deadline(|options| with_instance(helper, options, plugin, "render", run));
+    }
+    let chain = load(helper, &options(), plugin)?;
+    // A peer may still be using its own extended startup allowance.
+    // Start both render clocks only once both loads have completed.
+    if let Some(ready) = startup {
+        ready()?;
+    }
+    watch_render(chain.canceller(), || run_loaded(chain, "render", run))
+}
+
 fn with_deadline<T>(
     run: impl FnOnce(&SpawnOptions) -> Result<T, Diagnostic>,
 ) -> Result<T, Diagnostic> {
     let mut options = options();
     let canceller = ChainCanceller::new();
     options.canceller = Some(canceller.clone());
+    watch_render(canceller, || run(&options))
+}
 
-    // A responsive plugin can require millions of blocks to flush its declared
-    // latency. Bound the whole job, including startup and teardown.
+fn watch_render<T>(
+    canceller: ChainCanceller,
+    run: impl FnOnce() -> Result<T, Diagnostic>,
+) -> Result<T, Diagnostic> {
+    // Even a responsive plugin can require millions of blocks to flush its latency.
+    let start = Instant::now();
     let mut timed_out = false;
     let result = std::thread::scope(|scope| {
         let (finished, wait) = mpsc::channel::<()>();
@@ -166,14 +222,17 @@ fn with_deadline<T>(
             }
         });
         // Dropping the sender also wakes the watchdog on early return.
-        let result = run(&options);
+        let result = run();
         drop(finished);
         result
     });
     if timed_out {
         return Err(failure(
             FailureKind::TimedOut,
-            "render deadline exceeded".into(),
+            format!(
+                "render deadline exceeded after {} ms",
+                start.elapsed().as_millis()
+            ),
         ));
     }
     result
@@ -214,33 +273,29 @@ fn resolve(path: &Path, class_id: Option<&str>) -> Result<Bundle, Diagnostic> {
         Format::Vst3 => PluginFormat::Vst3,
         Format::AudioUnit => PluginFormat::AudioUnit,
     };
-    let inspected = Scanner::without_cache(&helper)
-        .host(identity())
-        .stall_timeout(STALL)
-        .inspect(&bundle)?;
-    match &inspected.outcome {
-        ScanOutcome::Found(_) => (),
-        ScanOutcome::UnsupportedArchitecture => {
-            return Err(Diagnostic::invalid(
+    let inspected = timed("inspection", || {
+        let inspected = Scanner::without_cache(&helper)
+            .host(identity())
+            .stall_timeout(startup_timeout())
+            .inspect(&bundle)?;
+        match &inspected.outcome {
+            ScanOutcome::Found(_) => Ok(inspected),
+            ScanOutcome::UnsupportedArchitecture => Err(Diagnostic::invalid(
                 "unsupported_architecture",
                 "bundle has no native arm64 binary",
-            ));
-        }
-        ScanOutcome::Crashed(reason) => return Err(failure(FailureKind::Crashed, reason.clone())),
-        ScanOutcome::TimedOut => {
-            return Err(failure(
+            )),
+            ScanOutcome::Crashed(reason) => Err(failure(FailureKind::Crashed, reason.clone())),
+            ScanOutcome::TimedOut => Err(failure(
                 FailureKind::TimedOut,
-                "inspection timed out".into(),
-            ));
-        }
-        ScanOutcome::Failed(error) => return Err(failure(error.kind, error.message.clone())),
-        other => {
-            return Err(Diagnostic::invalid(
+                "no progress from helper".into(),
+            )),
+            ScanOutcome::Failed(error) => Err(failure(error.kind, error.message.clone())),
+            other => Err(Diagnostic::invalid(
                 "invalid_bundle",
                 format!("inspection: {other:?}"),
-            ));
+            )),
         }
-    }
+    })?;
     let mut effects = Vec::new();
     for (plugin, class) in inspected.plugins() {
         if class.id.format() != expected || plugin.bundle() != Some(&bundle) {
@@ -281,36 +336,51 @@ fn with_instance<T>(
     helper: &Path,
     options: &SpawnOptions,
     plugin: &PluginRef,
+    stage: &str,
     run: impl FnOnce(&mut Chain) -> Result<T, Diagnostic>,
 ) -> Result<T, Diagnostic> {
-    let mut chain = Chain::spawn(helper, &[plugin.clone().into()], options).map_err(|error| {
-        // A class advertised as an effect can lack an audio processor.
-        let unsupported = error.kind() == FailureKind::Unsupported;
-        let mut diagnostic = Diagnostic::from(error);
-        if unsupported {
-            diagnostic.kind = "unsupported_effect";
-        }
-        diagnostic
-    })?;
+    run_loaded(load(helper, options, plugin)?, stage, run)
+}
+
+fn load(helper: &Path, options: &SpawnOptions, plugin: &PluginRef) -> Result<Chain, Diagnostic> {
+    timed("plugin load", || {
+        Chain::spawn(helper, &[plugin.clone().into()], options).map_err(|error| {
+            // A class advertised as an effect can lack an audio processor.
+            let unsupported = error.kind() == FailureKind::Unsupported;
+            let mut diagnostic = Diagnostic::from(error);
+            if unsupported {
+                diagnostic.kind = "unsupported_effect";
+            }
+            diagnostic
+        })
+    })
+}
+
+fn run_loaded<T>(
+    mut chain: Chain,
+    stage: &str,
+    run: impl FnOnce(&mut Chain) -> Result<T, Diagnostic>,
+) -> Result<T, Diagnostic> {
     let monitor = chain.helper_monitor();
-    let result = run(&mut chain);
+    let result = timed(stage, || run(&mut chain));
     // A rejected call can leave diagnostics in a live helper. Drain them before
     // shutdown without replacing the original failure if the helper already died.
-    let diagnostics = drain_diagnostics(&mut chain, None);
-    drop(chain);
+    let shutdown = timed("helper shutdown", || {
+        let diagnostics = drain_diagnostics(&mut chain, None);
+        drop(chain);
+        diagnostics?;
+        // Plugin termination runs during drop, after the last successful IPC call.
+        match monitor.exit_status() {
+            Some(status) if status.success() => Ok(()),
+            Some(status) => Err(failure(FailureKind::Crashed, status.to_string())),
+            None => Err(failure(FailureKind::TimedOut, "helper did not exit".into())),
+        }
+    });
     if result.as_ref().is_err_and(|error| error.exit == 3) {
         return result;
     }
-    diagnostics?;
-    // Plugin termination runs during drop, after the last successful IPC call.
-    match monitor.exit_status() {
-        Some(status) if status.success() => result,
-        Some(status) => Err(failure(
-            FailureKind::Crashed,
-            format!("helper failed during shutdown: {status}"),
-        )),
-        None => Err(failure(FailureKind::TimedOut, "helper did not exit".into())),
-    }
+    shutdown?;
+    result
 }
 
 // Only an optional probe that just received a refusal can consume that record.

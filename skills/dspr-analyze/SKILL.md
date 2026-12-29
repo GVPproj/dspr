@@ -65,6 +65,12 @@ dspr measure "$plugin" tone --class-id "$class_id" --json
   `dspr render "$plugin" "$input" --output "$new_file" --json`. Check exit 0,
   frame count and output hashes. On failure check both `error` and
   `first_non_finite`. No extra tail; float peaks can exceed unity.
+  For discrete steps on `render`, agree the initial settings, block size and
+  absolute input frames first. Repeat `--at FRAME 'normalized:CONTROL=VALUE'`
+  or use display text without the prefix. Require an automatable target and
+  exact block starts inside the WAV. Read `parameters` as initial positions;
+  check `schedule` dispatch, readback and mismatches. Verify transitions in
+  the compensated samples, not by assuming the host changed the sound instantly.
 - **Spectrum:** match FFT length, window, spacing, band and `fft.frames`.
   Distinguish sine peak, power density and integrated band RMS. A quiet
   output bin alone doesn’t establish gain.
@@ -161,12 +167,19 @@ dspr measure "$plugin" tone --class-id "$class_id" --json
   Use `motion --input left` then `--input right` in fresh renders. Check
   signed prompts, gates, overlap and clusters before interpreting routing.
   Prompt and return-fraction checks need all rows usable, not a cycle.
-  An unresolved return is not an absence.
+  An unresolved return is not an absence. For signed pulse returns, choose
+  `--min-lag-frames` and `--max-lag-frames` from the time range of interest
+  at the capture rate. Check each pulse’s quiet guard and declared latency
+  before requesting leads. Set `--exclude-prompt-frames` from the observed
+  prompt extent, not to force separation. Keep merged packets unresolved. For paired moving spectra, use
+  `dspr-compare`; keep full motion JSON with matching plans for offline `diff`.
   With `delay --preview-thresholds 0.001,0.00001`, report sensitivity
   separately; don't silently pick the threshold that shows more taps.
 - **Between pulses:** `dspr measure "$plugin" trajectory --seed 42 --input left --output right --json`
   excites only left. Replace the seed with `--wav "$input"` to keep both
-  channels. If pulse returns are inconclusive, try `--min-lag-frames -64 --max-lag-frames 96`.
+  channels. Choose the lag range independently of the pulse gate. A negative
+  `--min-lag-frames` needs declared lookahead and real input after the window;
+  `--max-lag-frames` needs that much input history.
   In `trajectory.lag_version: 2`, negative leads after declared latency
   removal, not a claim of noncausality. Check both edges, the prompt and
   competing peaks. Never bridge a zero crossing or count nulls as zero.

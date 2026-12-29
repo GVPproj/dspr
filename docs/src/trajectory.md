@@ -116,7 +116,9 @@ skips from one sign to the other cannot prove a single path, slope or reset.
   is `insufficient_lookahead`, not scored.
 - The search uses normalized cross-correlation at integer lags on the
   central 256 frames. A local fit over four slices can recover a peak smeared
-  by motion. Full-window correlation and signed gain use the actual input
+  by motion. Each slice searches near the central peak. Fast changes can
+  escape that local search even inside a wide lag gate. Full-window
+  correlation and signed gain use the actual input
   energy for each candidate. Fractional lag is a refinement, not sub-sample
   accuracy guaranteed for filtered material. Try a shorter window for fast
   motion; longer windows mix more of both sides of a splice.
@@ -149,7 +151,10 @@ skips from one sign to the other cannot prove a single path, slope or reset.
   compatible moving slopes and polarity on both sides of a discontinuity.
   A single mixed window can bound the transition only with evidence near
   both projected lags. `bounds` bracket the event; `frame` is their midpoint.
-  Stationary taps trading level are not a moving reset.
+  Stationary taps trading level are not a moving reset. These fits describe
+  the measured lags, not the mechanism. A missing fit doesn’t invalidate
+  supported rows. Use those rows and their candidates for other models;
+  keep any assumptions about path identity separate from the measurements.
 - In suites, pair `analyze: [trajectory]` with noise, `trajectory` options
   and an assertion selecting the output channel. `trajectory_ratio` needs
   one ramp; `trajectory_jump_frames` needs two ramps and one reset. Fits

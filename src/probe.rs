@@ -43,7 +43,8 @@ pub(crate) const DEFAULT_SETTINGS: Settings = Settings {
 pub(crate) const DEFAULT_FREQUENCY_HZ: f64 = 1000.0;
 pub(crate) const DEFAULT_LEVEL_DBFS_PEAK: f64 = -18.0;
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Settings {
     pub sample_rate_hz: u32,
     pub block_frames: u32,
@@ -261,6 +262,7 @@ pub enum Single {
     /// each pulse. Longer windows improve frequency resolution but sample motion
     /// less often. Allow more than three cycles for a fit. Use --json for
     /// time-stamped paths, gains and gaps, or --artifacts for heatmaps.
+    /// Save full JSON without --compact for offline dspr diff.
     #[command(
         after_help = "Example: dspr measure ./Chorus.vst3 motion --measure-ms 8000 --artifacts trace --json"
     )]
@@ -392,6 +394,10 @@ pub struct Plan {
     /// Verify stable readback of every editable control at block boundaries.
     #[serde(skip)]
     pub(crate) strict_controls: bool,
+    #[serde(skip)]
+    pub(crate) changes: Vec<crate::schedule::Change>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub schedule: Vec<crate::schedule::Event>,
     pub settling: Range<usize>,
     pub measurement: Range<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -417,7 +423,7 @@ fn duration_frames(ms: f64, rate: f64) -> f64 {
     }
 }
 
-fn check_budget(frames: usize, latency_frames: u32) -> Result<(), Diagnostic> {
+pub(crate) fn check_budget(frames: usize, latency_frames: u32) -> Result<(), Diagnostic> {
     if frames.saturating_add(latency_frames as usize) > FRAME_BUDGET {
         return Err(budget_error());
     }
@@ -465,6 +471,8 @@ impl Plan {
             source: None,
             steps_plan: None,
             prepared: None,
+            changes: Vec::new(),
+            schedule: Vec::new(),
             strict_controls: matches!(
                 probe,
                 Probe::Delay { .. } | Probe::Modulation(_) | Probe::Motion(_)
@@ -612,7 +620,7 @@ impl Plan {
 
     /// Isolated motion uses one exact stereo reference, including for shared renders.
     pub fn with_motion(mut self, options: crate::motion::Options) -> Result<Self, Diagnostic> {
-        let Probe::Motion(_) = self.probe else {
+        let Probe::Motion(motion) = self.probe else {
             return Err(Diagnostic::invalid(
                 "invalid_signal",
                 "expected motion pulses",
@@ -631,11 +639,12 @@ impl Plan {
                 "isolated motion requires stereo without a shared FFT",
             ));
         }
-        self.motion_options = (options.input.is_some() || options.pulse_details).then_some(options);
+        options.validate(motion)?;
+        self.motion_options = options.needs_details().then_some(options);
         Ok(self)
     }
 
-    fn motion_input(&self) -> Option<crate::delay::Side> {
+    pub(crate) fn motion_input(&self) -> Option<crate::delay::Side> {
         self.motion_options?.input
     }
 
@@ -833,17 +842,19 @@ pub(crate) fn sample_sha256(channels: &[impl AsRef<[f32]>]) -> String {
     format!("{:x}", hash.finalize())
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Plugin {
     pub bundle: PathBuf,
     pub format: Format,
     pub class_id: String,
     pub name: String,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
     pub plugin_version: Option<String>,
     pub binary_sha256: String,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct EffectiveParameter {
     pub id: u64,
     /// Exclude read-only meters from control comparisons across instances.
@@ -877,7 +888,7 @@ pub(crate) fn editable_controls(
     Ok(controls)
 }
 
-#[derive(Clone, Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Serialize, serde::Deserialize)]
 pub struct BoundaryReading {
     /// Raw frames completed at observation (zero before processing).
     /// This is not necessarily the instant a control changed.
@@ -920,6 +931,7 @@ pub(crate) struct Audio {
 }
 
 pub(crate) struct Rendered {
+    pub schedule: Vec<crate::schedule::Event>,
     pub audio: Option<Audio>,
     pub rejection: Option<Diagnostic>,
     pub plugin: Plugin,
@@ -946,8 +958,30 @@ pub struct SampleFault {
     pub frame: i64,
 }
 
+/// Only standalone motion measurements need these fields. Live comparisons
+/// already record their own identity and ordered map alongside each render.
+#[derive(Serialize)]
+struct MotionVerification {
+    sample_sha256: String,
+    frames: usize,
+    editable_ids: std::collections::BTreeSet<u64>,
+    control_edits: Vec<ControlEdit>,
+}
+
+#[derive(Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ControlEdit {
+    pub id: u64,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub units: Option<String>,
+    pub discrete: bool,
+    pub intervals: u32,
+}
+
 #[derive(Serialize)]
 pub struct Analysis {
+    #[serde(flatten)]
+    verification: Option<Box<MotionVerification>>,
     pub channels: Vec<Channel>,
     pub first_non_finite: Option<SampleFault>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1268,6 +1302,7 @@ pub fn analyze_channels(
         }
     }
     Ok(Analysis {
+        verification: None,
         imd,
         foldback,
         distortion,
@@ -1334,6 +1369,7 @@ impl Report {
 
     /// Show requested edits alongside their resolved positions and readback.
     pub fn print_settings(&self) {
+        crate::schedule::print(&self.plan.schedule);
         for p in &self.parameters {
             if let Some(setting) = &p.setting {
                 let rounded = if setting.quantized {
@@ -1397,9 +1433,49 @@ pub fn run_plan(
     controls: crate::controls::Overrides,
     artifacts: &mut crate::artifacts::Artifacts,
 ) -> Result<Report, Diagnostic> {
-    let (mut report, audio) = render(path, class_id, plan, &controls.requests()?)?;
+    use crate::controls::Origin;
+    let mut requests = controls.requests()?;
+    if matches!(plan.probe, Probe::Motion(_)) {
+        for (index, request) in requests.iter_mut().enumerate() {
+            request.origin = Origin::Capture(index);
+        }
+    }
+    let (mut report, audio) = render(path, class_id, plan, &requests)?;
     if report.plan.strict_controls {
         report.verify_point(None);
+    }
+    if report.rejection.is_none()
+        && let (Some(analysis), Some(audio)) = (&mut report.analysis, &audio)
+        && analysis.motion.is_some()
+        && analysis.first_non_finite.is_none()
+    {
+        let mut edits = std::collections::BTreeMap::new();
+        for parameter in &report.parameters {
+            if let Some(setting) = &parameter.setting
+                && let Origin::Capture(index) = setting.original.origin
+            {
+                edits.insert(
+                    index,
+                    ControlEdit {
+                        id: parameter.id,
+                        units: setting.units.clone(),
+                        discrete: setting.discrete,
+                        intervals: setting.intervals,
+                    },
+                );
+            }
+        }
+        analysis.verification = Some(Box::new(MotionVerification {
+            sample_sha256: sample_sha256(&audio.input),
+            frames: audio.input[0].len(),
+            editable_ids: report
+                .parameters
+                .iter()
+                .filter(|p| p.editable)
+                .map(|p| p.id)
+                .collect(),
+            control_edits: edits.into_values().collect(),
+        }));
     }
     artifacts.invalid_audio(1, &report, audio.as_ref());
     if let Some(audio) = &audio {
@@ -1459,7 +1535,7 @@ pub(crate) fn render(
     if plan.isolated_channel().is_some() || plan.trajectory_plan.is_some() {
         plan.prepare_shared()?;
     }
-    let render = host::render(path, class_id, &plan, requests, None)?;
+    let render = host::render(path, class_id, &plan, requests, None, None)?;
     observe(plan, render)
 }
 
@@ -1484,6 +1560,7 @@ pub(crate) fn observe(
     if plan.strict_controls && plan.source.is_none() {
         plan.prepared = None;
     }
+    plan.schedule = render.schedule;
     let report = Report {
         tool_version: env!("CARGO_PKG_VERSION"),
         host_version: render.host_version,

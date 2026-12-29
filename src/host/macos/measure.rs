@@ -1,9 +1,10 @@
-use super::{diagnostics, inspection, resolve, with_deadline, with_instance};
+use super::{diagnostics, inspection, resolve, with_render};
 use crate::controls::{Mode, Origin, Request, Setting};
 use crate::host::{Diagnostic, Parameter};
 use crate::probe::{Audio, BoundaryReading, EffectiveParameter, Layout, Plan, Plugin, Rendered};
+use crate::schedule::Event;
 use objc2_foundation::{NSBundle, NSString};
-use plughost::{BlockContext, Chain, Events, ParameterInfo, Process};
+use plughost::{AutomationEvent, BlockContext, Chain, Events, ParameterInfo, Process};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -59,17 +60,16 @@ fn with_prepared<T>(
     path: &Path,
     class_id: Option<&str>,
     plan: &Plan,
+    startup: Option<crate::host::Startup>,
     run: impl FnOnce(&mut Chain, Plugin) -> Result<T, Diagnostic>,
 ) -> Result<T, Diagnostic> {
     let bundle = resolve(path, class_id)?;
     let selected = bundle.selected()?;
     let binary_sha256 = fingerprint(&bundle.path)?;
-    with_deadline(|options| {
-        with_instance(&bundle.helper, options, selected, |chain| {
-            prepare(chain, plan)?;
-            let plugin = identity(chain, &bundle, binary_sha256);
-            run(chain, plugin)
-        })
+    with_render(&bundle.helper, selected, startup, |chain| {
+        prepare(chain, plan)?;
+        let plugin = identity(chain, &bundle, binary_sha256);
+        run(chain, plugin)
     })
 }
 
@@ -80,7 +80,7 @@ pub(in crate::host) fn grid_identity(
     class_id: Option<&str>,
     plan: &Plan,
 ) -> Result<crate::grid::Identity, Diagnostic> {
-    with_prepared(path, class_id, plan, |chain, plugin| {
+    with_prepared(path, class_id, plan, None, |chain, plugin| {
         let mut starting_parameters = read_parameters(chain, &mut Edits::default())?;
         starting_parameters.retain(|p| p.editable);
         crate::probe::editable_controls(&starting_parameters)?;
@@ -99,11 +99,15 @@ pub(in crate::host) fn render(
     plan: &Plan,
     controls: &[Request],
     expected: Option<&crate::grid::Identity>,
+    preflight: Option<crate::host::Preflight<'_>>,
 ) -> Result<Rendered, Diagnostic> {
     // The helper can die during processing or shutdown. Keep the verified
     // pre-render state outside its lifetime, never a partial output buffer.
     let mut prepared = None;
-    let result = with_prepared(path, class_id, plan, |chain, plugin| {
+    let mut edits = Edits::default();
+    let mut schedule = Vec::new();
+    let (startup, preflight) = preflight.unzip();
+    let result = with_prepared(path, class_id, plan, startup, |chain, plugin| {
         if let Some(expected) = expected {
             if plugin != expected.plugin {
                 return Err(Diagnostic::invalid(
@@ -112,11 +116,10 @@ pub(in crate::host) fn render(
                 ));
             }
             let defaults = crate::probe::editable_controls(&expected.starting_parameters)?;
-            if let Some(error) = check_controls(chain, &defaults, 0)? {
+            if let Some(error) = check_controls(chain, &defaults, 0, &BTreeMap::new(), &[])? {
                 return Err(error);
             }
         }
-        let mut edits = Edits::default();
         if let Err(error) = configure(chain, controls, &mut edits) {
             if error.exit != 2 {
                 return Err(error);
@@ -130,6 +133,7 @@ pub(in crate::host) fn render(
                 p.setting = edits.by_id.get(&p.id).map(|edit| edit.setting.clone());
             }
             prepared = Some(Rendered {
+                schedule: Vec::new(),
                 audio: None,
                 rejection: None,
                 plugin: plugin.clone(),
@@ -146,16 +150,31 @@ pub(in crate::host) fn render(
                 .as_ref()
                 .map(|state| crate::probe::editable_controls(&state.parameters))
                 .transpose()?;
+            let automation = resolve_schedule(chain, plan, &mut schedule)?;
+            if let Some(check) = preflight {
+                crate::probe::check_budget(plan.source.as_ref().unwrap().frames, latency_frames)?;
+                check(&prepared.as_ref().unwrap().parameters, &schedule)?;
+            }
             Some(process_blocks(
                 chain,
                 plan,
                 latency_frames,
-                |chain, end| {
+                &automation,
+                &mut schedule,
+                |chain, end, schedule, dispatched| {
+                    for index in dispatched {
+                        edits.active.insert(schedule[index].id, index);
+                    }
+                    for (&id, &index) in &edits.active {
+                        let event = &mut schedule[index];
+                        event.observe(read_boundary(chain, id, end)?, &mut edits.rejection);
+                    }
                     edits.check_boundary(chain, end)?;
                     if let Some(initial) = &initial
                         && edits.rejection.is_none()
                     {
-                        edits.rejection = check_controls(chain, initial, end)?;
+                        edits.rejection =
+                            check_controls(chain, initial, end, &edits.active, schedule)?;
                     }
                     Ok(())
                 },
@@ -164,11 +183,18 @@ pub(in crate::host) fn render(
             None
         };
         let mut messages = diagnostics(chain, None)?;
-        let parameters = snapshot(chain, &mut edits)?;
+        // A schedule describes transitions from the initial controls. Never
+        // relabel the final positions as the original mapped settings.
+        let parameters = if schedule.is_empty() {
+            snapshot(chain, &mut edits)?
+        } else {
+            prepared.as_ref().unwrap().parameters.clone()
+        };
         messages.extend(diagnostics(chain, None)?);
         Ok(Rendered {
+            schedule: Vec::new(),
             audio,
-            rejection: edits.rejection,
+            rejection: edits.rejection.take(),
             plugin,
             host_version: HOST_VERSION,
             latency_frames,
@@ -183,6 +209,68 @@ pub(in crate::host) fn render(
         }
         (result, _) => result,
     }
+    .map(|mut rendered| {
+        if !schedule.is_empty() {
+            for p in &mut rendered.parameters {
+                if let Some(edit) = edits.by_id.remove(&p.id) {
+                    p.first_mismatch = edit.first_mismatch;
+                }
+            }
+        }
+        rendered.schedule = schedule;
+        rendered
+    })
+}
+
+fn resolve_schedule(
+    chain: &mut Chain,
+    plan: &Plan,
+    events: &mut Vec<Event>,
+) -> Result<Vec<AutomationEvent>, Diagnostic> {
+    if plan.changes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let parameters = chain.parameters(0)?;
+    let mut automation = Vec::new();
+    let mut ids = std::collections::BTreeSet::new();
+    for change in &plan.changes {
+        let (p, setting) = resolve_edit(chain, &change.request, &parameters)?;
+        let frame = change.frame;
+        if !p.automatable {
+            return Err(Diagnostic::invalid(
+                "unsupported_automation",
+                format!("frame {frame}: #{} {} is not automatable", p.id, p.title),
+            ));
+        }
+        if events.last().is_some_and(|e| e.requested_frame != frame) {
+            ids.clear();
+        }
+        if !ids.insert(p.id) || ids.len() > plughost::MAX_BLOCK_EVENTS {
+            return Err(Diagnostic::invalid(
+                "invalid_schedule",
+                format!(
+                    "frame {frame}: duplicate or excess change for #{} {}",
+                    p.id, p.title
+                ),
+            ));
+        }
+        automation.push(AutomationEvent::new(
+            0,
+            plughost::ParameterChange::new(p.id, 0, setting.resolved_normalized),
+        ));
+        events.push(Event {
+            requested_frame: frame,
+            dispatched_frame: None,
+            id: p.id,
+            title: p.title,
+            resolved_display: inspection::display(chain, p.id, setting.resolved_normalized)?.0,
+            setting,
+            readback: None,
+            first_mismatch: None,
+        });
+    }
+    Process::<f32>::validate_automation(chain, &automation)?;
+    Ok(automation)
 }
 
 // plughost::render stops at the first invalid frame and discards channel
@@ -192,7 +280,14 @@ fn process_blocks(
     chain: &mut Chain,
     plan: &Plan,
     latency: u32,
-    mut check_boundary: impl FnMut(&mut Chain, usize) -> Result<(), Diagnostic>,
+    automation: &[AutomationEvent],
+    schedule: &mut [Event],
+    mut check_boundary: impl FnMut(
+        &mut Chain,
+        usize,
+        &mut [Event],
+        std::ops::Range<usize>,
+    ) -> Result<(), Diagnostic>,
 ) -> Result<Audio, Diagnostic> {
     Process::<f32>::begin_render(chain)?;
     let mut input = plan.input(latency)?;
@@ -206,7 +301,9 @@ fn process_blocks(
     let mut output = vec![vec![0.0; total]; count];
     let events = Events::new();
     let mut produced = Events::for_block();
+    let mut next = 0;
     for start in (0..total).step_by(block) {
+        let first = next;
         let end = (start + block).min(total);
         let range = start..end;
         let inputs: &[&[f32]] = match input.as_slice() {
@@ -219,15 +316,23 @@ fn process_blocks(
             [left, right] => &mut [&mut left[range.clone()], &mut right[range]],
             _ => unreachable!("only mono or stereo"),
         };
+        // Record the host call, not an acknowledgement. A crash here leaves
+        // the dispatched block without a readback and later events pending.
+        while let Some(event) = schedule.get_mut(next)
+            && event.requested_frame == start
+        {
+            event.dispatched_frame = Some(start);
+            next += 1;
+        }
         chain.process_audio_f32(
             &BlockContext::new(end - start),
             inputs,
             channels,
-            &[],
+            &automation[first..next],
             &events,
             &mut produced,
         )?;
-        check_boundary(chain, end)?;
+        check_boundary(chain, end, schedule, first..next)?;
         if chain.latency() != latency {
             return Err(Diagnostic::invalid(
                 "unavailable_window",
@@ -247,6 +352,8 @@ fn check_controls(
     chain: &mut Chain,
     initial: &BTreeMap<u64, &EffectiveParameter>,
     frames: usize,
+    active: &BTreeMap<u64, usize>,
+    schedule: &[Event],
 ) -> Result<Option<Diagnostic>, Diagnostic> {
     let mismatch = |reason: String| {
         Some(Diagnostic::invalid(
@@ -265,7 +372,8 @@ fn check_controls(
                 info.id, info.title
             )));
         };
-        if let Some(setting) = &p.setting
+        let scheduled = active.get(&info.id).map(|&i| &schedule[i].setting);
+        if let Some(setting) = scheduled.or(p.setting.as_ref())
             && let Some(error) = metadata_mismatch(setting, &p.title, &info, frames)
         {
             return Ok(Some(error));
@@ -275,6 +383,11 @@ fn check_controls(
                 "changed editable control #{} {}",
                 p.id, p.title
             )));
+        }
+        // The active event verifies its own position and display. Never
+        // exempt it from the editable-set and metadata checks above.
+        if scheduled.is_some() {
+            continue;
         }
         if p.effective_normalized != value {
             let position = |v: Option<f64>| v.map_or_else(|| "unknown".into(), |x| x.to_string());
@@ -397,6 +510,8 @@ impl Edit {
 #[derive(Default)]
 struct Edits {
     by_id: BTreeMap<u64, Edit>,
+    /// Latest dispatched event per control, superseding the initial edit.
+    active: BTreeMap<u64, usize>,
     processed_frames: usize,
     rejection: Option<Diagnostic>,
 }
@@ -405,7 +520,7 @@ impl Edits {
     fn check_boundary(&mut self, chain: &mut Chain, frames: usize) -> Result<(), Diagnostic> {
         self.processed_frames = frames;
         for (&id, edit) in &mut self.by_id {
-            if edit.first_mismatch.is_some() {
+            if edit.first_mismatch.is_some() || self.active.contains_key(&id) {
                 continue;
             }
             edit.observe(read_boundary(chain, id, frames)?, &mut self.rejection);
@@ -448,6 +563,25 @@ fn apply(chain: &mut Chain, request: &Request, id: u64, resolved: f64) -> Result
     })
 }
 
+fn resolve_edit(
+    chain: &mut Chain,
+    request: &Request,
+    parameters: &[(ParameterInfo, Option<f64>)],
+) -> Result<(Parameter, Setting), Diagnostic> {
+    let id = request.select(parameters.iter().map(|(p, _)| (p.id, p.title.as_str())))?;
+    let (info, _) = parameters.iter().find(|(p, _)| p.id == id).unwrap();
+    let mut p = inspection::metadata(info.clone());
+    if p.editable && request.mode == Mode::Display {
+        inspection::enumerate_choices(chain, &mut p)?;
+    }
+    let setting = request.resolve(&p, |text| {
+        let value = chain.parameter_from_text(0, id, text)?;
+        let display = inspection::display(chain, id, value)?.0;
+        Ok((value, display))
+    })?;
+    Ok((p, setting))
+}
+
 fn configure(chain: &mut Chain, controls: &[Request], edits: &mut Edits) -> Result<(), Diagnostic> {
     if controls.is_empty() {
         return Ok(());
@@ -459,23 +593,14 @@ fn configure(chain: &mut Chain, controls: &[Request], edits: &mut Edits) -> Resu
         if index > 0 && request.origin != Origin::Override {
             parameters = chain.parameters(0)?;
         }
-        let id = request.select(parameters.iter().map(|(p, _)| (p.id, p.title.as_str())))?;
+        let (p, setting) = resolve_edit(chain, request, &parameters)?;
+        let id = p.id;
         if edits.by_id.contains_key(&id) {
             return Err(Diagnostic::invalid(
                 "invalid_parameter",
                 format!("{}: multiple edits for #{id}", request.description()),
             ));
         }
-        let (info, _) = parameters.iter().find(|(p, _)| p.id == id).unwrap();
-        let mut p = inspection::metadata(info.clone());
-        if p.editable && request.mode == Mode::Display {
-            inspection::enumerate_choices(chain, &mut p)?;
-        }
-        let setting = request.resolve(&p, |text| {
-            let value = chain.parameter_from_text(0, id, text)?;
-            let display = inspection::display(chain, id, value)?.0;
-            Ok((value, display))
-        })?;
         let resolved = setting.resolved_normalized;
         edits.by_id.insert(
             id,

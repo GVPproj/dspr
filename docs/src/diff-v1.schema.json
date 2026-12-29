@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "dspr diff v1 — saved motion spectra",
+  "type": "object", "additionalProperties": false, "required": ["version"],
+  "properties": {
+    "version": { "const": 1 },
+    "error": { "$ref": "measure-v1.schema.json#/properties/error" },
+    "settings": { "$ref": "measure-v1.schema.json#settings" },
+    "probe": { "$ref": "measure-v1.schema.json#/$defs/motion" },
+    "motion_options": { "$ref": "measure-v1.schema.json#/$defs/motion_options" },
+    "settling": { "$ref": "measure-v1.schema.json#/$defs/window" },
+    "measurement": { "$ref": "measure-v1.schema.json#/$defs/window" },
+    "frames": { "$ref": "measure-v1.schema.json#/properties/frames" },
+    "sample_sha256": { "$ref": "measure-v1.schema.json#/properties/sample_sha256" },
+    "reference": { "$ref": "#/$defs/source" }, "candidate": { "$ref": "#/$defs/source" },
+    "control_map": {
+      "$ref": "compare-v1.schema.json#/$defs/pair/properties/control_map",
+      "items": { "properties": {
+        "reference": { "$ref": "compare-v1.schema.json#/$defs/resolved" },
+        "candidate": { "$ref": "compare-v1.schema.json#/$defs/resolved" }
+      } }
+    },
+    "motion_spectrum": { "$ref": "compare-v1.schema.json#/$defs/motionSpectrum" }
+  },
+  "if": { "required": ["motion_spectrum"] },
+  "then": {
+    "required": ["settings", "probe", "settling", "measurement", "frames", "sample_sha256", "reference", "candidate"],
+    "if": { "properties": { "motion_spectrum": { "properties": { "outputs": { "$ref": "compare-v1.schema.json#/$defs/low_coverage" } } } } },
+    "then": { "required": ["error"], "properties": { "error": { "properties": { "kind": { "const": "low_coverage" } } } } },
+    "else": { "properties": { "error": false } },
+    "allOf": [{
+      "if": { "properties": { "settings": { "properties": { "layout": { "const": "mono" } } } } },
+      "then": { "properties": { "motion_spectrum": { "properties": {
+        "input": { "const": "shared" }, "outputs": { "$ref": "compare-v1.schema.json#/$defs/mono_rows" }
+      } } } },
+      "else": { "properties": { "motion_spectrum": { "properties": {
+        "outputs": { "items": { "properties": { "channel": { "enum": ["left", "right"] } } } }
+      } } } }
+    }, {
+      "if": { "required": ["motion_options"], "properties": { "motion_options": { "properties": { "input": { "type": "string" } } } } },
+      "then": {
+        "if": { "properties": { "motion_options": { "properties": { "input": { "const": "left" } } } } },
+        "then": { "properties": { "motion_spectrum": { "properties": { "input": { "const": "left" } } } } },
+        "else": { "properties": { "motion_spectrum": { "properties": { "input": { "const": "right" } } } } }
+      },
+      "else": { "properties": { "motion_spectrum": { "properties": { "input": { "const": "shared" } } } } }
+    }]
+  },
+  "else": { "required": ["error"], "maxProperties": 2 },
+  "$defs": {
+    "source": {
+      "type": "object", "additionalProperties": false,
+      "required": ["file", "plugin", "latency_frames", "editable_ids", "parameters"],
+      "properties": {
+        "file": { "type": "string", "minLength": 1 },
+        "plugin": { "$ref": "measure-v1.schema.json#plugin" },
+        "latency_frames": { "type": "integer", "minimum": 0 },
+        "editable_ids": { "$ref": "measure-v1.schema.json#/properties/editable_ids" },
+        "parameters": { "type": "array", "items": {
+          "$ref": "measure-v1.schema.json#/$defs/parameter", "properties": { "first_mismatch": false }
+        } }
+      }
+    }
+  }
+}

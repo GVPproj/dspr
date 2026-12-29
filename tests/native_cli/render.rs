@@ -14,6 +14,236 @@ fn fixture(name: &str, input: &Path, output: &Path) -> Command {
     cmd
 }
 
+#[test]
+#[ignore = "requires native fixtures"]
+fn scheduled_gain_keeps_delayed_samples_across_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("dry.wav");
+    wav::pcm(&input, 2, &[8192; 2 * 151]);
+    for (name, latency) in [("zero", 0), ("pre-gain37", 37)] {
+        let output = dir.path().join(format!("{name}.wav"));
+        let doc = report(
+            fixture(name, &input, &output).args([
+                "--block-frames",
+                "64",
+                "--set-normalized",
+                "Gain=0",
+                "--at",
+                "128",
+                "normalized:Gain=0",
+                "--at",
+                "64",
+                "Gain=100 units",
+            ]),
+            0,
+        );
+        let mut expected = [0.; 2 * 151];
+        expected[128..256].fill(0.25);
+        check_file(&doc, &output, 48000, &expected);
+        assert_eq!(doc["latency_frames"], latency);
+        let first = &doc["schedule"][0];
+        assert_eq!(first["requested_frame"], 64);
+        assert_eq!(first["dispatched_frame"], 64);
+        assert_eq!(first["id"], 0);
+        assert_eq!(first["setting"]["resolved_normalized"], 1.);
+        assert_eq!(first["readback"]["effective_normalized"], 1.);
+        assert_eq!(doc["schedule"][1]["dispatched_frame"], 128);
+        assert_eq!(doc["schedule"][1]["readback"]["effective_normalized"], 0.);
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn frame_zero_follows_initial_edits_on_au_and_vst3() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("dry.wav");
+    wav::pcm(&input, 2, &[8192; 2 * 151]);
+    for (plugin, level) in [(AU, 0.25), (VST37, 0.125)] {
+        let output = dir.path().join(format!("{level}.wav"));
+        let doc = report(
+            Command::new(DSPR)
+                .args(["render", plugin])
+                .arg(&input)
+                .arg("--output")
+                .arg(&output)
+                .args([
+                    "--block-frames",
+                    "64",
+                    "--set-normalized",
+                    "Gain=0",
+                    "--at",
+                    "0",
+                    "normalized:Gain=0.5",
+                    "--at",
+                    "64",
+                    "normalized:Gain=0",
+                ]),
+            0,
+        );
+        let mut expected = [0.; 2 * 151];
+        // These fixtures multiply after the delay. Dispatch at 64 is not a claim about input frame 64.
+        expected[..2 * (64 - if plugin == AU { 0 } else { 37 })].fill(level);
+        assert_eq!(doc["schedule"][0]["readback"]["processed_frames"], 64);
+        assert_eq!(doc["schedule"][0]["readback"]["effective_normalized"], 0.5);
+        check_file(&doc, &output, 48000, &expected);
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn schedule_rejects_late_invalid_changes_before_any_audio() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("dry.wav");
+    let output = dir.path().join("wet.wav");
+    wav::pcm(&input, 2, &[8192; 2 * 128]);
+    for (frame, change, kind) in [
+        ("0", "normalized:id:0=1", "invalid_schedule"),
+        (
+            "64",
+            "normalized:Gain Controller=0",
+            "unsupported_automation",
+        ),
+        ("64", "normalized:Project State=0", "invalid_parameter"),
+        ("64", "Gain=nonsense", "invalid_parameter"),
+        ("64", "normalized:Gain=1.1", "invalid_parameter"),
+        ("63", "normalized:Gain=1", "invalid_schedule"),
+        ("128", "normalized:Gain=1", "invalid_schedule"),
+    ] {
+        let doc = report(
+            Command::new(DSPR)
+                .args([
+                    "render",
+                    "target/fixtures/plughost-test-crash-in-process.vst3",
+                ])
+                .arg(&input)
+                .arg("--output")
+                .arg(&output)
+                .args([
+                    "--block-frames",
+                    "64",
+                    "--at",
+                    "0",
+                    "normalized:Gain=0",
+                    "--at",
+                    frame,
+                    change,
+                ]),
+            2,
+        );
+        assert_eq!(doc["error"]["kind"], kind, "{change}: {doc}");
+        if matches!(frame, "63" | "128") || change == "normalized:Gain=1.1" {
+            assert!(doc.get("schedule").is_none());
+        } else {
+            assert_eq!(
+                doc.pointer("/schedule/0/dispatched_frame"),
+                Some(&Value::Null)
+            );
+        }
+        assert!(!output.exists());
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn scheduled_readback_tracks_drift_and_keeps_unrelated_controls_strict() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("dry.wav");
+    let output = dir.path().join("wet.wav");
+    wav::pcm(&input, 2, &[8192; 2 * 5000]);
+    for (name, target) in [
+        ("level-drift", "Level"),
+        ("level-drift", "Output Trim"),
+        ("drift", "Gain"),
+    ] {
+        let change = format!("normalized:{target}=1");
+        let doc = report(
+            fixture(name, &input, &output).args(["--at", "0", &change, "--at", "4608", &change]),
+            2,
+        );
+        assert_eq!(doc["error"]["kind"], "readback_mismatch");
+        let first = &doc["schedule"][0];
+        assert_eq!(first["readback"]["effective_normalized"], 1.);
+        if target == "Output Trim" {
+            assert!(first.get("first_mismatch").is_none());
+            assert!(doc["error"]["message"].as_str().unwrap().contains("Level"));
+        } else {
+            assert_eq!(first["first_mismatch"]["effective_normalized"], 0.25);
+            assert_eq!(first["first_mismatch"]["processed_frames"], 1024);
+        }
+        assert_eq!(doc["schedule"][1]["dispatched_frame"], 4608);
+        assert_eq!(doc.get("first_non_finite").is_some(), name == "drift");
+        assert!(!output.exists());
+    }
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn simultaneous_steps_cannot_change_the_units_of_a_bare_reading() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("dry.wav");
+    let output = dir.path().join("wet.wav");
+    wav::pcm(&input, 2, &[8192; 2 * 128]);
+    let doc = report(
+        fixture("level-units", &input, &output).args([
+            "--at",
+            "0",
+            "normalized:Level=0.25",
+            "--at",
+            "0",
+            "normalized:Output Trim=0.5",
+        ]),
+        2,
+    );
+    assert_eq!(doc["error"]["kind"], "readback_mismatch");
+    assert!(
+        doc["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("units changed")
+    );
+    assert_eq!(doc["schedule"][0]["id"], 1);
+    assert_eq!(doc["schedule"][1]["id"], 0);
+    assert!(!output.exists());
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn crash_in_dispatched_block_preserves_attempt_without_inventing_a_readback() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("dry.wav");
+    let output = dir.path().join("wet.wav");
+    wav::pcm(&input, 2, &[8192; 2 * 128]);
+    let doc = report(
+        Command::new(DSPR)
+            .args([
+                "render",
+                "target/fixtures/plughost-test-crash-in-process.vst3",
+            ])
+            .arg(&input)
+            .arg("--output")
+            .arg(&output)
+            .args([
+                "--block-frames",
+                "64",
+                "--at",
+                "0",
+                "normalized:Gain=0",
+                "--at",
+                "64",
+                "normalized:Gain=1",
+            ]),
+        3,
+    );
+    assert_eq!(doc["error"]["kind"], "helper_crashed");
+    assert_eq!(doc["schedule"][0]["dispatched_frame"], 0);
+    assert_eq!(doc.pointer("/schedule/0/readback"), Some(&Value::Null));
+    assert_eq!(
+        doc.pointer("/schedule/1/dispatched_frame"),
+        Some(&Value::Null)
+    );
+    assert!(!output.exists());
+}
+
 fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }

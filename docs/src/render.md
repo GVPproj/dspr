@@ -38,6 +38,38 @@ The output still has 48,000 frames. Other plugins can map the same normalized
 position differently. Use `dspr inspect` to find controls and `--class-id` to
 select one effect in a multi-effect bundle.
 
+## Step a control during playback
+
+Use the stereo WAV above. Start muted, pass both channels unchanged for
+half a second, then mute again. Use a fresh output path:
+
+```sh
+dspr render target/fixtures/pre-gain37/plughost-test-delay.vst3 "$out/dry.wav" \
+  --block-frames 480 --set-normalized Gain=0 \
+  --at 12000 'Gain=100 units' --at 36000 normalized:Gain=0 \
+  --output "$out/step.wav" --json > "$out/step.json"
+jq '.schedule[] | {requested_frame, dispatched_frame, id, setting, readback}' "$out/step.json"
+```
+
+At 48 kHz, expect the original samples in **[12000, 36000)** and zeros
+elsewhere. This fixture applies gain **before** its 37-frame delay. Try
+`delay37` with a new output path: it applies gain **after** the delay, so
+the same dispatches pass **[11963, 35963)** in the compensated file.
+Neither render resets the delay line. An effect can also smooth or ignore
+a change. Measure the output rather than inferring timing from readback.
+
+- Repeat `--at FRAME EDIT` for discrete steps, not ramps. Use an inspected
+  automatable control with `NAME=TEXT`, `id:ID=TEXT` or a `normalized:`
+  prefix for a position in [0, 1]. Initial settings apply before frame zero.
+  The entire schedule resolves against that configured instance before audio.
+- Count from the first WAV frame, including any pre-roll. Each frame must
+  be a multiple of `--block-frames` and strictly less than the file length.
+  A partial last block can receive a change at its start. Nothing is rounded
+  to a nearby block or scheduled in the latency flush.
+- Steps run in frame order. Different controls at one frame are sent together
+  in command order. Two changes to the same ID at one frame are invalid,
+  even through different selectors. Unsupported targets and bad plans exit 2.
+
 ## What gets saved
 
 - Use the [same input subset as measure](measure.md#measure-a-local-wav): a
@@ -66,9 +98,16 @@ the path you supplied.
 dspr reads the staged file back and checks the sample bits against the render
 before publishing it. NaN or infinity anywhere in the input or
 raw output, even the discarded prefix, fails (exit 1). Invalid requests, an
-existing destination or changed control readbacks at block boundaries fail
-with exit 2. Even a small change from the initial effective position counts,
-whether or not the display changes. Helper and write failures exit 3.
+existing destination or unexpected control changes at block boundaries fail
+with exit 2. Even a small drift from a verified position counts, whether
+or not the display changes.
+
+With steps, `parameters` describes the initial state. Each `schedule` entry
+records the resolved setting, the requested and dispatched input frames,
+and `readback` at the end of the dispatch block. A null display is not a
+missing position. A missing or mismatched position fails verification;
+check `first_mismatch` for a later drift, even if another event restores
+the control. Helper and write failures exit 3.
 
 On failure `--json` reports `error` instead of a saved output. If both a
 control and the audio fail, exit 2 takes precedence, but `first_non_finite`

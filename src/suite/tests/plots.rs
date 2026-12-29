@@ -208,6 +208,8 @@ fn long_control_labels_direct_readers_to_the_complete_settings() {
                 setting: Some(crate::controls::Setting {
                     original: requests[0].clone(),
                     units: None,
+                    discrete: false,
+                    intervals: 0,
                     resolved_normalized: 1.0,
                     quantized: false,
                 }),

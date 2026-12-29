@@ -21,6 +21,8 @@ mod control_probe;
 mod curves;
 #[path = "native_cli/delay.rs"]
 mod delay;
+#[path = "native_cli/diff.rs"]
+mod diff;
 #[path = "native_cli/distortion.rs"]
 mod distortion;
 #[path = "native_cli/dynamics.rs"]
@@ -43,6 +45,8 @@ mod render;
 mod render_contract;
 #[path = "native_cli/smoke.rs"]
 mod smoke;
+#[path = "native_cli/startup.rs"]
+mod startup;
 #[path = "native_cli/steps.rs"]
 mod steps;
 #[path = "native_cli/suite.rs"]

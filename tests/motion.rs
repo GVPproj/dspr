@@ -45,6 +45,253 @@ fn near(actual: f64, expected: f64, tolerance: f64) {
 }
 
 #[test]
+fn signed_motion_requires_a_complete_nonempty_gate_before_loading() {
+    for command in [
+        &["measure", "missing.vst3", "motion"][..],
+        &["compare", "missing.vst3", "other.vst3", "motion"],
+    ] {
+        for (min, max, radius) in [
+            (Some("-32"), Some("96"), None),
+            (None, None, Some("4")),
+            (Some("12"), Some("-17"), Some("4")),
+            (Some("-4"), Some("4"), Some("4")),
+            (Some("-32"), Some("1536"), Some("4")),
+        ] {
+            let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_dspr"));
+            cmd.args(command).arg("--json");
+            for (flag, value) in [
+                ("--min-lag-frames", min),
+                ("--max-lag-frames", max),
+                ("--exclude-prompt-frames", radius),
+            ] {
+                if let Some(v) = value {
+                    cmd.args([flag, v]);
+                }
+            }
+            let out = cmd.output().unwrap();
+            assert_eq!(out.status.code(), Some(2), "{cmd:?}: {out:?}");
+            let doc: serde_json::Value =
+                serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{cmd:?}: {out:?}"));
+            assert_eq!(doc["error"]["kind"], "invalid_gate", "{cmd:?}: {doc}");
+        }
+    }
+}
+
+fn signed_plan() -> Plan {
+    plan(WINDOW, 100.)
+        .with_motion(Options {
+            min_lag_frames: Some(-32),
+            max_lag_frames: Some(96),
+            exclude_prompt_frames: Some(4),
+            ..Default::default()
+        })
+        .unwrap()
+}
+
+#[test]
+fn signed_returns_recover_leads_and_trails_under_a_louder_prompt() {
+    let c = capture(signed_plan(), |x, y| {
+        y.copy_from_slice(x);
+        let first = SETTLE_FRAMES + 256;
+        let second = SETTLE_FRAMES + WINDOW + 342;
+        y[first - 17] = -0.5 * x[first];
+        y[second + 52] = 0.25 * x[second];
+    });
+    let doc = serde_json::to_value(c).unwrap();
+    assert_eq!(
+        doc["return_gate"]["excluded_lag_frames"],
+        serde_json::json!([-4, 4])
+    );
+    let rows = &doc["outputs"][0]["rows"];
+    for (i, lag, gain, polarity) in [(0, -17, -0.5, -1), (1, 52, 0.25, 1)] {
+        assert_eq!(rows[i]["routing"]["prompt_gain"], 1.);
+        let r = &rows[i]["signed_return"];
+        assert_eq!(r["lag_frames"], lag);
+        assert!(r["unavailable"].is_null());
+        let packets = r["packets"].as_array().unwrap();
+        assert_eq!(packets.len(), 1);
+        assert_eq!(packets[0]["peak_lag_frames"], lag);
+        assert_eq!(packets[0]["strength"], gain);
+        assert_eq!(packets[0]["polarity"], polarity);
+    }
+}
+
+#[test]
+fn signed_returns_require_real_support_for_the_requested_lead_on_every_pulse() {
+    let p = signed_plan();
+    let x = p.stimulus(0).unwrap();
+    let mut y = x.clone();
+    y[SETTLE_FRAMES + 256 + 52] = 0.5 * x[SETTLE_FRAMES + 256];
+    let a = analyze(&p, &x, &[y], 0, 0).unwrap();
+    let row = &a.motion.as_ref().unwrap().outputs[0].rows[0];
+    let r = row.signed_return.as_ref().unwrap();
+    assert_eq!(
+        r.unavailable.map(|r| r.name()),
+        Some("insufficient_lookahead")
+    );
+    assert_eq!(r.lag_frames, None);
+    assert_eq!(row.gain_db.len(), 1025);
+
+    // With 37 frames declared, the 256-frame window still has only 24
+    // before the first pulse after the 8-frame quiet guard. No borrowing
+    // from settling. The second staggered pulse has 34 frames available.
+    let p = plan(256, 11.)
+        .with_motion(Options {
+            min_lag_frames: Some(-32),
+            max_lag_frames: Some(-10),
+            exclude_prompt_frames: Some(0),
+            ..Default::default()
+        })
+        .unwrap();
+    let c = capture(p, |x, y| {
+        for (i, &v) in x.iter().enumerate().filter(|(_, v)| **v != 0.) {
+            y[i - 17] = v;
+        }
+    });
+    let rows = &c.outputs[0].rows;
+    let first = rows[0].signed_return.as_ref().unwrap();
+    assert_eq!(
+        first.unavailable.map(|r| r.name()),
+        Some("insufficient_window")
+    );
+    assert_eq!(first.lag_frames, None);
+    assert_eq!(
+        rows[1].signed_return.as_ref().unwrap().lag_frames,
+        Some(-17)
+    );
+}
+
+#[test]
+fn signed_returns_do_not_isolate_ringing_or_clipped_packets_by_masking() {
+    let observe = |taps: &[(isize, f32)]| {
+        let mut c = capture(signed_plan(), |x, y| {
+            let i = SETTLE_FRAMES + 256;
+            y[i] = x[i];
+            for &(lag, gain) in taps {
+                y[i.checked_add_signed(lag).unwrap()] = gain * x[i];
+            }
+        });
+        c.outputs[0].rows[0].signed_return.take().unwrap()
+    };
+    for (taps, reason) in [
+        (&[(2, 0.5)][..], "prompt_only"),
+        (&[(3, -0.2), (5, 0.4)], "merged_prompt"),
+        (&[(-5, 0.4), (-4, -0.2)], "merged_prompt"),
+        (&[(96, 0.5), (97, -0.125)], "clipped_packet"),
+        (&[(-33, 0.5), (-32, 0.125)], "clipped_packet"),
+        (&[(52, 0.5), (55, -0.25)], "ambiguous_packet"),
+        (&[(52, 0.5), (53, 0.5)], "ambiguous_packet"),
+        (&[(52, 0.5), (58, -0.015)], "ambiguous_packet"),
+    ] {
+        let r = observe(taps);
+        assert_eq!(r.lag_frames, None, "{taps:?}");
+        assert_eq!(r.unavailable.map(|r| r.name()), Some(reason), "{taps:?}");
+    }
+    let r = observe(&[(51, 0.125), (52, 0.5), (54, -0.05)]);
+    assert_eq!(r.lag_frames, Some(52));
+    assert_eq!(r.packets.len(), 1);
+}
+
+#[test]
+fn a_trail_only_gate_does_not_score_or_compete_with_leading_prompt_ringing() {
+    let p = plan(WINDOW, 50.)
+        .with_motion(Options {
+            min_lag_frames: Some(0),
+            max_lag_frames: Some(52),
+            exclude_prompt_frames: Some(4),
+            ..Default::default()
+        })
+        .unwrap();
+    let c = capture(p, |x, y| {
+        let i = SETTLE_FRAMES + 256;
+        y[i - 5] = -0.25 * x[i];
+        y[i] = x[i];
+        y[i + 52] = 0.25 * x[i];
+    });
+    let r = c.outputs[0].rows[0].signed_return.as_ref().unwrap();
+    assert_eq!(r.lag_frames, Some(52));
+    assert_eq!(r.packet_count, 1);
+}
+
+#[test]
+fn signed_returns_keep_competitors_even_below_the_reporting_floor() {
+    for (lead, trail, expected, reason) in [
+        (-0.5, 0.5, None, Some("competing_packets")),
+        (-0.019, 0.021, None, Some("competing_packets")),
+        (-0.014, 0.021, Some(52), None),
+        (-0.011, 0.019, None, Some("weak_return")),
+    ] {
+        let c = capture(signed_plan(), |x, y| {
+            let i = SETTLE_FRAMES + 256;
+            y[i] = x[i];
+            y[i - 17] = lead * x[i];
+            y[i + 52] = trail * x[i];
+        });
+        let row = &c.outputs[0].rows[0];
+        let r = row.signed_return.as_ref().unwrap();
+        assert_eq!(r.lag_frames, expected);
+        assert_eq!(r.unavailable.map(|r| r.name()), reason);
+        assert_eq!(r.packets.len(), 2);
+        assert_eq!(
+            r.packets[0].peak_lag_frames,
+            if lead.abs() == trail { -17 } else { 52 }
+        );
+        assert_eq!(r.packets[0].polarity, -r.packets[1].polarity);
+    }
+}
+
+#[test]
+fn signed_comparison_scores_only_isolated_returns_at_the_same_pulse() {
+    use dspr::compare::compare_traces;
+    let read = |p: Plan, lag: isize| {
+        let x = p.stimulus(LATENCY as u32).unwrap();
+        let mut y = vec![0.; x.len() + LATENCY];
+        y[LATENCY..].copy_from_slice(&x);
+        let first = SETTLE_FRAMES + 256;
+        y[(LATENCY + first).checked_add_signed(lag).unwrap()] = -0.25 * x[first];
+        let second = SETTLE_FRAMES + WINDOW + 342;
+        y[LATENCY + second - 17] = 0.5 * x[second];
+        y[LATENCY + second + 52] = -0.5 * x[second];
+        analyze(&p, &x, &[y], LATENCY, 0).unwrap()
+    };
+    let a = read(signed_plan(), -17);
+    let b = read(signed_plan(), 52);
+    let traces = compare_traces(&a, &b).unwrap();
+    assert_eq!(traces.len(), 1);
+    let t = &traces[0];
+    assert_eq!(
+        serde_json::to_value(t.metric).unwrap(),
+        "motion_signed_return_lag_frames"
+    );
+    assert_eq!((t.eligible, t.matched, t.coverage_ok), (2, 1, false));
+    assert_eq!(t.rows[0].reading.delta, Some(69.));
+    assert_eq!(t.rows[1].reading.delta, None);
+    assert_eq!(
+        t.rows[1].reading.candidate_unavailable,
+        Some("competing_packets")
+    );
+    assert_eq!(t.errors.as_ref().unwrap().worst_abs, 69.);
+    let unsigned = read(plan(WINDOW, 100.), 52);
+    let other_gate = read(
+        signed_plan()
+            .with_motion(Options {
+                min_lag_frames: Some(-32),
+                max_lag_frames: Some(96),
+                exclude_prompt_frames: Some(0),
+                ..Default::default()
+            })
+            .unwrap(),
+        52,
+    );
+    for other in [unsigned, other_gate] {
+        assert_eq!(
+            compare_traces(&a, &other).unwrap_err().kind,
+            "incompatible_observations"
+        );
+    }
+}
+
+#[test]
 fn isolated_pulses_reference_the_excited_side_after_latency_removal() {
     let base = plan(WINDOW, 100.);
     for input in [Side::Left, Side::Right] {

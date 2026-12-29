@@ -11,6 +11,7 @@ pub enum TraceMetric {
     AmplitudePeak,
     PhaseRad,
     MotionPeakLagFrames,
+    MotionSignedReturnLagFrames,
     TrajectoryLagFrames,
 }
 
@@ -21,6 +22,7 @@ impl TraceMetric {
             Self::AmplitudePeak => "Amplitude (peak)",
             Self::PhaseRad => "Phase (rad)",
             Self::MotionPeakLagFrames => "Pulse peak lag only (frames)",
+            Self::MotionSignedReturnLagFrames => "Signed pulse return lag (frames)",
             Self::TrajectoryLagFrames => "Trajectory lag (frames)",
         }
     }
@@ -76,6 +78,7 @@ enum Missing {
     PromptOnly,
     NoPeak,
     CompetingPeaks,
+    SignedReturn(crate::motion::ReturnReason),
     Overlap,
     WeakInput,
 }
@@ -99,6 +102,7 @@ impl Missing {
             Self::PromptOnly => "prompt_only",
             Self::NoPeak => "no_peak",
             Self::CompetingPeaks => "competing_peaks",
+            Self::SignedReturn(reason) => reason.name(),
             Self::Overlap => "overlap",
             Self::WeakInput => "weak_input",
         }
@@ -261,20 +265,32 @@ pub fn compare_traces(
     if let (Some(a), Some(b)) = (&reference.motion, &candidate.motion) {
         let input = a.input.map_or("shared", |s| s.name());
         if a.input != b.input
+            || a.return_gate != b.return_gate
             || a.outputs.len() != b.outputs.len()
             || a.window_frames != b.window_frames
             || a.hop_frames != b.hop_frames
         {
             return Err(incompatible());
         }
+        let (metric, read) = if a.return_gate.is_some() {
+            (
+                TraceMetric::MotionSignedReturnLagFrames,
+                signed_return as fn(&crate::motion::Row) -> _,
+            )
+        } else {
+            (
+                TraceMetric::MotionPeakLagFrames,
+                peak as fn(&crate::motion::Row) -> _,
+            )
+        };
         for out in &a.outputs {
             let other = b.output(out.channel).ok_or_else(incompatible)?;
             traces.push(join(
                 input,
                 out.channel,
-                TraceMetric::MotionPeakLagFrames,
-                out.rows.iter().map(peak),
-                other.rows.iter().map(peak),
+                metric,
+                out.rows.iter().map(read),
+                other.rows.iter().map(read),
             )?);
         }
     } else if reference.motion.is_some() || candidate.motion.is_some() {
@@ -315,6 +331,17 @@ fn lag(row: &crate::trajectory::Row) -> (usize, Value) {
         Status::Weak => Err(Missing::Weak),
         Status::Ambiguous => Err(Missing::Ambiguous),
         Status::PromptOnly => Err(Missing::PromptOnly),
+    };
+    (row.frame, value)
+}
+
+fn signed_return(row: &crate::motion::Row) -> (usize, Value) {
+    let value = match row.signed_return.as_deref() {
+        Some(r) => match r.unavailable {
+            Some(reason) => Err(Missing::SignedReturn(reason)),
+            None => r.lag_frames.map(f64::from).ok_or(Missing::Lag),
+        },
+        None => Err(Missing::Lag),
     };
     (row.frame, value)
 }

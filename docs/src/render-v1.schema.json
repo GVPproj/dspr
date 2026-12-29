@@ -11,6 +11,7 @@
       "required": ["error"],
       "properties": {
         "error": { "$ref": "measure-v1.schema.json#/properties/error" },
+        "schedule": { "$ref": "compare-v1.schema.json#/$defs/schedule" },
         "first_non_finite": { "$ref": "measure-v1.schema.json#first_non_finite", "type": "object" }
       }
     },
@@ -19,6 +20,7 @@
       "required": ["destination", "output", "channels"],
       "properties": {
         "destination": { "type": "string", "minLength": 1 },
+        "schedule": { "$ref": "compare-v1.schema.json#/$defs/complete_schedule" },
         "output": {
           "$ref": "measure-v1.schema.json#/$defs/source",
           "properties": { "format": { "const": "float32" } }

@@ -1,11 +1,15 @@
 ---
 name: dspr-compare
-description: Compare trusted VST3 or Audio Unit builds or different effects with explicitly mapped controls on matched inputs. Check a sample null, compare stereo echoes, frequency response or distortion curves, or interpret captured dspr compare JSON.
+description: Compare trusted VST3 or Audio Unit builds or different effects with explicitly mapped controls on matched inputs. Check a sample null, compare stereo echoes, moving spectra, frequency response or distortion curves, or interpret captured dspr compare JSON.
 ---
 
 # Compare two builds
 
-For saved reports, skip execution. Label readings **captured**, not reproduced.
+For saved reports, don't load a plugin. Label readings **captured**, not reproduced.
+For two full `measure motion` JSON files, use `dspr diff ref.json cand.json --json`
+with the same spectrum band and output as a live comparison. Supply the agreed
+`--map` for different effects. Request fresh evidence for compact, legacy or
+incompatible reports; equal levels cannot verify the stimulus.
 Two separate `measure` summaries can show level changes but can’t establish a
 sample null. Ask for `compare` JSON if the residual matters.
 
@@ -17,6 +21,8 @@ sample null. Ask for `compare` JSON if the residual matters.
   If unavailable or `no_host`, ask for a hosting build or a saved report.
 - Only inspect and render trusted bundles. The helper isn’t a sandbox.
   Run `dspr inspect "$ref" --json` and `dspr inspect "$cand" --json`.
+  For a trusted slow start, agree on a bounded `--startup-timeout-ms`.
+  Record stage and elapsed time; don't automate dialogs or extend the render.
   Check classes, common layout and editable controls. Ask about ambiguity.
   Select classes independently with `--reference-class-id` and
   `--candidate-class-id`, not `--class-id`.
@@ -48,6 +54,14 @@ dspr compare "$ref" "$cand" wav "$input" --json || rc=$?
 echo "exit $rc" >&2
 ```
 
+For discrete changes on `wav`, agree exact input block starts, including
+pre-roll. Repeat `--at FRAME EDIT` for shared controls or
+`--map-at FRAME REFERENCE CANDIDATE` for existing `--map` pairs. Use display
+text or the `normalized:` prefix. Verify initial settings, then each side's
+`schedule` by ID, requested and dispatched frames, readback and first mismatch.
+Look for the actual transition in residual windows; the control can act
+before or after an internal delay or be smoothed.
+
 For a late splice add `--window-frames 4800 --residual-threshold-dbfs -60`
 to tone or WAV. Report the first crossing and worst window by **input frame**,
 including the actual support of partial windows. Check per-channel RMS and
@@ -76,13 +90,40 @@ deltas null; null support means no measurable packet.
 For signed pitch deviations use `compare "$ref" "$cand" modulation`.
 For pulses use `motion --input left` and repeat with right. The peak-only
 comparison is not continuous tracking. A competitor below the reporting
-floor can still cause `competing_peaks`. For broadband audio use:
+floor can still cause `competing_peaks`. To score signed pulse returns instead,
+use one shared `--min-lag-frames`, `--max-lag-frames` and `--exclude-prompt-frames`
+plan. Choose bounds in input frames from the timing question and prompt extent
+on both sides. Check pre-pulse support, declared latency, packet polarity and
+rejections. A spectrum never resolves an ambiguous lag.
+
+For a moving comb, compare local magnitudes **instead** of peaks:
+
+```sh
+dspr compare "$ref" "$cand" motion --metric spectrum --input left --output left --measure-ms 10000 --window-frames 2048 --band-from-hz 100 --band-to-hz 16000 --json
+```
+
+Omit `--output` to score all routes, including silent ones. Without `--input`,
+label the excitation shared. Verify `motion_spectrum.version` (1), inclusive
+bin range and `outputs[].matched` vs `planned`, matched/full windows, floor
+hits and side exclusions. Report RMS over matched cells (not window averages),
+absolute median/p95 and worst signed delta, both gains, frame, bin and Hz.
+Join to each side’s `motion.outputs[].rows` by exact pulse frame and channel,
+then index `gain_db` from DC. No path match is required. Below 95% on any
+selected route, retain diagnostics only. Lower error proves neither a null
+nor a perceptual preference.
+
+For one fixed control axis, add e.g. `--axis 'normalized:Gain=1,0.5,0.25' --held-out 3`.
+Use two parallel lists for differing controls and map every remaining control.
+Check every `points[].report` and `exit_code` in order. Separate calibration
+and held-out results; never omit failed points or choose a winner.
+
+For broadband audio use:
 
 ```sh
 dspr compare "$ref" "$cand" trajectory --wav "$input" --input left --output right --window-frames 2048 --hop-frames 256 --max-lag-frames 2880 --residual --json
 ```
 
-Use `--seed 42` instead of `--wav` for isolated noise. Add `--min-lag-frames -64`
+Use `--seed 42` instead of `--wav` for isolated noise. Set a negative `--min-lag-frames`
 for leads after each build's own latency removal. In signed trajectories
 (`lag_version: 2`), −17 to +52 means +69 frames. Never realign or bridge
 a prompt collision. Check for truncated windows at both ends. Read `traces` at
@@ -104,7 +145,7 @@ dspr compare "$ref" "$cand" distortion --levels-dbfs-peak=-24,-12,-6 --band-to-h
 
 Ask before using `--artifacts` with a new or empty directory. Settings and
 audio count reference then candidate per pair (1, 2; 3, 4; …). Delay captures, curves,
-residual windows and time traces also produce SVGs. Only non-finite audio triggers failure WAVs,
+residual windows, motion spectra and time traces also produce SVGs. Only non-finite audio triggers failure WAVs,
 which can include the entire input. Never play invalid audio.
 
 ## Verify before interpreting

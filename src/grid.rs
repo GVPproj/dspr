@@ -618,6 +618,7 @@ impl Experiment {
             &self.plan,
             &spec.requests,
             Some(&self.identity),
+            None,
         );
         let report = match rendered.and_then(|render| probe::observe(self.plan.clone(), render)) {
             Ok((report, _)) => report,
