@@ -85,11 +85,11 @@ fi
 
 export DSPR_DELAY=default
 build delay
-for variant in delay crash-in-process crash-on-destroy hang-in-process hang-on-scan latency-overflow start-failure; do
+for variant in delay crash-in-process crash-on-destroy hang-in-process hang-on-scan slow-load latency-overflow start-failure; do
     bundle "$variant" .
 done
-for DSPR_DELAY in zero right-half delay37 hidden37 lead17 trail52 noise infinity drift nonfinite multi instrument mixed \
-    gain level rounded unreadable level-drift level-display-drift level-readonly level-units level-gated \
+for DSPR_DELAY in slow-prepare zero right-half delay37 hidden37 lead17 trail52 noise infinity drift nonfinite multi instrument mixed \
+    gain pre-gain37 level rounded unreadable level-drift level-display-drift level-readonly level-units level-gated \
     lowpass eq compressor timing slow tremolo autopan vibrato \
     ramp shift invert-late chorus chorus-shallow flanger phaser phaser-fast cubic cubic-strong cubic-noise \
     echo echo-inverted echo-shifted multitap ping-pong independent output-eq output-eq-right; do

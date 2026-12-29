@@ -257,6 +257,7 @@ pub(super) fn prepare(id: String, settings: Settings, fields: Mapping) -> Result
         plan = plan.with_motion(crate::motion::Options {
             input: motion_input,
             pulse_details: assertions.iter().any(|a| a.metric.needs_pulse_details()),
+            ..Default::default()
         })?;
     }
     Ok(Case::Single {

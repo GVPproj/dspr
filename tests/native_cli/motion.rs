@@ -19,6 +19,40 @@ fn motion(name: &str, ms: &str) -> Command {
     cmd
 }
 
+pub(super) const SIGNED: [&str; 6] = [
+    "--min-lag-frames",
+    "-32",
+    "--max-lag-frames",
+    "96",
+    "--exclude-prompt-frames",
+    "4",
+];
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn signed_motion_distinguishes_early_returns_from_missing_support() {
+    let doc = measure::json_report(motion("lead17", "100").args(SIGNED), 0);
+    let row = &doc["motion"]["outputs"][0]["rows"][0];
+    assert_eq!(row["frame"], 24256);
+    assert_eq!(row["routing"]["prompt_gain"], 0.);
+    assert_eq!(row["signed_return"]["lag_frames"], -17);
+    assert_eq!(row["signed_return"]["packets"][0]["polarity"], 1);
+    let text = run(motion("lead17", "100").args(SIGNED), 0);
+    for term in ["-17 frames", "prompt", "-4", "+4"] {
+        assert!(text.contains(term), "{text}");
+    }
+    let text = run(motion("zero", "100").args(SIGNED), 0);
+    assert!(text.contains("insufficient_lookahead"), "{text}");
+    let compact = measure::json_report(motion("zero", "100").args(SIGNED).arg("--compact"), 0);
+    let out = &compact["motion"]["outputs"][0];
+    assert_eq!(out["rows"], json!([]));
+    assert_eq!(out["coverage"]["signed_returns"]["detected"], 0);
+    assert_eq!(
+        out["coverage"]["signed_returns"]["rejected"]["insufficient_lookahead"],
+        2
+    );
+}
+
 #[test]
 #[ignore = "requires native fixtures"]
 fn motion_retains_valid_output_and_rejects_moving_controls() {

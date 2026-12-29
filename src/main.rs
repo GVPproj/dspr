@@ -18,6 +18,7 @@ enum Report {
     Grid(Box<dspr::grid::Report>),
     Render(dspr::render::Report),
     Compare(Box<dspr::compare::Report>),
+    Diff(Box<dspr::compare::DiffReport>),
     Curve(curve::Report),
     Test(suite::Report),
     Error { error: Diagnostic },
@@ -40,6 +41,11 @@ fn main() -> ExitCode {
         Ok(args) => args,
         Err(exit) => return exit,
     };
+    if let Some(ms) = args.startup_timeout_ms
+        && let Err(error) = host::set_startup_timeout_ms(ms)
+    {
+        return cli::report_error(error, args.json);
+    }
     match run(args.command, args.json) {
         Ok(exit) => exit,
         Err(error) => cli::report_error(error, args.json),
@@ -123,6 +129,7 @@ fn execute(command: Command, artifacts: &mut Artifacts) -> Result<Report, Diagno
         Command::Grid(options) => Report::Grid(Box::new(options.run()?)),
         Command::Render(options) => Report::Render(options.run()?),
         Command::Compare(options) => Report::Compare(Box::new(options.run(artifacts)?)),
+        Command::Diff(options) => Report::Diff(Box::new(options.run()?)),
         Command::Test { suite, plugin, .. } => Report::Test(suite::run_with_artifacts(
             &suite,
             plugin.as_deref(),
@@ -156,6 +163,7 @@ impl Document {
         match &self.report {
             Report::Error { error } => error.exit,
             Report::Compare(r) => r.exit_code(),
+            Report::Diff(r) => r.exit_code(),
             Report::Curve(r) => r.exit_code(),
             Report::Delay(r) => r.exit_code(),
             Report::Test(r) => r.exit_code,
@@ -191,6 +199,7 @@ impl Document {
             Report::Grid(r) => r.print(),
             Report::Render(r) => r.print(),
             Report::Compare(r) => r.print(),
+            Report::Diff(r) => r.print(),
             Report::Curve(r) => r.print(),
             Report::Test(r) => r.print(),
             Report::Scan { candidates } => print_candidates(candidates),

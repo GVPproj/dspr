@@ -27,7 +27,7 @@ impl Role {
     }
 }
 
-#[derive(Args)]
+#[derive(Args, Clone, Default)]
 pub(super) struct Mapping {
     /// Pair CONTROL=TEXT edits (repeatable). Use - opposite a side-only pin.
     ///
@@ -55,6 +55,12 @@ struct Endpoint {
 }
 
 impl Mapping {
+    /// Append a grid edit before the probe's fixed rows. Return its one-based row number.
+    pub fn push_pair(&mut self, pair: [String; 2]) -> usize {
+        self.entries.extend(pair);
+        self.entries.len() / 2
+    }
+
     pub fn prepare(
         mut self,
         probe: Self,
@@ -150,6 +156,11 @@ impl Endpoint {
 }
 
 impl Row {
+    pub fn pairs(&self, reference: u64, candidate: u64) -> bool {
+        self.reference.as_ref().and_then(|e| e.id) == Some(reference)
+            && self.candidate.as_ref().and_then(|e| e.id) == Some(candidate)
+    }
+
     pub fn describe(&self) -> String {
         match (&self.reference, &self.candidate) {
             (Some(a), Some(b)) => format!("reference {} ↔ candidate {}", a.label(), b.label()),

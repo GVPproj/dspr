@@ -140,6 +140,66 @@ The other band and energy can still have valid deltas.
   paths and all requested gate readings. Mutually absent paths are fine;
   two prompt-only effects do not count as a match. A feedback fit isn't required.
 
+## Compare a moving comb
+
+If the direct sound and return merge, you can still compare the
+[local spectrum](motion.md) of each pulse. First check a deterministic
+flanger against itself:
+
+```sh
+b=plughost-test-delay.vst3
+ref=target/fixtures/flanger/$b
+out=$(mktemp -d)
+dspr compare "$ref" "$ref" motion --metric spectrum \
+  --input left --output left --sample-rate-hz 48000 --block-frames 512 \
+  --settle-ms 500 --measure-ms 10000 --window-frames 2048 \
+  --level-dbfs-peak -12 --band-from-hz 100 --band-to-hz 16000 \
+  --artifacts "$out/results"
+```
+
+Expect **158,652 / 158,652** matched cells and **0 dB** RMS error. The
+234 complete windows each contribute bins 5–682 inclusive (23.4375 Hz
+apart). All differences tie, so the worst is at the first pulse,
+input frame **24,256**, bin **5** (117.1875 Hz). Compare a known change:
+
+```sh
+b=plughost-test-delay.vst3
+dspr compare "target/fixtures/zero/$b" "target/fixtures/right-half/$b" motion \
+  --metric spectrum --input right --output right --measure-ms 10000 \
+  --band-from-hz 100 --band-to-hz 16000 --json
+```
+
+The candidate halves the right channel: **−6.0206 dB** signed delta and
+**6.0206 dB** RMS error. Omit `--output right` to score both. Now the silent
+left output has zero matches and null errors: exit **2**. Both sides always
+retain **all** outputs. Without `--input`, the channels receive identical
+pulses; a shared-input reading is not an isolated path.
+
+- The band selects bin centers, including the endpoints (default DC through
+  Nyquist). It doesn't filter the stimulus or narrow the saved spectra.
+  Shorten the measurement if both builds together exceed 8,192 output
+  windows or 2,000,000 stored gains.
+- In [compare JSON](automation.md#read-a-comparison), read
+  `motion_spectrum.outputs` instead of `traces`. Each matched cell weighs
+  equally: square the candidate-minus-reference gain differences in dB,
+  take their mean and then its square root. Don't average window RMS values.
+  Median, nearest-rank p95 and worst are **absolute** errors. See
+  `errors.worst` for the signed delta and both original gains.
+- A valid spectrum needs two `ok` rows and two finite gains, **not** a
+  resolved echo. Counts at the −120 dB floor are separate from exclusions.
+  Missing rows or bins, silence, weak input and overlap stay in the planned
+  count. Each selected output needs at least one match and **95%** coverage.
+  Below that, `low_coverage` retains the evidence but exits 2.
+- Open `case-1-compare-motion-left.svg` for the first run. Blue means less
+  gain, orange more; gray marks missing cells. The circle locates the worst.
+  Reduced tiles retain both signed extremes and mark partial gaps. Only the
+  plot is reduced, never the score.
+
+Use the same plan to [compare saved measurements](diff.md) or
+[step a mapped control](grid.md). Report calibration and held-out results
+separately. Less magnitude error doesn't prove a waveform null, the sign
+of a delay or a perceptual improvement.
+
 ## Compare pitch and delay in input time
 
 Use the same strict controls or [explicit map](#pair-controls-on-different-plugins)
@@ -185,6 +245,20 @@ dspr compare "target/fixtures/lead17/$b" "target/fixtures/trail52/$b" trajectory
 Expect **+69 frames** at all 15 centers. The reference is 75 − 92 = −17;
 the candidate is 89 − 37 = +52. Each build loses only its own declared
 latency. The comparison doesn't shift either signal to improve agreement.
+
+To ask the same timing question at isolated pulses instead, use a signed
+gate and exclude the prompt explicitly:
+
+```sh
+b=plughost-test-delay.vst3
+dspr compare "target/fixtures/lead17/$b" "target/fixtures/trail52/$b" motion \
+  --min-lag-frames -32 --max-lag-frames 96 --exclude-prompt-frames 4 --measure-ms 100
+```
+
+Expect −17 and +52 at **two pulses** per output. Check the [packet
+evidence](motion.md): a lead requires real pre-pulse samples and declared
+lookahead. Clipped, merged or competing returns can leave gaps even when
+the spectra match. Run spectral and signed comparisons separately.
 
 Add `--json` for [compare v1](compare-v1.schema.json). `traces` joins each
 input, output `channel` and exact `frame`, never track IDs. Each `reading`
@@ -295,6 +369,31 @@ RMS is half the pulse magnitude.
   displays alone cannot prove two controls serve the same purpose.
   [Inspect](measure.md#change-one-control) both effects before pairing them.
 
+## Compare a control transition
+
+Use the four-frame stereo WAV and the two mapped fixtures above:
+
+```sh
+dspr compare "$ref" "$cand" wav "$out/pulses.wav" --block-frames 2 \
+  --map 'Gain=25 units' 'Level=25 units' --map - 'normalized:Output Trim=1' \
+  --map-at 2 'Gain=100 units' 'normalized:id:1=1' --window-frames 2 --json \
+  > "$out/transition.json"
+jq '.windows.rows[] | {frames, peaks: [.channels[].residual.peak]}' "$out/transition.json"
+```
+
+Both controls step to unity at frame 2. The reference halves the first
+left pulse. The candidate applies Level **after** its 37-frame delay,
+when the control is already at unity. Expect residual peaks **[0.25, 0]**
+in [0, 2) and **[0, 0]** in [2, 4). This is a difference in processing,
+not a reason to realign the recordings.
+
+For strict controls use the same [`--at FRAME EDIT` steps](render.md#step-a-control-during-playback)
+as `render`. With `--map`, use `--map-at FRAME REFERENCE CANDIDATE` instead.
+Each step must address an existing pair with equivalent displays; pins
+remain fixed. Both helpers validate the complete plan before either processes
+audio. Steps count from WAV frame zero, even outside the selected measurement
+window. Each side keeps one instance throughout.
+
 ## Compare frequency responses
 
 Use `response` for a [stepped sine](curves.md) and `noise` for
@@ -385,7 +484,7 @@ values and display readings must match, even for untouched knobs. Equivalent
 numbers such as `1 kHz` and `1000 Hz` match. Missing displays must be missing
 on both sides. In JSON, use each
 side’s `editable_ids` to exclude read-only meters. A change in position
-or display value at a block boundary invalidates the comparison even if
+or display value outside a requested step invalidates the comparison even if
 the original reading returns by the end.
 
 For example, add `--set 'Gain=25 units'`

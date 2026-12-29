@@ -12,6 +12,7 @@
         "if": { "properties": { "probe": { "properties": { "type": { "const": "noise" } } }, "rendered": { "const": true } } },
         "then": { "required": ["stimulus"] },
         "else": { "properties": { "stimulus": false } },
+        "dependentRequired": { "schedule": ["source"] },
         "dependentSchemas": {
           "analyze": { "$ref": "measure-v1.schema.json#analysis_fft" },
           "distortion_plan": { "$ref": "measure-v1.schema.json#/$defs/distortion_tone" },
@@ -28,6 +29,7 @@
           "motion_options": { "$ref": "measure-v1.schema.json#/$defs/motion_options" },
           "delay_options": { "$ref": "measure-v1.schema.json#/$defs/delay_options" },
           "source": { "$ref": "measure-v1.schema.json#/$defs/source" },
+          "schedule": { "$ref": "compare-v1.schema.json#/$defs/schedule" },
           "steps_plan": { "$ref": "measure-v1.schema.json#/$defs/steps_plan" },
           "analyze": { "$ref": "measure-v1.schema.json#analyze" },
           "trajectory_plan": { "$ref": "measure-v1.schema.json#/$defs/trajectory_plan" },

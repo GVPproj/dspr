@@ -28,6 +28,10 @@ fn signal() -> Value {
 }
 
 fn observation(layout: Layout, nonfinite: bool) -> Value {
+    motion_report(layout, nonfinite, Default::default())
+}
+
+fn motion_report(layout: Layout, nonfinite: bool, options: dspr::motion::Options) -> Value {
     let plan = Plan::new(
         Settings {
             sample_rate_hz: 8000,
@@ -41,6 +45,8 @@ fn observation(layout: Layout, nonfinite: bool) -> Value {
             level_dbfs_peak: -18.,
         }),
     )
+    .unwrap()
+    .with_motion(options)
     .unwrap();
     let input = plan.stimulus(0).unwrap();
     // An inverted 4 ms return produces both a signed path and comb features.
@@ -77,6 +83,46 @@ fn observation(layout: Layout, nonfinite: bool) -> Value {
     doc["version"] = json!(1);
     MEASURE.validate(&doc).unwrap();
     doc
+}
+
+#[test]
+fn signed_motion_requires_gate_packet_evidence_and_exclusive_reasons() {
+    let doc = motion_report(
+        Layout::Mono,
+        false,
+        dspr::motion::Options {
+            min_lag_frames: Some(1),
+            max_lag_frames: Some(96),
+            exclude_prompt_frames: Some(4),
+            ..Default::default()
+        },
+    );
+    let row = &doc["motion"]["outputs"][0]["rows"][0];
+    assert_eq!(row["signed_return"]["lag_frames"], 32);
+    contract::reject_missing(
+        &MEASURE,
+        &doc,
+        &[
+            "/motion_options/exclude_prompt_frames",
+            "/motion/return_gate",
+            "/motion/return_gate/excluded_lag_frames",
+            "/motion/outputs/0/rows/0/signed_return",
+            "/motion/outputs/0/rows/0/signed_return/packets/0/polarity",
+        ],
+    );
+    for (path, value) in [
+        ("/unavailable", json!("clipped_packet")),
+        ("/lag_frames", Value::Null),
+        ("/lag_frames", json!(0)),
+        ("/packets/0/polarity", json!(1)),
+        ("/packets", json!([])),
+    ] {
+        let mut bad = doc.clone();
+        *bad["motion"]["outputs"][0]["rows"][0]["signed_return"]
+            .pointer_mut(path)
+            .unwrap() = value;
+        assert!(!MEASURE.is_valid(&bad), "accepted invalid {path}");
+    }
 }
 
 // Supply known fits at the serialized boundary without depending on cycle detection.

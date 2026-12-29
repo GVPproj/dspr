@@ -13,6 +13,7 @@
 - [Probe a control](probe.md)
 - [Render a WAV](render.md)
 - [Compare two builds](compare.md)
+- [Compare saved motion spectra](diff.md)
 - [Test a build](test.md)
 - [Plot a curve](curves.md)
 - [Check a filter with noise](noise.md)

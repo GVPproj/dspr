@@ -27,12 +27,7 @@ fn reject_mutations(report: &Value, mutations: &[(&str, Value)]) {
 }
 
 fn reject_missing(report: &Value, paths: &[&str]) {
-    for path in paths {
-        let mut bad = report.clone();
-        let (parent, key) = path.rsplit_once('/').unwrap();
-        remove(bad.pointer_mut(parent).unwrap(), key);
-        assert!(!COMPARE.is_valid(&bad), "accepted missing {path}");
-    }
+    contract::reject_missing(&COMPARE, report, paths)
 }
 
 fn reject_extra(report: &Value, fields: &[(&str, Value)]) {
@@ -71,6 +66,89 @@ fn tone() -> Value {
     };
     json!({"version": 1, "reference": side, "candidate": side,
         "channels": [exact_null("left"), exact_null("right")]})
+}
+
+#[test]
+fn motion_spectrum_contract_keeps_silent_routes_and_null_statistics() {
+    use dspr::compare::spectrum::{self, Band};
+    use dspr::motion::{Motion, Options};
+    use dspr::probe::{Plan, Probe, Settings, analyze_channels};
+    let plan = Plan::new(
+        Settings {
+            sample_rate_hz: 8000,
+            block_frames: 128,
+            settle_ms: 0.,
+            measure_ms: 32.,
+            layout: Layout::Stereo,
+        },
+        Probe::Motion(Motion {
+            window_frames: 256,
+            level_dbfs_peak: -12.,
+        }),
+    )
+    .unwrap()
+    .with_motion(Options {
+        input: Some(dspr::delay::Side::Left),
+        ..Default::default()
+    })
+    .unwrap();
+    let input = plan.input(0).unwrap();
+    let a = analyze_channels(&plan, &input, &input, 0, 0).unwrap();
+    let mut side = tone()["reference"].take();
+    for fields in [json!(plan), json!(a)] {
+        side.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+    }
+    side["frames"] = json!(256);
+    let score = spectrum::compare(&plan, Band::default(), &a, &a).unwrap();
+    let report = json!({"version":1,"reference":side,"candidate":side,"motion_spectrum":score,"error":score.error().unwrap()});
+    COMPARE.validate(&report).unwrap();
+    reject_missing(
+        &report,
+        &[
+            "/error",
+            "/motion_spectrum/version",
+            "/motion_spectrum/outputs/0/windows/0/frame",
+            "/motion_spectrum/outputs/1/errors",
+            "/motion_spectrum/outputs/1/reference/exclusions",
+            "/reference/motion",
+        ],
+    );
+    reject_mutations(
+        &report,
+        &[
+            ("/motion_spectrum/outputs/0/errors/worst/bin", json!(-1)),
+            (
+                "/motion_spectrum/outputs/1/errors",
+                report["motion_spectrum"]["outputs"][0]["errors"].clone(),
+            ),
+            ("/motion_spectrum/weighting", json!("equal_windows")),
+            ("/motion_spectrum/input", json!("shared")),
+            ("/candidate/motion/input", json!("right")),
+        ],
+    );
+    let mut plotted = report.clone();
+    plotted["artifacts"] = artifacts();
+    plotted["artifacts"]["plots"] = json!([
+        {"case_index":1,"svg":"case-1-compare-motion-left.svg"},
+        {"case_index":1,"svg":"case-1-compare-motion-right.svg"}
+    ]);
+    COMPARE.validate(&plotted).unwrap();
+    reject_mutations(
+        &plotted,
+        &[(
+            "/artifacts/plots/0/svg",
+            json!("case-1-compare-motion-mono.svg"),
+        )],
+    );
+    reject_extra(
+        &report,
+        &[
+            ("/channels", tone()["channels"].clone()),
+            ("/motion_spectrum/outputs/0/windows/0/deltas", json!([])),
+        ],
+    );
 }
 
 #[test]
@@ -273,6 +351,64 @@ fn window_contract_preserves_stereo_nulls_and_forbids_spurious_crossings() {
 }
 
 #[test]
+fn signed_motion_comparison_cannot_substitute_peak_lags_or_drop_packet_evidence() {
+    use dspr::compare::compare_traces;
+    use dspr::motion::{Motion, Options};
+    use dspr::probe::{Plan, Probe, Settings, analyze};
+
+    let plan = Plan::new(
+        Settings {
+            sample_rate_hz: 8000,
+            block_frames: 128,
+            layout: Layout::Stereo,
+            settle_ms: 0.,
+            measure_ms: 32.,
+        },
+        Probe::Motion(Motion {
+            window_frames: 256,
+            level_dbfs_peak: -12.,
+        }),
+    )
+    .unwrap()
+    .with_motion(Options {
+        min_lag_frames: Some(0),
+        max_lag_frames: Some(96),
+        exclude_prompt_frames: Some(4),
+        ..Default::default()
+    })
+    .unwrap();
+    let input = plan.stimulus(0).unwrap();
+    let mut wet = input.clone();
+    wet[84] = -0.5 * input[32];
+    let a = analyze(&plan, &input, &[wet.clone(), wet], 0, 0).unwrap();
+    let mut report = tone();
+    let side = &mut report["reference"];
+    for fields in [json!(plan), json!(a)] {
+        side.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+    }
+    side["frames"] = json!(input.len());
+    report["candidate"] = report["reference"].clone();
+    report["traces"] = json!(compare_traces(&a, &a).unwrap());
+    COMPARE.validate(&report).unwrap();
+    reject_missing(
+        &report,
+        &[
+            "/candidate/motion/return_gate",
+            "/reference/motion/outputs/0/rows/0/signed_return/packets",
+        ],
+    );
+    reject_mutations(
+        &report,
+        &[
+            ("/traces/0/metric", json!("motion_peak_lag_frames")),
+            ("/traces/1/rows/0/reading/reference", json!(0)),
+        ],
+    );
+}
+
+#[test]
 fn modulation_requires_shared_input_on_every_trace() {
     use dspr::compare::compare_traces;
     use dspr::modulation::Modulation;
@@ -365,8 +501,7 @@ fn mapped_reports_distinguish_pins_from_unresolved_edits() {
     assert!(!COMPARE.is_valid(&report));
 }
 
-#[test]
-fn mono_wav_can_end_after_the_window_and_mute_has_no_db_deltas() {
+fn wav() -> Value {
     let mut report = tone();
     for name in ["reference", "candidate"] {
         let side = &mut report[name];
@@ -374,6 +509,110 @@ fn mono_wav_can_end_after_the_window_and_mute_has_no_db_deltas() {
         side["frames"] = json!(96000);
         side["source"] = json!({"format": "float32", "frames": 96000, "encoding": "float32_le_interleaved",
             "file_sha256": "cd".repeat(32), "sample_sha256": side["sample_sha256"]});
+    }
+    report
+}
+
+fn schedule() -> Value {
+    json!([{
+        "requested_frame": 0, "dispatched_frame": 0, "id": 0, "title": "Gain",
+        "setting": {"mode": "display", "request": "Gain=100 units", "resolved_normalized": 1, "quantized": false},
+        "readback": {"processed_frames": 0, "effective_normalized": 1, "display": "100 units"}
+    }])
+}
+
+fn pending_schedule() -> Value {
+    let mut pending = schedule();
+    pending[0]["dispatched_frame"] = Value::Null;
+    pending[0]["readback"] = Value::Null;
+    pending
+}
+
+#[test]
+fn schedules_belong_to_observed_wav_sides() {
+    let mut report = wav();
+    report["reference"]["schedule"] = schedule();
+    assert!(!COMPARE.is_valid(&report));
+    report["candidate"]["schedule"] = schedule();
+    COMPARE.validate(&report).unwrap();
+    contract::reject_missing(
+        &COMPARE,
+        &report,
+        &["/reference/schedule", "/candidate/schedule"],
+    );
+    reject_extra(&tone(), &[("/candidate/schedule", schedule())]);
+    reject_extra(
+        &report,
+        &[
+            ("/schedule", schedule()),
+            ("/reference/schedule/0/extra", json!(0)),
+            ("/reference/schedule/0/readback/extra", json!(0)),
+            (
+                "/reference/schedule/0/first_mismatch",
+                schedule()[0]["readback"].clone(),
+            ),
+        ],
+    );
+    reject_mutations(
+        &report,
+        &[
+            ("/reference/schedule", json!([])),
+            ("/reference/schedule/0/requested_frame", json!(-1)),
+            ("/reference/schedule/0/dispatched_frame", json!(0.5)),
+            ("/reference/schedule/0/id", json!(-1)),
+            ("/reference/schedule/0/setting/mode", json!("raw")),
+            (
+                "/reference/schedule/0/setting/resolved_normalized",
+                json!(2),
+            ),
+            (
+                "/reference/schedule/0/readback/effective_normalized",
+                json!(-1),
+            ),
+        ],
+    );
+    report["candidate"]["schedule"] = pending_schedule();
+    assert!(!COMPARE.is_valid(&report));
+    remove(&mut report, "channels");
+    let error = json!({"kind": "unsupported_automation", "message": "cannot dispatch Gain"});
+    report["error"] = error.clone();
+    report["candidate"]["error"] = error.clone();
+    COMPARE.validate(&report).unwrap();
+    report["candidate"] = json!({"error": error, "schedule": schedule()});
+    assert!(!COMPARE.is_valid(&report));
+}
+
+#[test]
+fn settings_keep_schedules_on_individual_wav_points_even_before_processing() {
+    let settings = contract::validator(include_str!("../docs/src/settings-v1.schema.json"));
+    let side = &wav()["reference"];
+    let point = json!({
+        "case_index": 1, "point_index": 1, "rendered": true,
+        "plugin": side["plugin"], "parameters": side["parameters"], "sample_format": side["sample_format"],
+        "settings": side["settings"], "probe": side["probe"], "source": side["source"],
+        "settling": side["settling"], "measurement": side["measurement"], "latency_frames": side["latency_frames"]
+    });
+    let mut doc = json!({"version": 1, "points": [point, point]});
+    doc["points"][1]["point_index"] = json!(2);
+    doc["points"][1]["schedule"] = schedule();
+    settings.validate(&doc).unwrap();
+    doc["points"][1]["rendered"] = json!(false);
+    doc["points"][1]["schedule"] = pending_schedule();
+    settings.validate(&doc).unwrap();
+    contract::reject_missing(&settings, &doc, &["/points/1/schedule/0/readback"]);
+    let point = &mut doc["points"][1];
+    point["probe"] = tone()["reference"]["probe"].take();
+    remove(point, "source");
+    assert!(!settings.is_valid(&doc));
+    remove(&mut doc["points"][1], "schedule");
+    settings.validate(&doc).unwrap();
+}
+
+#[test]
+fn mono_wav_can_end_after_the_window_and_mute_has_no_db_deltas() {
+    let mut report = wav();
+    for name in ["reference", "candidate"] {
+        let side = &mut report[name];
         side["settings"]["layout"] = json!("mono");
         side["channels"].as_array_mut().unwrap().truncate(1);
         side["channels"][0]["channel"] = json!("mono");

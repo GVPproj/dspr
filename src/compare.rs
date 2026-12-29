@@ -3,15 +3,18 @@
 //! to improve agreement; a reported group delay is not a correction.
 
 mod delay;
+mod diff;
 mod distortion;
 mod mapping;
 mod plot;
 mod response;
 mod run;
+pub mod spectrum;
 mod trace;
 mod window;
 
 pub use delay::*;
+pub use diff::{Diff, DiffReport};
 pub use trace::*;
 pub use window::*;
 

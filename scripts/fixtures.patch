@@ -89,7 +89,7 @@
 +        (if EQ { "Gain" } else { "Output Trim" }, 0, 1.0, ParameterFlags_::kCanAutomate),
 +        (if EQ { "Frequency" } else { "Level" }, 0, 1.0, ParameterFlags_::kCanAutomate),
 +    ]
-+} else if matches!(env!("DSPR_DELAY").as_bytes(), b"lowpass" | b"gain") {
++} else if matches!(env!("DSPR_DELAY").as_bytes(), b"lowpass" | b"gain" | b"pre-gain37") {
 +    PARAMETERS.split_at(1).0
 +} else {
 +    PARAMETERS
@@ -122,7 +122,7 @@
 +    ("Selector", 5, 0.0, ParameterFlags_::kIsList),
 +    ("Large List", 512, 0.0, ParameterFlags_::kIsList),
  ];
-@@ -194,3 +308,187 @@
+@@ -194,3 +308,188 @@
 -fn class_id() -> TUID {
 -    uid(0x706C7567, 0x686F7374, 0x44656C61, variant().id())
 +#[derive(Default)]
@@ -283,6 +283,7 @@
 +    }
 +    match env!("DSPR_DELAY") {
 +        "gain" => vec![class(0x79000108, "plughost test gain", 0, "Fx")],
++        "pre-gain37" => vec![class(0x79000124, name, 37, "Fx|Delay")],
 +        "level" => vec![class(0x79000109, "plughost test level", 37, "Fx")],
 +        "level-drift" => vec![class(0x7900010A, "plughost test level-drift", 37, "Fx")],
 +        "level-display-drift" => vec![class(0x7900010B, "plughost test level-display-drift", 37, "Fx")],
@@ -414,9 +415,14 @@
          for (channel, line) in lines.iter_mut().enumerate() {
 +            let state = &mut history[channel];
              // SAFETY: the host passes `frames` samples in each of the bus's channels, which
-@@ -475,3 +843,35 @@
+@@ -475,3 +844,40 @@
 -                line.push_back(value);
 -                *out = from_f64(line.pop_front().unwrap_or_default() * gains[index]);
++                if env!("DSPR_DELAY") == "pre-gain37" {
++                    line.push_back(value * gains[index]);
++                    *out = from_f64(line.pop_front().unwrap());
++                    continue;
++                }
 +                let frame = block_start + index;
 +                line.push_back(MODULATION.map_or(value, |mut config| {
 +                    // Detune plateaus every 20 normalized percentage points.
@@ -498,8 +504,11 @@
 +        if env!("DSPR_DELAY") == "hidden37" { return 0; }
 +        if let Some((_, _, declared)) = SIGNED_DELAY { return declared; }
          match variant() {
-@@ -712,2 +1133,5 @@
+@@ -712,2 +1133,8 @@
      unsafe fn setupProcessing(&self, _setup: *mut ProcessSetup) -> tresult {
++        if env!("DSPR_DELAY") == "slow-prepare" {
++            std::thread::sleep(std::time::Duration::from_secs(3));
++        }
 +        if matches!(variant(), Variant::CrashOnDestroy | Variant::LatencyOverflow) {
 +            eprintln!("fixture fault pid={}", std::process::id());
 +        }
@@ -703,6 +712,13 @@
 +        return std::fs::write(path, b"loaded\n").is_ok();
 +    }
      true
+@@ -1134,4 +1596,4 @@
+ /// How long the `slow-load` variant takes to create each instance.
+-pub const LOAD: std::time::Duration = std::time::Duration::from_millis(400);
+-
++pub const LOAD: std::time::Duration = std::time::Duration::from_millis(5500);
++
+ /// The `no-factory` variant creates the file `PLUGHOST_TEST_EXIT_MARKER` names when the host
 @@ -1186,2 +1648,2 @@
 -    ComWrapper::new(Factory)
 +    ComWrapper::new(Factory { classes: classes() })

@@ -464,6 +464,7 @@ mod tests {
         let mut output = input.clone();
         output[0].rotate_right(37);
         let render = probe::Rendered {
+            schedule: vec![],
             audio: Some(Audio { input, output }),
             rejection: None,
             plugin: Plugin {

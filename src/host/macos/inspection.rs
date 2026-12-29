@@ -1,4 +1,4 @@
-use super::{drain_diagnostics, with_instance};
+use super::{drain_diagnostics, stage_failure, with_instance};
 use crate::host::{
     BLOCK_FRAMES, Choice, Diagnostic, Effect, LayoutProbes, Parameter, SAMPLE_RATE_HZ, Support,
 };
@@ -7,6 +7,7 @@ use plughost::{
     PluginRef, SpawnOptions,
 };
 use std::path::Path;
+use std::time::Instant;
 
 const MAX_CHOICES: u64 = 64;
 
@@ -16,7 +17,7 @@ pub(super) fn effect(
     plugin: &PluginRef,
 ) -> Result<Effect, Diagnostic> {
     let (class, main_input_layout, main_output_layout, mut parameters) =
-        with_instance(helper, options, plugin, |chain| {
+        with_instance(helper, options, plugin, "inspection", |chain| {
             let buses = chain.audio_buses(0)?;
             let layout = |direction| {
                 let bus = buses
@@ -49,7 +50,7 @@ pub(super) fn effect(
     // Never reuse a partially configured instance after a rejected preparation.
     // Prefer the default render layout. Some(empty) is a successful snapshot.
     let mut probe = |layout| {
-        with_instance(helper, options, plugin, |chain| {
+        with_instance(helper, options, plugin, "inspection", |chain| {
             let config = chain.main_bus_config(
                 f64::from(SAMPLE_RATE_HZ),
                 BLOCK_FRAMES,
@@ -76,6 +77,7 @@ pub(super) fn effect(
             }
         })
     };
+    let probes_started = Instant::now();
     let stereo = probe(Layout::Stereo)?;
     let mono = probe(Layout::Mono)?;
     Ok(Effect {
@@ -92,10 +94,11 @@ pub(super) fn effect(
             stereo,
         },
         parameters: parameters.ok_or_else(|| {
-            Diagnostic::invalid(
+            let error = Diagnostic::invalid(
                 "unsupported_effect",
                 "cannot inspect Audio Unit parameters: neither stereo nor mono preparation succeeded",
-            )
+            );
+            stage_failure("inspection", probes_started, error)
         })?,
     })
 }

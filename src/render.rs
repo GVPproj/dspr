@@ -34,6 +34,8 @@ pub struct Render {
     block_frames: u32,
     #[command(flatten)]
     controls: Overrides,
+    #[command(flatten)]
+    schedule: crate::schedule::Schedule,
 }
 
 #[derive(Serialize)]
@@ -45,9 +47,12 @@ pub enum Report {
         destination: String,
         output: Box<Source>,
     },
-    InvalidAudio {
+    Failed {
         error: Diagnostic,
-        first_non_finite: probe::SampleFault,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        first_non_finite: Option<probe::SampleFault>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        schedule: Vec<crate::schedule::Event>,
     },
 }
 
@@ -75,6 +80,9 @@ impl Render {
         // Ask for the same block-boundary checks as a strict comparison,
         // including unedited controls and the latency flush.
         plan.strict_controls = true;
+        plan.changes = self
+            .schedule
+            .plan(plan.source.as_ref().unwrap().frames, self.block_frames)?;
         let (mut observation, audio) =
             probe::render(&self.plugin, self.class_id.as_deref(), plan, &requests)?;
         observation.parameters.retain(|p| p.editable);
@@ -103,13 +111,18 @@ impl Render {
                     exit: 1,
                 },
             };
-            return Ok(Report::InvalidAudio {
+            return Ok(Report::Failed {
                 error,
-                first_non_finite: fault,
+                first_non_finite: Some(fault),
+                schedule: observation.plan.schedule,
             });
         }
         if let Some(error) = rejection {
-            return Err(error);
+            return Ok(Report::Failed {
+                error,
+                first_non_finite: None,
+                schedule: observation.plan.schedule,
+            });
         }
         let (Some(audio), Some(_)) = (audio, &observation.analysis) else {
             return Err(Diagnostic::invalid(
@@ -139,7 +152,7 @@ impl Report {
     pub fn exit_code(&self) -> u8 {
         match self {
             Self::Saved { .. } => 0,
-            Self::InvalidAudio { error, .. } => error.exit,
+            Self::Failed { error, .. } => error.exit,
         }
     }
 
@@ -150,7 +163,10 @@ impl Report {
                 destination,
                 output,
             } => (observation, destination, output),
-            Self::InvalidAudio { error, .. } => {
+            Self::Failed {
+                error, schedule, ..
+            } => {
+                crate::schedule::print(schedule);
                 eprintln!("{}: {}", error.kind, error.message);
                 return;
             }

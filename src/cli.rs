@@ -14,6 +14,13 @@ pub struct Cli {
     /// Write one versioned JSON document to stdout.
     #[arg(long, global = true)]
     pub json: bool,
+    /// Limit trusted plugin inspection and load stalls (1–300000 ms; default 2000).
+    ///
+    /// Includes bus, parameter and layout probes in inspect. Answer prompts yourself.
+    /// With this option the five-second render deadline starts after loading.
+    /// During a render, control and audio calls still time out after two seconds.
+    #[arg(long, global = true, value_name = "MS", value_parser = clap::value_parser!(u32).range(crate::host::STARTUP_TIMEOUT_MS))]
+    pub startup_timeout_ms: Option<u32>,
     #[command(subcommand)]
     pub command: Command,
 }
@@ -68,6 +75,7 @@ pub enum Command {
     /// Keep the input rate, mono or stereo layout and exact frame count. Remove
     /// declared latency once, with no settling trim, extra tail, normalization
     /// or clipping. Input plus latency must fit in 2,880,000 frames.
+    /// Use --at for discrete control steps on one continuous instance.
     #[command(after_help = "Example: dspr render ./Filter.vst3 input.wav --output wet.wav --json")]
     Render(crate::render::Render),
     /// Compare two trusted builds on the same input, candidate minus reference.
@@ -77,12 +85,24 @@ pub enum Command {
     /// edits. Alternatively, use --map for every editable control. Check
     /// readbacks at block boundaries. Remove only declared latency; do not align,
     /// normalize or set a pass threshold. A completed comparison exits 0
-    /// even for a nonzero residual.
+    /// even for a nonzero residual. The wav probe accepts --at or --map-at steps.
     #[command(
         mut_subcommands = Overrides::augment_args,
         after_help = "Examples:\n  dspr compare ./old/Filter.vst3 ./new/Filter.vst3 tone --json\n  dspr compare A.vst3 B.vst3 tone --map 'Gain=25 units' 'Level=25 units' --map - 'normalized:Output Trim=1'"
     )]
     Compare(crate::compare::Comparison),
+    /// Compare local spectra from two full measure motion JSON reports offline.
+    ///
+    /// No plugins are loaded. Verify the stimulus, plan and control readbacks,
+    /// then score candidate minus reference. Below 95% matched cells on any
+    /// selected output, keep the evidence and exit 2. Not a waveform null.
+    #[command(
+        mut_arg("output", |a| a.help("Output to score (default: all). Check both full captures even when selecting one output.")),
+        mut_arg("entries", |a| a.help("Pair recorded CONTROL=TEXT edits in capture order (repeatable). Required for different effects.")
+            .long_help("Repeat the exact saved edits in order, prefixing --set-normalized edits with normalized:. Pair equivalent readbacks or use - opposite a side-only pin. Cover every editable control. Required for different effects; never changes settings.")),
+        after_help = "Example: dspr diff reference.json candidate.json --output left --band-from-hz 100 --band-to-hz 16000 --json"
+    )]
+    Diff(crate::compare::Diff),
     /// Run a v1 YAML suite against a trusted effect, in a fresh instance per point.
     ///
     /// Check distortion at exact drives and harmonic orders, use another

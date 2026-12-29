@@ -20,6 +20,7 @@ pub mod noise;
 pub mod phase;
 pub mod probe;
 pub mod render;
+mod schedule;
 pub mod signal;
 pub mod spectrum;
 pub mod step;

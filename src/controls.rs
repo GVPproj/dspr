@@ -27,6 +27,9 @@ impl Mode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Origin {
     Override,
+    Scheduled(usize),
+    /// Ordered measure motion edit; verify unit metadata as for a live map.
+    Capture(usize),
     Axis,
     /// One-based row of an explicit comparison, including side-only pins.
     MapRow(usize),
@@ -72,6 +75,11 @@ pub struct Setting {
     /// A bare numeric readback may need the host unit for cross-plugin comparisons.
     #[serde(skip)]
     pub(crate) units: Option<String>,
+    /// Host grid used at resolution, saved only for standalone motion captures.
+    #[serde(skip)]
+    pub(crate) discrete: bool,
+    #[serde(skip)]
+    pub(crate) intervals: u32,
 }
 
 impl Overrides {
@@ -87,6 +95,17 @@ impl Overrides {
 pub(crate) enum Resolution {
     Verified,
     Probe,
+}
+
+fn grid_position(value: f64, discrete: bool, intervals: u32) -> f64 {
+    if !discrete {
+        value
+    } else if intervals == 0 {
+        0.0
+    } else {
+        let n = f64::from(intervals);
+        (value * n).round() / n
+    }
 }
 
 impl Request {
@@ -150,6 +169,7 @@ impl Request {
 
     pub(crate) fn description(&self) -> String {
         match self.origin {
+            Origin::Scheduled(frame) => format!("frame {frame} ({})", self.request),
             Origin::MapRow(row) => format!("map row {row} ({})", self.request),
             _ => self.request.clone(),
         }
@@ -200,16 +220,7 @@ impl Request {
         if !p.editable {
             return Err(self.error(&format!("#{} {} is read-only", p.id, p.title)));
         }
-        let grid = |value: f64| {
-            if !p.discrete {
-                value
-            } else if p.intervals == 0 {
-                0.0
-            } else {
-                let n = f64::from(p.intervals);
-                (value * n).round() / n
-            }
-        };
+        let grid = |value| grid_position(value, p.discrete, p.intervals);
         let (resolved_normalized, quantized) = match &self.value {
             Value::Normalized(value) => {
                 let position = grid(*value);
@@ -224,9 +235,9 @@ impl Request {
                 let choice = choices.next();
                 let rejected = |reason: &str| {
                     let prefix = match self.origin {
-                        Origin::MapRow(_) => "normalized:",
+                        Origin::MapRow(_) | Origin::Scheduled(_) => "normalized:",
                         Origin::Axis => "--axis normalized:",
-                        Origin::Override => "--set-normalized ",
+                        Origin::Override | Origin::Capture(_) => "--set-normalized ",
                     };
                     self.error(&format!(
                         "#{} {}: {reason}; use {prefix}id:{}=VALUE",
@@ -262,6 +273,8 @@ impl Request {
         Ok(Setting {
             original: self.clone(),
             units: p.units.clone(),
+            discrete: p.discrete,
+            intervals: p.intervals,
             resolved_normalized,
             quantized,
         })
@@ -269,12 +282,44 @@ impl Request {
 }
 
 impl Setting {
-    /// Allow float32 roundoff, but never accept a neighboring discrete position.
-    fn matches_position(&self, p: &Parameter, value: f64) -> bool {
+    fn matches(
+        &self,
+        value: f64,
+        display: Option<&str>,
+        units: Option<&str>,
+        discrete: bool,
+        intervals: u32,
+    ) -> bool {
         let delta = (value - self.resolved_normalized).abs();
         (0.0..=1.0).contains(&value)
             && delta <= 1e-6
-            && (!p.discrete || delta * f64::from(p.intervals) < 0.5)
+            && (!discrete || delta * f64::from(intervals) < 0.5)
+            && match &self.original.value {
+                // Normalized requests prescribe no label.
+                Value::Normalized(_) => true,
+                Value::Display(request) => {
+                    display.is_some_and(|label| request.equivalent(label, units))
+                }
+            }
+    }
+
+    /// Replay normalized resolution before trusting a saved edit. Display
+    /// conversion requires the plugin, so verify its label and position instead.
+    pub(crate) fn matches_readback(&self, value: f64, display: Option<&str>) -> bool {
+        self.matches(
+            value,
+            display,
+            self.units.as_deref(),
+            self.discrete,
+            self.intervals,
+        ) && (0.0..=1.0).contains(&self.resolved_normalized)
+            && match &self.original.value {
+                Value::Normalized(v) => {
+                    let expected = grid_position(*v, self.discrete, self.intervals);
+                    self.resolved_normalized == expected && self.quantized == (*v != expected)
+                }
+                Value::Display(_) => !self.quantized,
+            }
     }
 
     /// Check the resolved position and any requested label at a readback boundary.
@@ -285,16 +330,9 @@ impl Setting {
         display: Option<&str>,
     ) -> Result<(), Diagnostic> {
         let expected = self.resolved_normalized;
-        let correct = value.is_some_and(|v| self.matches_position(p, v));
-        let display_matches = match &self.original.value {
-            // Normalized requests prescribe no label. Stability is checked
-            // against the first effective reading, not the pre-edit display.
-            Value::Normalized(_) => true,
-            Value::Display(request) => {
-                display.is_some_and(|label| request.equivalent(label, p.units.as_deref()))
-            }
-        };
-        if correct && display_matches {
+        if value
+            .is_some_and(|v| self.matches(v, display, p.units.as_deref(), p.discrete, p.intervals))
+        {
             return Ok(());
         }
         Err(Diagnostic::invalid(

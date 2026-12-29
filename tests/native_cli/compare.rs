@@ -4,6 +4,8 @@ use super::*;
 mod delay;
 #[path = "compare_distortion.rs"]
 mod distortion;
+#[path = "compare_grid.rs"]
+mod grid;
 #[path = "compare_response.rs"]
 mod response;
 use std::f64::consts::{PI, SQRT_2};
@@ -212,6 +214,182 @@ fn motion_compares_peak_only_and_does_not_pass_a_silent_route() {
         0,
     );
     assert!(human.contains("Δ -37.000000"), "{human}");
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn motion_spectrum_marker_overlays_the_signed_extreme_after_downsampling() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = validated(
+        builds("chorus", "flanger")
+            .args([
+                "motion",
+                "--metric",
+                "spectrum",
+                "--input",
+                "left",
+                "--output",
+                "left",
+                "--measure-ms",
+                "100",
+                "--artifacts",
+            ])
+            .arg(dir.path()),
+        0,
+    );
+    let worst = &doc["motion_spectrum"]["outputs"][0]["errors"]["worst"];
+    assert_eq!(worst["bin"], 128);
+    assert_eq!(worst["frame"], 24256);
+    close(&worst["delta_db"], -56.904432, 0.001);
+    let svg = std::fs::read_to_string(dir.path().join("case-1-compare-motion-left.svg")).unwrap();
+    let xml = roxmltree::Document::parse(&svg).unwrap();
+    let marker = xml
+        .descendants()
+        .find(|n| n.attribute("class") == Some("worst"))
+        .unwrap();
+    assert_eq!(marker.attribute("data-bin"), Some("128"));
+    // Bin 128's center is just above the boundary at 32/256 of the
+    // frequency axis. The lower edge of the bin is *below* that boundary.
+    let blue = xml
+        .descendants()
+        .filter(|n| n.has_tag_name("rect"))
+        .nth(1)
+        .unwrap()
+        .attribute("fill")
+        .unwrap();
+    let extreme = xml
+        .descendants()
+        .find(|n| n.has_tag_name("path") && n.attribute("fill") == Some(blue))
+        .unwrap();
+    let path = extreme.attribute("d").unwrap();
+    assert!(
+        path.contains("M0 446h2"),
+        "negative extreme not under marker: {path}"
+    );
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn motion_spectrum_scores_only_selected_outputs_and_plots_gaps() {
+    let args = [
+        "motion",
+        "--metric",
+        "spectrum",
+        "--input",
+        "left",
+        "--measure-ms",
+        "100",
+        "--band-from-hz",
+        "100",
+        "--band-to-hz",
+        "16000",
+    ];
+    let doc = validated(pair("delay37").args(args).args(["--output", "left"]), 0);
+    let score = &doc["motion_spectrum"];
+    assert!(doc.get("traces").is_none() && doc.get("channels").is_none());
+    assert_eq!(score["outputs"].as_array().unwrap().len(), 1);
+    assert_eq!(score["outputs"][0]["matched"], 1356);
+    assert_eq!(score["outputs"][0]["errors"]["rms_db"], 0.);
+    assert_eq!(
+        doc["candidate"]["motion"]["outputs"][1]["rows"][0]["status"],
+        "silent"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let all = validated(
+        pair("delay37")
+            .args(args)
+            .arg("--artifacts")
+            .arg(dir.path()),
+        2,
+    );
+    assert_eq!(all["error"]["kind"], "low_coverage");
+    let silent = &all["motion_spectrum"]["outputs"][1];
+    assert_eq!(silent["errors"], Value::Null);
+    assert_eq!(silent["candidate"]["exclusions"]["silent"], 1356);
+    for channel in ["left", "right"] {
+        let svg = std::fs::read_to_string(
+            dir.path()
+                .join(format!("case-1-compare-motion-{channel}.svg")),
+        )
+        .unwrap();
+        let xml = roxmltree::Document::parse(&svg).unwrap();
+        let has = |name| {
+            xml.descendants()
+                .any(|n| n.attribute("class") == Some(name))
+        };
+        assert_eq!(has("gap"), channel == "right");
+        assert_eq!(has("worst"), channel == "left");
+        assert!(svg.contains("Hz") && svg.contains("dB") && svg.contains("time (s)"));
+    }
+    let human = run(pair("delay37").args(args), 2);
+    for phrase in [
+        "left → right",
+        "silent",
+        "1356",
+        "bins 5–682",
+        "worst at frame 24256",
+    ] {
+        assert!(human.contains(phrase), "{human}");
+    }
+    let shared = validated(
+        pair("right-half").args(["motion", "--metric", "spectrum", "--measure-ms", "100"]),
+        0,
+    );
+    assert_eq!(shared["motion_spectrum"]["input"], "shared");
+    close(
+        &shared["motion_spectrum"]["outputs"][1]["errors"]["worst"]["delta_db"],
+        -6.0206,
+        0.001,
+    );
+    let bad = validated(
+        pair("nonfinite").args(["motion", "--metric", "spectrum", "--measure-ms", "100"]),
+        1,
+    );
+    assert_eq!(bad["error"]["kind"], "invalid_audio");
+    assert!(bad.get("motion_spectrum").is_none());
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn signed_motion_compares_only_returns_and_keeps_failed_rows() {
+    let signed = |reference| {
+        let mut cmd = builds(reference, "trail52");
+        cmd.args(["motion", "--measure-ms", "100"])
+            .args(motion::SIGNED);
+        cmd
+    };
+    let report = validated(&mut signed("lead17"), 0);
+    assert_eq!(report["reference"]["latency_frames"], 92);
+    assert_eq!(report["candidate"]["latency_frames"], 37);
+    for trace in report["traces"].as_array().unwrap() {
+        assert_eq!(trace["metric"], "motion_signed_return_lag_frames");
+        assert_eq!(trace["matched"], 2);
+        let reading = &trace["rows"][0]["reading"];
+        assert_eq!(reading["reference"], -17.);
+        assert_eq!(reading["candidate"], 52.);
+        assert_eq!(reading["delta"], 69.);
+    }
+    let text = run(&mut signed("lead17"), 0);
+    assert!(text.contains("Δ +69."), "{text}");
+
+    let failed = validated(&mut signed("delay37"), 2);
+    assert_eq!(failed["error"]["kind"], "low_coverage");
+    let trace = &failed["traces"][0];
+    assert_eq!(trace["matched"], 0);
+    assert_eq!(trace["errors"], Value::Null);
+    let reading = &trace["rows"][0]["reading"];
+    assert_eq!(reading["reference_unavailable"], "prompt_only");
+    assert_eq!(reading["candidate"], 52.);
+    let row = &failed["reference"]["motion"]["outputs"][0]["rows"][0];
+    assert_eq!(row["signed_return"]["unavailable"], "prompt_only");
+    assert_eq!(row["gain_db"].as_array().unwrap().len(), 1025);
+    let text = run(&mut signed("delay37"), 2);
+    assert!(
+        text.contains("prompt_only") && text.contains("exclude prompt"),
+        "{text}"
+    );
+    let invalid = validated(signed("delay37").args(["--metric", "spectrum"]), 2);
+    assert_eq!(invalid["error"]["kind"], "invalid_metric");
 }
 
 fn signed_trajectory() -> Command {
@@ -530,9 +708,157 @@ fn wav_trajectory_keeps_unsupported_history_separate_from_residual_windows() {
     assert_eq!(doc["windows"]["rows"][18]["partial"], true);
 }
 
+#[test]
+#[ignore = "requires native fixtures"]
+fn scheduled_comparison_does_not_charge_peer_startup_to_render_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pulses.wav");
+    pcm(&path, 2, &PULSES);
+    // Slow load spends 5.5 s before processing. The peer still gets its own 5 s render budget.
+    let doc = read(
+        pair("target/fixtures/plughost-test-slow-load.vst3")
+            .arg("wav")
+            .arg(&path)
+            .args([
+                "--startup-timeout-ms",
+                "9000",
+                "--at",
+                "0",
+                "normalized:Gain=1",
+            ]),
+        0,
+    );
+    assert_eq!(doc["channels"][0]["residual"]["silent"], true);
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn scheduled_comparison_keeps_fixed_control_drift_before_a_later_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("constant.wav");
+    pcm(&path, 2, &[8192; 2 * 5000]);
+    let doc = read(
+        builds("level", "level-drift").arg("wav").arg(&path).args([
+            "--set-normalized",
+            "Level=1",
+            "--at",
+            "4608",
+            "normalized:Level=0.5",
+        ]),
+        2,
+    );
+    let control = &doc["candidate"]["parameters"][1];
+    assert_eq!(control["effective_normalized"], 1.);
+    assert_eq!(control["first_mismatch"]["effective_normalized"], 0.25);
+    assert_eq!(control["first_mismatch"]["processed_frames"], 512);
+    assert_eq!(doc["candidate"]["schedule"][0]["dispatched_frame"], 4608);
+}
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn scheduled_wav_null_and_deliberately_different_transition_windows() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("constant.wav");
+    pcm(&path, 2, &[8192; 2 * 216]);
+    for candidate in ["pre-gain37", "delay37"] {
+        let mut cmd = if candidate == "delay37" {
+            pair(candidate)
+        } else {
+            builds("gain", candidate)
+        };
+        let doc = read(
+            cmd.arg("wav").arg(&path).args([
+                "--block-frames",
+                "48",
+                "--window-frames",
+                "48",
+                "--settle-ms",
+                "1",
+                "--at",
+                "0",
+                "normalized:Gain=0",
+                "--at",
+                "96",
+                "normalized:Gain=1",
+                "--at",
+                "144",
+                "normalized:Gain=0",
+            ]),
+            0,
+        );
+        assert_eq!(doc["candidate"]["schedule"][0]["dispatched_frame"], 0);
+        assert_eq!(doc["reference"]["schedule"][2]["dispatched_frame"], 144);
+        // Only the post-delay gain applies transitions 37 frames earlier in compensated time.
+        let peaks: Vec<_> = doc["windows"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["channels"][0]["residual"]["peak"].as_f64().unwrap())
+            .collect();
+        if candidate == "delay37" {
+            assert_eq!(peaks, [0.25, 0.25, 0., 0.]);
+        } else {
+            assert_eq!(peaks, [0.; 4]);
+            assert_eq!(doc["channels"][0]["residual"]["silent"], true);
+        }
+    }
+}
+
 const PAIR: [&str; 3] = ["--map", "Gain=25 units", "Level=25 units"];
 const UNITY: [&str; 3] = ["--map", "-", "normalized:Output Trim=1"];
 const HALF: [&str; 3] = ["--map", "-", "normalized:Output Trim=0.5"];
+
+#[test]
+#[ignore = "requires native fixtures"]
+fn mapped_schedule_uses_the_initial_pair_and_checks_both_before_dispatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("constant.wav");
+    pcm(&path, 2, &[8192; 2 * 144]);
+    let step = |target: &str, exit| {
+        read(
+            builds("gain", "level")
+                .arg("wav")
+                .arg(&path)
+                .args(PAIR)
+                .args(UNITY)
+                .args([
+                    "--block-frames",
+                    "64",
+                    "--map-at",
+                    "64",
+                    "Gain=100 units",
+                    target,
+                ]),
+            exit,
+        )
+    };
+    let doc = step("normalized:id:1=1", 0);
+    for (side, id) in [("reference", 0), ("candidate", 1)] {
+        let event = &doc[side]["schedule"][0];
+        assert_eq!(event["id"], id);
+        assert_eq!(event["readback"]["display"], "100.000 units");
+        assert_eq!(doc[side]["parameters"][id]["display"], "25.000 units");
+    }
+    // The candidate scales after its 37-frame delay. It changes 37 compensated frames sooner.
+    close(
+        &doc["channels"][0]["residual"]["rms"],
+        0.125 * (37_f64 / 144.).sqrt(),
+        1e-12,
+    );
+    for target in [
+        "normalized:Level=0.25",
+        "normalized:Output Trim=1",
+        "Missing=100 units",
+    ] {
+        let failed = step(target, 2);
+        assert_eq!(
+            failed.pointer("/reference/schedule/0/dispatched_frame"),
+            Some(&Value::Null),
+            "{failed}"
+        );
+        assert!(failed["reference"].get("channels").is_none());
+    }
+}
 
 #[test]
 #[ignore = "requires native fixtures"]
